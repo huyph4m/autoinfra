@@ -308,3 +308,45 @@ def test_same_adapter_version_bound_per_site(env: Env) -> None:
     # A bound adapter must be registered for its own site.
     with pytest.raises(InvariantViolationError):
         _registry(env).register(lab1.manifest, lab1, site="lab-2")
+
+
+@pytest.mark.parametrize("site", ["", "   ", " lab-1"])
+def test_blank_or_malformed_site_is_rejected(env: Env, site: str) -> None:
+    from cyberrange.adapters.contract import check_site
+    from cyberrange.adapters.mock import MockProvider
+    from cyberrange.domain import DomainValidationError
+
+    registry = _registry(env)
+    with pytest.raises(DomainValidationError) as exc:
+        registry.register(_approved(env), site=site)
+    assert exc.value.code == "invalid_site"
+    assert env.audit.find(action="adapter.register")[-1].outcome is AuditOutcome.DENIED
+    for call in (
+        lambda: registry.entries(site=site),
+        lambda: registry.find(site=site),
+        lambda: registry.get("mock-compute", site=site),
+        lambda: registry.for_provider(AdapterFamily.COMPUTE, "mock", site=site),
+        lambda: MockProvider(site=site, ids=env.ids),
+        lambda: check_site(site),
+    ):
+        with pytest.raises(DomainValidationError):
+            call()
+
+
+def test_for_provider_ambiguity_across_sites(env: Env) -> None:
+    from cyberrange.adapters.mock import MockComputeAdapter, MockProvider
+
+    registry = _registry(env)
+    lab2 = MockComputeAdapter(
+        provider=MockProvider(site="lab-2", ids=env.ids),
+        manifest=env.site.compute.manifest,
+        clock=env.clock,
+        ids=env.ids,
+        audit=env.audit,
+    )
+    registry.register(env.site.compute.manifest, env.site.compute)
+    registry.register(lab2.manifest, lab2)
+    with pytest.raises(ConflictError) as exc:
+        registry.for_provider(AdapterFamily.COMPUTE, "mock")
+    assert exc.value.code == "ambiguous_adapter_site"
+    assert registry.for_provider(AdapterFamily.COMPUTE, "mock", site="lab-2").adapter is lab2

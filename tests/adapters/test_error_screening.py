@@ -7,6 +7,7 @@ import pytest
 
 from cyberrange.adapters import (
     AdapterFailedError,
+    ArtifactRef,
     ErrorCode,
     ErrorInfo,
     ReceiptStatus,
@@ -35,6 +36,27 @@ class Chatty(MockComputeAdapter):
             call.outputs["console_command"] = "ssh root@x"
         if mode == "outvalue":
             call.outputs["endpoint"] = "https://admin:pw@vc.lab"
+        if mode == "artifact":
+            call.artifacts.append(
+                ArtifactRef.model_construct(  # bypass validation, as a careless adapter might
+                    name="dump",
+                    kind="pcap",
+                    content_hash="sha256:" + "0" * 64,
+                    size_bytes=1,
+                    locator="https://u:p@host/x",
+                    source=None,
+                )
+            )
+        if mode == "artifact_built":
+            call.artifacts.append(
+                ArtifactRef(
+                    name="dump",
+                    kind="pcap",
+                    content_hash="sha256:" + "0" * 64,
+                    size_bytes=1,
+                    locator="https://u:p@host/x",
+                )
+            )
         if mode == "unparseable":
             call.outputs["huge"] = MAX_SAFE_INTEGER * 4
 
@@ -80,13 +102,16 @@ def test_secret_in_error_details_is_dropped(env: Env) -> None:
     _assert_truthful(env, receipt, "details")
 
 
-@pytest.mark.parametrize("target", ["outputs", "outvalue", "unparseable"])
+@pytest.mark.parametrize(
+    "target", ["outputs", "outvalue", "unparseable", "artifact", "artifact_built"]
+)
 def test_bad_outputs_fail_closed_but_report_resources(env: Env, target: str) -> None:
     adapter = _adapter(env)
     receipt = _create(env, adapter, target)
     assert receipt.status is ReceiptStatus.FAILED
     assert receipt.error_code == ErrorCode.ADAPTER_INTERNAL_ERROR
     assert dict(receipt.outputs) == {}
+    assert receipt.artifacts == ()
     _assert_truthful(env, receipt, target)
     # Not cached: the failure is not a completed operation.
     assert adapter.receipt_store.get(adapter.name, env.ctx_a.reservation_id, f"k.{target}") is None
@@ -97,3 +122,16 @@ def test_error_info_itself_rejects_credential_text() -> None:
         ErrorInfo.parse({"code": "x", "message": VSPHERE_MESSAGE})
     with pytest.raises(DomainValidationError):
         ErrorInfo.parse({"code": "x", "message": "ok", "details": {"api_token": "abc"}})
+
+
+def test_artifact_locator_is_screened() -> None:
+    data = {
+        "name": "dump",
+        "kind": "pcap",
+        "content_hash": "sha256:" + "0" * 64,
+        "size_bytes": 1,
+        "locator": "https://u:p@host/x",
+    }
+    with pytest.raises(DomainValidationError):
+        ArtifactRef.parse(data)
+    assert ArtifactRef.parse({**data, "locator": "mock://lab-1/res_000001/col/pcap"})

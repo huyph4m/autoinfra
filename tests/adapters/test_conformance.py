@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cyberrange.adapters import HealthCheckResult, HealthStatus
+from cyberrange.adapters import HealthCheckResult, HealthReport, HealthStatus, Observation
 from cyberrange.adapters.conformance import (
     CONFORMANCE_CHECKS,
     ConformanceFailure,
@@ -129,7 +129,45 @@ class SickButHealthyAdapter(MockComputeAdapter):
         return (HealthCheckResult(name="provider_api", status=HealthStatus.HEALTHY),)
 
 
+class OrphanOnTimeoutAdapter(MockComputeAdapter):
+    """Models the vSphere failure: the clone completes but the timeout hits before the
+    reservation tag is applied, leaving an untagged VM; the retry finds nothing by key or
+    tag and clones again."""
+
+    def do_compute_vm_clone(self, call: Call) -> None:
+        if call.flags.get("fault") is FaultMode.TIMEOUT:
+            self.mock.add(kind="vm", name=f"{call.target}-clone-untagged")
+            return
+        super().do_compute_vm_clone(call)
+
+
+class ObserveLiesAdapter(MockComputeAdapter):
+    """health() is truthful, but lifecycle.observe always reports healthy."""
+
+    def do_lifecycle_observe(self, call: Call) -> None:
+        call.observation = Observation(
+            health=HealthReport.from_checks(
+                adapter=self.name,
+                checks=(HealthCheckResult(name="provider_api", status=HealthStatus.HEALTHY),),
+                observed_at=self.clock.now(),
+            ),
+            progress=self.progress(call.context),
+        )
+
+
+class ImpureExportAdapter(MockComputeAdapter):
+    """Its export_artifacts (a read) powers the reservation's VMs off."""
+
+    def do_lifecycle_export_artifacts(self, call: Call) -> None:
+        for res in self.provider_inventory(call.reservation_id):
+            if res.running:
+                self.mock.replace(res.evolve(running=False))
+
+
 BROKEN: list[tuple[type[MockAdapter], AdapterFamily, set[str]]] = [
+    (OrphanOnTimeoutAdapter, AdapterFamily.COMPUTE, {"retry_after_timeout"}),
+    (ObserveLiesAdapter, AdapterFamily.COMPUTE, {"health"}),
+    (ImpureExportAdapter, AdapterFamily.COMPUTE, {"reads_are_pure"}),
     (
         LeakyComputeAdapter,
         AdapterFamily.COMPUTE,

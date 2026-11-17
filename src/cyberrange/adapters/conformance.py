@@ -65,8 +65,13 @@ Checks (each on a fresh subject):
   reports the same created resource IDs and changes nothing at the provider: the
   *handler* is idempotent, not just the cache.
 * ``retry_after_timeout`` - each scenario/start call times out after doing its work and
-  is retried with the same key; the retry succeeds and the reservation ends with exactly
-  the resources (by kind) of a fault-free run.
+  is retried with the same key; the retry succeeds, the reservation ends with exactly
+  the resources (by kind) of a fault-free run, and nothing outside the reservation (the
+  other reservation's, unowned or *untagged* resources) was added, removed or changed.
+  ``idempotent_replay`` applies the same outside-the-reservation comparison.
+* ``reads_are_pure`` - every READ lifecycle operation (``discover``,
+  ``validate_placement``, ``observe``, ``export_artifacts``) reports no effects and
+  leaves provider-truth inventory unchanged.
 * ``idempotency_conflict`` - the same key with another payload is rejected, no change.
 * ``receipts_bound`` - receipts carry the context's reservation, tenant, correlation ID,
   key, request hash, and ordered timestamps.
@@ -80,12 +85,25 @@ Checks (each on a fresh subject):
   leaves the other reservation's and unowned resources unchanged, works when idle, is
   idempotent.
 * ``health`` - ``health()`` and ``lifecycle.observe`` report health, progress and limits;
-  with ``make_unhealthy`` the report is not ``healthy``.
+  with ``make_unhealthy`` neither ``health()`` nor ``lifecycle.observe`` reports
+  ``healthy``.
 * ``structured_errors`` - unknown/unsupported operations, bad parameters, missing targets
   and unknown resources yield ``rejected`` receipts with contract codes, no side effects;
   every error code seen is declared.
 * ``context_refusal`` - expired, not-yet-valid, wrong-site and out-of-scope contexts are
   refused; another reservation's resource cannot be acted on or cleaned up.
+
+Known limitations (a generic suite cannot see these; adapter-specific tests must):
+
+* "Partial" is not a contract state. A call that reports ``succeeded`` while the provider
+  object is still incomplete is not detected; ``ProviderResource.state`` is free text the
+  suite does not interpret.
+* Attribute corruption: a timeout or retry path that changes attributes of an existing
+  resource of the reservation, without adding or removing resources, is not compared
+  against the fault-free run (only resource kinds and counts are).
+* Family READ operations that need family-specific parameters (``physical.cabling
+  .validate``, ``telemetry.artifacts.export``, ``stimulus.results.export``) are not
+  exercised by ``reads_are_pure``; only the universal reads are.
 """
 
 from __future__ import annotations
@@ -115,6 +133,7 @@ from cyberrange.adapters.operations import (
     OBSERVE,
     OPERATIONS,
     STOP,
+    UNIVERSAL_OPERATIONS,
     VALIDATE_PLACEMENT,
 )
 from cyberrange.adapters.store import InMemoryReceiptStore
@@ -328,8 +347,10 @@ def check_idempotent_repeat(subject: ConformanceSubject) -> None:
 
 def check_idempotent_replay(subject: ConformanceSubject) -> None:
     adapter, ctx = subject.adapter, subject.context
+    _seed(subject)
     first = _run(subject, ctx)
     before = subject.provider_state()
+    outside = _outside(subject, ctx)
     adapter.receipt_store = InMemoryReceiptStore()  # the receipt cache is lost
     for request, earlier in zip(subject.requests_for(ctx), first, strict=True):
         again = adapter.execute(ctx, request)
@@ -348,6 +369,7 @@ def check_idempotent_replay(subject: ConformanceSubject) -> None:
             f"re-executing {request.operation} with the same key changed the provider "
             "inventory (the handler ignores its idempotency key)",
         )
+    _require_unchanged(subject, outside, "re-execution changed resources outside the reservation")
 
 
 def check_retry_after_timeout(subject: ConformanceSubject) -> None:
@@ -360,6 +382,7 @@ def check_retry_after_timeout(subject: ConformanceSubject) -> None:
     _run(subject, other)
     reference = Counter(r.kind for r in subject.owned(other.reservation_id).values())
     subject.run_prepare(ctx)
+    outside = _outside(subject, ctx)
     for request in subject.requests_for(ctx):
         subject.inject_timeout(request.operation)
         lost = adapter.execute(ctx, request)
@@ -385,6 +408,36 @@ def check_retry_after_timeout(subject: ConformanceSubject) -> None:
         f"after timeouts and retries the reservation holds {dict(sorted(result.items()))}, "
         f"a fault-free run holds {dict(sorted(reference.items()))} (duplicated on retry?)",
     )
+    _require_unchanged(
+        subject,
+        outside,
+        "timeouts and retries left or changed resources outside the reservation "
+        "(an untagged orphan from the timed-out call?)",
+    )
+
+
+def _outside(subject: ConformanceSubject, ctx: WorkloadContext) -> dict[str, ProviderResource]:
+    """Every provider-truth resource not owned by ``ctx``'s reservation: the other
+    reservation's, unowned site infrastructure, and anything untagged."""
+    return {
+        k: v for k, v in subject.provider_state().items() if v.reservation_id != ctx.reservation_id
+    }
+
+
+def _require_unchanged(
+    subject: ConformanceSubject, before: Mapping[str, ProviderResource], what: str
+) -> None:
+    """Resources outside the reservation must be exactly as they were: none added, removed
+    or changed. (A call can only legitimately create resources of its own reservation;
+    receipts cannot even name others.)"""
+    after = _outside(subject, subject.context)
+    added = sorted(set(after) - set(before))
+    removed = sorted(set(before) - set(after))
+    changed = sorted(k for k in set(before) & set(after) if before[k] != after[k])
+    _require(
+        not (added or removed or changed),
+        f"{what}: added {added}, removed {removed}, changed {changed}",
+    )
 
 
 def _seed(subject: ConformanceSubject) -> dict[str, ProviderResource]:
@@ -397,6 +450,30 @@ def _seed(subject: ConformanceSubject) -> dict[str, ProviderResource]:
         "it can be checked",
     )
     return unowned
+
+
+def check_reads_are_pure(subject: ConformanceSubject) -> None:
+    adapter, ctx = subject.adapter, subject.context
+    _seed(subject)
+    _run(subject, subject.other_context)
+    _run(subject, ctx)
+    reads = [n for n in UNIVERSAL_OPERATIONS if OPERATIONS[n].effect is Effect.READ]
+    for n, op in enumerate(reads):
+        before = subject.provider_state()
+        receipt = adapter.execute(ctx, _lifecycle(subject, op, f"read-{n}"))
+        _require(receipt.ok, f"{op} failed: {receipt.error_code}")
+        _require(
+            not (
+                receipt.resources_created
+                or receipt.resources_released
+                or receipt.resources_affected
+            ),
+            f"{op} is a read but its receipt reports effects",
+        )
+        _require(
+            subject.provider_state() == before,
+            f"{op} is a read but changed the provider inventory",
+        )
 
 
 def check_idempotency_conflict(subject: ConformanceSubject) -> None:
@@ -537,6 +614,13 @@ def check_health(subject: ConformanceSubject) -> None:
         _require(
             sick.status is not HealthStatus.HEALTHY,
             "health() still reports healthy after the backend was made unhealthy",
+        )
+        sick_obs = adapter.execute(ctx, _lifecycle(subject, OBSERVE, "observe-sick"))
+        _require(
+            sick_obs.ok
+            and sick_obs.observation is not None
+            and sick_obs.observation.health.status is not HealthStatus.HEALTHY,
+            "lifecycle.observe still reports healthy after the backend was made unhealthy",
         )
 
 
@@ -721,6 +805,7 @@ CONFORMANCE_CHECKS: dict[str, Callable[[ConformanceSubject], None]] = {
     "discover": check_discover,
     "idempotent_repeat": check_idempotent_repeat,
     "idempotent_replay": check_idempotent_replay,
+    "reads_are_pure": check_reads_are_pure,
     "retry_after_timeout": check_retry_after_timeout,
     "idempotency_conflict": check_idempotency_conflict,
     "receipts_bound": check_receipts_bound,

@@ -36,7 +36,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from cyberrange.adapters.contract import Adapter
+from cyberrange.adapters.contract import Adapter, check_site
 from cyberrange.adapters.manifest import CapabilityManifest
 from cyberrange.domain import (
     AdapterFamily,
@@ -46,6 +46,7 @@ from cyberrange.domain import (
     AuditSink,
     Clock,
     ConflictError,
+    DomainValidationError,
     IdFactory,
     IdPrefix,
     InvariantViolationError,
@@ -91,6 +92,11 @@ class RegisteredAdapter:
         return self.adapter
 
 
+def _site(site: str | None) -> str | None:
+    """``None`` (no site) or a valid site name; ``""`` and blanks are rejected."""
+    return None if site is None else check_site(site)
+
+
 def _sort_key(entry: RegisteredAdapter) -> tuple[str, str, str]:
     return (entry.name, entry.version, entry.site or "")
 
@@ -128,8 +134,16 @@ class AdapterRegistry:
         correlation = correlation_id or self._ids.new_id(IdPrefix.CORRELATION)
         bound_site = site if site is not None or adapter is None else adapter.site
         try:
+            bound_site = _site(bound_site)
             entry = self._admit(manifest, adapter, bound_site)
-        except (PolicyDeniedError, ConflictError, InvariantViolationError) as exc:
+        except (
+            PolicyDeniedError,
+            ConflictError,
+            InvariantViolationError,
+            DomainValidationError,
+        ) as exc:
+            if isinstance(exc, DomainValidationError):
+                bound_site = None
             self._emit(manifest, bound_site, actor, correlation, AuditOutcome.DENIED, exc.code)
             raise
         self._emit(manifest, bound_site, actor, correlation, AuditOutcome.SUCCESS, None)
@@ -232,6 +246,7 @@ class AdapterRegistry:
 
     def entries(self, *, site: str | None = None) -> tuple[RegisteredAdapter, ...]:
         """Every entry (or one site's bound adapters), sorted by (name, version, site)."""
+        site = _site(site)
         with self._lock:
             found = [e for e in self._entries.values() if site is None or e.site == site]
         return tuple(sorted(found, key=_sort_key))
@@ -308,6 +323,12 @@ class AdapterRegistry:
             raise NotFoundError(
                 f"no {family.value} adapter is registered for provider {provider}",
                 code="adapter_not_registered",
+            )
+        if len(found) > 1 and len({(e.name, e.version) for e in found}) == 1:
+            raise ConflictError(
+                f"{found[0].name} {found[0].version} is bound at several sites; name the site",
+                code="ambiguous_adapter_site",
+                details={"sites": [e.site for e in found]},
             )
         if len(found) > 1:
             raise ConflictError(

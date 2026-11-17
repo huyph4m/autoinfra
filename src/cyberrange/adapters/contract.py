@@ -66,6 +66,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar
 
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
 from cyberrange.adapters.errors import (
     AdapterError,
     AdapterFailedError,
@@ -115,6 +117,7 @@ from cyberrange.domain import (
     IdFactory,
     IdPrefix,
     InvariantViolationError,
+    Name,
     canonical_hash,
     find_forbidden_content,
     looks_like_secret_value,
@@ -261,7 +264,7 @@ class Adapter:
                 details={"missing_operations": missing, "unhandled_operations": unhandled},
             )
         self.manifest = manifest
-        self.site = site
+        self.site = check_site(site)
         self.clock = clock
         self.ids = ids
         self.audit = audit
@@ -326,9 +329,19 @@ class Adapter:
             except AdapterError as exc:
                 return self._finish_error(context, request, spec, started, call, exc)
             except DomainValidationError as exc:
-                wrapped = AdapterRejectedError(
-                    exc.message, code=ErrorCode.INVALID_PARAMETERS, details=exc.details
-                )
+                if call.has_effects:
+                    # Invalid data built by the adapter after it acted: an adapter fault.
+                    wrapped: AdapterError = AdapterFailedError(
+                        "the adapter built invalid data after acting at the provider",
+                        code=ErrorCode.ADAPTER_INTERNAL_ERROR,
+                        details={"validation_code": exc.code},
+                        operator_action="inspect the adapter; the resources listed in this "
+                        "receipt exist at the provider",
+                    )
+                else:
+                    wrapped = AdapterRejectedError(
+                        exc.message, code=ErrorCode.INVALID_PARAMETERS, details=exc.details
+                    )
                 return self._finish_error(context, request, spec, started, call, wrapped)
             except CyberRangeError as exc:
                 wrapped = AdapterFailedError(exc.message, code=exc.code, details=exc.details)
@@ -718,8 +731,10 @@ class Adapter:
                     "resources_released": tuple(call.released),
                     "resources_affected": tuple(call.affected),
                     "outputs": _json_safe(call.outputs),
-                    "artifacts": tuple(call.artifacts),
-                    "observation": call.observation,
+                    # Re-validated from plain data: an adapter-built model (even one made
+                    # with ``model_construct``) never reaches a receipt unchecked.
+                    "artifacts": tuple(_as_data(a) for a in call.artifacts),
+                    "observation": _as_data(call.observation),
                 }
             )
         return ExecutionReceipt.parse(data)
@@ -773,6 +788,12 @@ def _screen_map(data: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
     return safe, [path for _, path in find_forbidden_content(safe)]
 
 
+def _as_data(value: Any) -> Any:
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    return value
+
+
 def _internal_error(bad: CyberRangeError) -> ErrorInfo:
     return ErrorInfo(
         code=ErrorCode.ADAPTER_INTERNAL_ERROR,
@@ -782,6 +803,19 @@ def _internal_error(bad: CyberRangeError) -> ErrorInfo:
         operator_action="inspect the adapter and the provider inventory for this "
         "reservation before retrying",
     )
+
+
+_SITE = TypeAdapter(Name)
+
+
+def check_site(site: str) -> str:
+    """A site name must be a non-empty domain ``Name``; anything else fails closed."""
+    try:
+        return _SITE.validate_python(site, strict=True)
+    except ValidationError:
+        raise DomainValidationError(
+            "a site must be a non-empty name", code="invalid_site"
+        ) from None
 
 
 def _handler(operation: str) -> str:

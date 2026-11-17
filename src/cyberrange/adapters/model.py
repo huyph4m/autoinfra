@@ -273,8 +273,11 @@ class ArtifactRef(DomainModel):
     kind: CodeName
     content_hash: ContentHash
     size_bytes: NonNegativeInt
-    locator: Annotated[str, StringConstraints(min_length=1, max_length=500)]
-    """Opaque pointer the evidence service can fetch from (never a credentialed URL)."""
+    locator: Annotated[
+        str, StringConstraints(min_length=1, max_length=500), AfterValidator(_no_secret_text)
+    ]
+    """Opaque pointer the evidence service can fetch from. Screened: a credentialed URL
+    (``scheme://user:pass@host``) or other credential-looking text is rejected."""
     source: ResourceName | None = None
 
 

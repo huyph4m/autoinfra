@@ -28,6 +28,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from cyberrange.adapters.contract import check_site
 from cyberrange.adapters.model import Effect, HealthStatus, ProviderResource
 from cyberrange.domain import (
     DomainValidationError,
@@ -148,7 +149,7 @@ class MockProvider:
     name = "mock"
 
     def __init__(self, *, site: str, ids: IdFactory) -> None:
-        self.site = site
+        self.site = check_site(site)
         self._ids = ids
         self._resources: dict[str, ProviderResource] = {}
         self._calls: list[ProviderCall] = []
