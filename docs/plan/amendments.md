@@ -9,30 +9,35 @@ Closes the plan's open decision "select the first supported compute and network
 providers" (§14) and fixes the "one virtual compute and network provider path" of §4.5
 step 2 and §13 phase 2.
 
-- Provisioning and deprovisioning of range infrastructure targets **VMware ESXi** through
-  the vSphere API (pyVmomi), reaching either a standalone ESXi host or a vCenter that
-  manages ESXi hosts — the API is the same; the adapter detects which it is talking to.
-- Compute: VMs are created from approved templates/images held on a datastore — by clone
-  when vCenter is present, otherwise by disk copy and register on a standalone host.
-  Power, snapshot, revert (range reset), reconfigure, and destroy are supported. Each
-  range's VMs live in a dedicated VM folder / resource pool named after the reservation
-  and carry the reservation ID in their annotation, which is how the adapter proves
-  ownership before any destructive call.
-- Network: one isolated standard vSwitch per range with one port group per topology
-  segment (VLAN-tagged from the IPAM/VLAN allocation); promiscuous/mirror port groups for
-  TAP/SPAN links; an uplink only when the topology has an approved external path.
-  Distributed switches are a later extension.
+- Provisioning and deprovisioning of range infrastructure targets **VMware ESXi hosts
+  managed by vCenter**, through the vSphere API (pyVmomi). The environment is vCenter
+  with **distributed switches only**; standalone-host and standard-vSwitch paths are out
+  of scope.
+- Compute: VMs are cloned from approved vCenter templates onto a cluster/resource pool
+  and datastore chosen at placement. Power, snapshot, revert (range reset), reconfigure,
+  and destroy are supported. Each range's VMs live in a dedicated VM folder and resource
+  pool named after the reservation and carry the reservation ID as a custom
+  attribute/annotation, which is how the adapter proves ownership before any destructive
+  call.
+- Network: the platform never creates or removes distributed switches. On an existing,
+  inventory-named VDS it creates one **distributed port group per topology segment**,
+  VLAN-tagged from the site's allocated VLAN range, named with the reservation ID.
+  TAP/SPAN links use a VDS port-mirroring session (or a promiscuous port group where the
+  site inventory says mirroring sessions are not permitted). Range port groups get no
+  path beyond the VLANs the physical network already isolates; an external path exists
+  only when the topology has an approved one.
 - Container nodes run inside a provisioned VM; ESXi has no container primitive.
 - The mock provider remains: it is the default for tests and for development without a
   hypervisor, and the ESXi adapter must pass the same conformance suite against an
   in-repo fake of the vSphere client. Live ESXi is exercised only by opt-in tests.
 - Credentials come from secret references resolved at the site agent (environment
   variables in the MVP); they never appear in topology, plans, receipts, logs, or tests.
-- Standalone ESXi on the free licence exposes a read-only API and cannot be used; a
-  licensed host or vCenter is required.
+- The vCenter service account needs only: clone/reconfigure/power/snapshot/delete VMs in
+  the range folder, create/delete folders and resource pools under the range parent, and
+  create/modify/delete distributed port groups and mirroring sessions on the named VDS.
 
-Tasks affected: new **T19**; T05 (inventory models ESXi hosts, datastores, port-group
-VLAN ranges), T10 (plan steps bind to the site's provider), T18 (opt-in live smoke test).
+Tasks affected: new **T19**; T05 (inventory models the vCenter, clusters, datastores, the
+VDS and its VLAN range), T10 (plan steps bind to the site's provider), T18 (opt-in live smoke test).
 
 ## A2 — The topology designer follows n8n's editor UX (2026-11-17)
 

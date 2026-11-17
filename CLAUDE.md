@@ -33,7 +33,7 @@ src/cyberrange/
   catalog/     component catalog + topology templates
   inventory/   sites, capacity, IPAM, VLAN/VRF pools, reservations, quotas
   adapters/    adapter contract, capability manifest, registry, mock provider, conformance
-  providers/   real infrastructure providers: esxi/ (vSphere via pyVmomi + in-repo fake)
+  providers/   real infrastructure providers: esxi/ (vCenter + distributed switches via pyVmomi; in-repo fake)
   compiler/    topology revision -> site placement -> allocation -> execution plan
   workflow/    durable workflow engine, range lifecycle (provision/reset/teardown/reconcile)
   stimulus/    TRex, Ostinato, Atomic Red Team, Caldera adapters (simulated drivers)

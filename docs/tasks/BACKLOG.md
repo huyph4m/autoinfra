@@ -31,7 +31,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T16 | REST API | 5 | T02–T14 | pending |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
-| T19 | VMware ESXi provider adapter | 3 | T06 | pending |
+| T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | pending |
 
 ---
 
@@ -199,8 +199,9 @@ Scope:
 - Site inventory: sites with capacity (vCPU, memory, storage), physical DUTs, generator
   ports with speeds, licences, supported adapter families, isolation tier, maintenance
   windows. Each site names its compute/network **provider** (`esxi` or `mock`,
-  amendment A1) and, for ESXi, models hosts, datastores with free space, approved
-  template/image locations, and the VLAN range usable for range port groups (connection
+  amendment A1) and, for ESXi, models the vCenter, datacenter, clusters with capacity,
+  datastores with free space, approved template locations, the distributed switch, and
+  the VLAN range usable for range port groups (connection
   details only as an endpoint name plus `SecretRef`). Loaded from YAML; a sample
   single-site ESXi inventory and a mock-provider inventory ship with the package.
 - Allocators: IPAM (non-overlapping subnets from pools, per-tenant), VLAN/VXLAN IDs,
@@ -674,45 +675,56 @@ Acceptance:
 
 ---
 
-## T19 — VMware ESXi provider adapter
+## T19 — VMware ESXi (vCenter + VDS) provider adapter
 
 **Plan:** §4.4 compute and network families, §4.3 steps 5–6, §9 provider-timeout behaviour; **amendment A1** (read it first).
 **Owns:** `src/cyberrange/providers/esxi/`, `src/cyberrange/providers/__init__.py`, `tests/providers/`, `docs/providers/esxi.md`
 **Depends:** T06
 
-Scope: compute and network adapters for VMware ESXi implementing the T06 contract and
-capability manifest, registered under provider name `esxi`.
+Scope: compute and network adapters for ESXi hosts managed by **vCenter with distributed
+switches**, implementing the T06 contract and capability manifest, registered under
+provider name `esxi`. Standalone hosts and standard vSwitches are not supported: on
+connect the adapter checks it is talking to vCenter and that the configured VDS exists,
+and fails closed otherwise.
 - A narrow `VSphereClient` protocol expressing only the operations the adapters need
-  (connect/about, find template, clone or copy-and-register VM, reconfigure CPU/memory/
-  NICs, power on/off, snapshot/revert/remove, destroy VM, create/remove folder or
-  resource pool, create/remove vSwitch and port group with VLAN and security policy,
-  list inventory under a folder, wait for task). Two implementations:
-  `PyVmomiClient` (real; imports `pyVmomi` lazily so the package works without the
-  optional `esxi` extra; TLS verification on by default; credentials resolved from
-  `SecretRef` → environment at connect time, never stored or logged) and
-  `FakeVSphereClient` (in-memory, deterministic, with the same fault-injection modes as
-  the T06 mock provider and vCenter/standalone modes).
-- Compute adapter: VM from approved template (clone under vCenter, disk copy + register
-  on standalone), configure, power, snapshot for the reset checkpoint, revert, destroy.
-  Every VM is placed in the reservation's folder/resource pool and annotated with
-  reservation and idempotency key; idempotent create finds the existing VM by that key.
-- Network adapter: per-range standard vSwitch, a port group per segment with the
-  allocated VLAN, mirror/promiscuous port group for TAP links, uplink only when the
-  normalized command carries an approved external path.
-- **Ownership guard**: before any destructive call the adapter verifies the object is in
-  the reservation's folder and annotated with that reservation ID; otherwise it refuses
-  with a structured error. Cleanup enumerates only that folder/vSwitch.
+  (connect/about, find template, clone VM to cluster/resource pool/datastore/folder,
+  reconfigure CPU/memory/NICs with distributed-port backing, power on/off,
+  snapshot/revert/remove, destroy VM, create/remove folder and resource pool,
+  create/reconfigure/remove distributed port group with VLAN and security policy,
+  create/remove VDS port-mirroring session, list inventory under a folder and port
+  groups by name prefix, wait for task). Two implementations: `PyVmomiClient` (real;
+  imports `pyVmomi` lazily so the package works without the optional `esxi` extra; TLS
+  verification on by default; credentials resolved from `SecretRef` → environment at
+  connect time, never stored or logged) and `FakeVSphereClient` (in-memory vCenter model
+  with datacenter, clusters, datastores, one or more VDS; deterministic; same
+  fault-injection modes as the T06 mock provider).
+- Compute adapter: clone from approved template, configure, power, snapshot for the reset
+  checkpoint, revert, destroy. Every VM is placed in the reservation's folder and
+  resource pool and tagged with reservation ID and idempotency key; idempotent create
+  finds the existing VM by that key.
+- Network adapter: one distributed port group per segment on the inventory-named VDS with
+  the allocated VLAN, named `cr-<reservation>-<segment>`; TAP links via a port-mirroring
+  session, or a promiscuous port group when the site forbids mirroring sessions; port
+  group security policy defaults to reject promiscuous/MAC change/forged transmits. The
+  adapter **never creates, reconfigures, or removes a distributed switch or its uplinks**,
+  and refuses a VLAN outside the site's range-allocated VLAN range.
+- **Ownership guard**: before any destructive call the adapter verifies the VM is in the
+  reservation's folder and tagged with that reservation ID, or that the port group /
+  mirror session carries the reservation's name prefix and annotation; otherwise it
+  refuses with a structured error. Cleanup enumerates only those objects, and refuses to
+  delete a port group that still has ports connected to VMs outside the reservation.
 - vSphere task failures and timeouts map to structured error receipts that truthfully
   list partial resources; the adapter exposes provider inventory for reconciliation.
-- `docs/providers/esxi.md`: prerequisites (licensed ESXi 7/8 or vCenter, service account
-  privileges, template preparation, datastore and VLAN ranges), configuration, and how to
-  run the live smoke test.
+- `docs/providers/esxi.md`: prerequisites (vCenter 7/8, VDS, the minimal service-account
+  privileges from amendment A1, template preparation, cluster/datastore selection, VLAN
+  range trunked on the VDS uplinks), configuration, and how to run the live smoke test.
 
 Acceptance:
-1. Both adapters pass the T06 conformance suite against `FakeVSphereClient` in vCenter mode and in standalone mode.
-2. Provisioning then cleanup of a multi-VM, multi-segment range leaves the fake inventory empty; a pre-existing unrelated VM, port group, and vSwitch are untouched.
-3. A destructive call on a VM outside the reservation folder, or whose annotation names another reservation, is refused and nothing is changed.
-4. Repeating create with the same idempotency key returns the same receipt and one VM; a create interrupted after the VM exists (fault injection) is completed, not duplicated, on retry.
+1. Both adapters pass the T06 conformance suite against `FakeVSphereClient`.
+2. Provisioning then cleanup of a multi-VM, multi-segment range leaves no range objects in the fake; a pre-existing unrelated VM, distributed port group, and the VDS itself are byte-for-byte unchanged.
+3. A destructive call on a VM outside the reservation folder, a VM tagged for another reservation, or a port group without the reservation's prefix/annotation is refused and nothing changes; no code path can delete or reconfigure a VDS (asserted by the fake recording zero such calls across the whole test suite).
+4. Repeating create with the same idempotency key returns the same receipt and one VM/port group; a clone interrupted after the VM exists (fault injection) is completed, not duplicated, on retry.
 5. Each fault mode (task error, timeout, failure during cleanup, partial NIC attach) yields a structured error receipt and an accurate partial-resource list.
 6. Snapshot then revert restores the recorded VM state in the fake; reset uses it.
-7. `import cyberrange.providers.esxi` works without `pyVmomi` installed (tested by blocking the import); `PyVmomiClient` is unit-tested against stubbed `pyVmomi` objects for call shape, and no test or log output contains a credential value.
+7. Connecting to a non-vCenter endpoint, a missing VDS, or requesting a VLAN outside the allocated range fails closed with a structured error.
+8. `import cyberrange.providers.esxi` works without `pyVmomi` installed (tested by blocking the import); `PyVmomiClient` is unit-tested against stubbed `pyVmomi` objects for call shape, and no test or log output contains a credential value.
