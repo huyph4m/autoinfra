@@ -1,0 +1,40 @@
+# Sample inventory for the in-memory mock provider (tests and development).
+schema_version: 1
+sites:
+  - name: mock-1
+    description: Mock provider site; nothing here touches real infrastructure
+    provider: mock
+    isolation_tier: 2
+    adapter_families: [compute, network, physical_lab, access, traffic_attack, telemetry]
+    adapters: [trex, ostinato, atomic-red-team, caldera, wireguard, openvpn]
+    mock:
+      capacity: {vcpu: 64, memory_mb: 262144, storage_gb: 2000}
+      range_vlans:
+        - {first: 100, last: 199}
+      mirroring_sessions_allowed: true
+    duts:
+      - id: mock-ips-01
+        vendor: mock
+        model: Mock IPS
+        control_classes: [ips]
+        interfaces: [in0, out0, mgmt0]
+    appliance_interfaces:
+      - {id: mock-ips-01-in0, dut: mock-ips-01, interface: in0}
+      - {id: mock-ips-01-out0, dut: mock-ips-01, interface: out0}
+    generator_ports:
+      - {id: mock-trex-p0, generator: mock-trex, engine: trex, interface: port0, speed_mbps: 10000}
+      - {id: mock-trex-p1, generator: mock-trex, engine: trex, interface: port1, speed_mbps: 10000}
+    licenses:
+      - {id: mock-caldera, product: caldera, seats: 2}
+    network:
+      ip_pools:
+        - {name: lab, prefix: 10.10.0.0/16, plane: lab_data, shared: true,
+           min_prefix_length: 24, max_prefix_length: 30}
+        - {name: mgmt, prefix: 10.20.0.0/20, plane: management, shared: true,
+           min_prefix_length: 24, max_prefix_length: 28}
+        - {name: evidence, prefix: 10.30.0.0/20, plane: evidence, shared: true,
+           min_prefix_length: 24, max_prefix_length: 28}
+      vxlan_vnis:
+        - {first: 10000, last: 10999}
+      vrf_limit: 32
+      dns_zone: range.mock.internal
