@@ -2,13 +2,15 @@
 
 Both enforce the same rules themselves (not only the service above them):
 
+* new records are added only as drafts (approval goes through ``update``);
 * a revision can be replaced or deleted only while the *stored* record is a draft;
 * a revision's identity (id, lineage, tenant, submitter, submission time) never changes;
 * approved numbers are unique per topology and each is exactly one more than the last.
 
 The sqlite store additionally carries database triggers that abort any ``UPDATE`` or
 ``DELETE`` of a non-draft row, so even direct SQL cannot rewrite an approved revision.
-Every load re-validates the record, including its content hash.
+Every load re-validates the record, including its content hash, and the sqlite store
+cross-checks the indexed columns (status, tenant, lineage, number, hash) against it.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from cyberrange.domain import (
     ConflictError,
@@ -80,6 +82,16 @@ def _immutable(stored: TopologyRevision, action: str) -> ConflictError:
     )
 
 
+def _check_draft(revision: TopologyRevision) -> None:
+    """New records enter a store only as drafts; approval happens through ``update``."""
+    if not revision.is_draft:
+        raise ConflictError(
+            f"revision {revision.id} is {revision.status.value}; only drafts can be added",
+            code="revision_not_draft",
+            details={"revision_id": revision.id, "status": revision.status.value},
+        )
+
+
 def _check_new(revision: TopologyRevision, last_number: int) -> None:
     if revision.is_approved and revision.number != last_number + 1:
         raise ConflictError(
@@ -121,7 +133,7 @@ class InMemoryRevisionStore:
                     code="revision_exists",
                     details={"revision_id": revision.id},
                 )
-            _check_new(revision, self.last_number(revision.topology_id))
+            _check_draft(revision)
             self._revisions[revision.id] = revision
 
     def get(self, revision_id: str) -> TopologyRevision:
@@ -173,6 +185,8 @@ class InMemoryRevisionStore:
             )
 
 
+_COLUMNS = "id, topology_id, tenant, status, number, content_hash, document"
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS topology_revisions (
     id TEXT PRIMARY KEY,
@@ -209,7 +223,9 @@ class SqliteRevisionStore:
         with self._lock:
             self._db.close()
 
-    def _load(self, document: str, revision_id: str) -> TopologyRevision:
+    def _load(self, row: tuple[Any, ...], revision_id: str) -> TopologyRevision:
+        """Parse a row's document and cross-check it against the indexed columns."""
+        _, topology_id, tenant, status, number, content_hash, document = row
         try:
             revision = TopologyRevision.from_json(document)
         except DomainValidationError as exc:
@@ -218,7 +234,14 @@ class SqliteRevisionStore:
                 code="revision_corrupt",
                 details={"revision_id": revision_id, "errors": exc.details.get("errors", [])},
             ) from exc
-        if revision.id != revision_id:
+        if (
+            revision.id,
+            revision.topology_id,
+            revision.tenant,
+            revision.status.value,
+            revision.number,
+            revision.content_hash,
+        ) != (revision_id, topology_id, tenant, status, number, content_hash):
             raise InvariantViolationError(
                 f"stored revision {revision_id} is corrupt or was tampered with",
                 code="revision_corrupt",
@@ -254,7 +277,7 @@ class SqliteRevisionStore:
                         code="revision_exists",
                         details={"revision_id": revision.id},
                     )
-                _check_new(revision, self.last_number(revision.topology_id))
+                _check_draft(revision)
                 self._db.execute(
                     "INSERT INTO topology_revisions (topology_id, tenant, status, number, "
                     "content_hash, submitted_at, document, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -268,11 +291,11 @@ class SqliteRevisionStore:
     def get(self, revision_id: str) -> TopologyRevision:
         with self._lock:
             row = self._db.execute(
-                "SELECT document FROM topology_revisions WHERE id = ?", (revision_id,)
+                f"SELECT {_COLUMNS} FROM topology_revisions WHERE id = ?", (revision_id,)
             ).fetchone()
         if row is None:
             raise _not_found(revision_id)
-        return self._load(row[0], revision_id)
+        return self._load(row, revision_id)
 
     def update(self, revision: TopologyRevision) -> None:
         with self._lock:
@@ -322,9 +345,9 @@ class SqliteRevisionStore:
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock:
             rows = self._db.execute(
-                f"SELECT id, document FROM topology_revisions{where}", params
+                f"SELECT {_COLUMNS} FROM topology_revisions{where}", params
             ).fetchall()
-        return tuple(sorted((self._load(doc, rid) for rid, doc in rows), key=_sort_key))
+        return tuple(sorted((self._load(row, row[0]) for row in rows), key=_sort_key))
 
     def last_number(self, topology_id: str) -> int:
         with self._lock:

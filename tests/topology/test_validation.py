@@ -201,6 +201,7 @@ def test_every_rule_code_is_exercised() -> None:
         "egress_allowance_missing",
         "egress_too_broad",
         "default_route_forbidden",
+        "route_too_broad",
         "component_unapproved",
         "image_unapproved",
         "licence_unapproved",

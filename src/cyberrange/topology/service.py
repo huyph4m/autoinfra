@@ -36,7 +36,7 @@ from cyberrange.topology.revisions import (
     revision_to_yaml,
 )
 from cyberrange.topology.store import RevisionStore
-from cyberrange.topology.validation import validate_topology
+from cyberrange.topology.validation import check_min_prefixlen, validate_topology
 
 _SUBJECT = "topology_revision"
 
@@ -52,7 +52,9 @@ class RevisionService:
         clock: Clock,
         ids: IdFactory,
         audit: AuditSink,
+        min_prefixlen: Mapping[int, int] | None = None,
     ) -> None:
+        self._min_prefixlen = check_min_prefixlen(min_prefixlen)
         self._store = store
         self._approvals = approvals
         self._clock = clock
@@ -103,7 +105,7 @@ class RevisionService:
 
     def validate(self, topology: Topology) -> ValidationReport:
         """Validate a topology against the current approvals (no side effects)."""
-        return validate_topology(topology, self._approvals)
+        return validate_topology(topology, self._approvals, min_prefixlen=self._min_prefixlen)
 
     # ------------------------------------------------------------------- submit
 
@@ -123,33 +125,20 @@ class RevisionService:
         ``parent_revision_id`` must be a revision of that lineage.
         """
         cid = self._correlation(correlation_id)
-        if topology_id is None:
-            if parent_revision_id is not None:
-                topology_id = self._store.get(parent_revision_id).topology_id
-            else:
-                topology_id = self._ids.new_id(IdPrefix.TOPOLOGY)
-        else:
-            lineage = self._store.list(topology_id=topology_id)
-            if not lineage:
-                raise NotFoundError(
-                    f"no topology {topology_id!r}",
-                    code="topology_not_found",
-                    details={"topology_id": topology_id},
-                )
-            if lineage[0].tenant != topology.tenant:
-                raise ConflictError(
-                    f"topology {topology_id} belongs to another tenant",
-                    code="tenant_mismatch",
-                    details={"topology_id": topology_id},
-                )
-        if parent_revision_id is not None:
-            parent = self._store.get(parent_revision_id)
-            if parent.topology_id != topology_id:
-                raise ConflictError(
-                    f"revision {parent_revision_id} is not part of topology {topology_id}",
-                    code="parent_revision_mismatch",
-                    details={"topology_id": topology_id, "parent_revision_id": parent.id},
-                )
+        try:
+            topology_id = self._lineage(topology, topology_id, parent_revision_id)
+        except (NotFoundError, ConflictError) as exc:
+            self._emit(
+                "topology.submit",
+                None,
+                actor=actor,
+                correlation_id=cid,
+                tenant=topology.tenant,
+                subject_id=topology_id or parent_revision_id or "new",
+                outcome=AuditOutcome.FAILURE,
+                details={"reason": exc.code},
+            )
+            raise
         now = self._clock.now()
         revision = TopologyRevision(
             id=self._ids.new_id(IdPrefix.REVISION),
@@ -175,6 +164,44 @@ class RevisionService:
             details={"errors": len(revision.validation.errors) if revision.validation else 0},
         )
         return revision
+
+    def _lineage(
+        self, topology: Topology, topology_id: str | None, parent_revision_id: str | None
+    ) -> str:
+        if topology_id is None:
+            if parent_revision_id is not None:
+                topology_id = self._store.get(parent_revision_id).topology_id
+            else:
+                topology_id = self._ids.new_id(IdPrefix.TOPOLOGY)
+        else:
+            lineage = self._store.list(topology_id=topology_id)
+            if not lineage:
+                raise NotFoundError(
+                    f"no topology {topology_id!r}",
+                    code="topology_not_found",
+                    details={"topology_id": topology_id},
+                )
+            if lineage[0].tenant != topology.tenant:
+                raise ConflictError(
+                    f"topology {topology_id} belongs to another tenant",
+                    code="tenant_mismatch",
+                    details={"topology_id": topology_id},
+                )
+        if parent_revision_id is not None:
+            parent = self._store.get(parent_revision_id)
+            if parent.tenant != topology.tenant:
+                raise ConflictError(
+                    f"revision {parent_revision_id} belongs to another tenant",
+                    code="tenant_mismatch",
+                    details={"parent_revision_id": parent.id},
+                )
+            if parent.topology_id != topology_id:
+                raise ConflictError(
+                    f"revision {parent_revision_id} is not part of topology {topology_id}",
+                    code="parent_revision_mismatch",
+                    details={"topology_id": topology_id, "parent_revision_id": parent.id},
+                )
+        return topology_id
 
     def update_draft(
         self,
@@ -204,6 +231,16 @@ class RevisionService:
                 details={"revision_id": stored.id, "status": stored.status.value},
             )
         if topology.tenant != stored.tenant:
+            self._emit(
+                "topology.update",
+                stored,
+                actor=actor,
+                correlation_id=cid,
+                tenant=stored.tenant,
+                subject_id=stored.id,
+                outcome=AuditOutcome.FAILURE,
+                details={"reason": "tenant_mismatch"},
+            )
             raise ConflictError(
                 "a draft cannot move to another tenant",
                 code="tenant_mismatch",
@@ -344,6 +381,16 @@ class RevisionService:
         cid = self._correlation(correlation_id)
         stored = self._store.get(revision_id)
         if not stored.is_draft:
+            self._emit(
+                "topology.reject",
+                stored,
+                actor=actor,
+                correlation_id=cid,
+                tenant=stored.tenant,
+                subject_id=stored.id,
+                outcome=AuditOutcome.FAILURE,
+                details={"reason": "revision_not_draft"},
+            )
             raise ConflictError(
                 f"revision {stored.id} is already {stored.status.value}",
                 code="revision_not_draft",

@@ -10,7 +10,9 @@ Diagnostic codes are listed in :data:`DIAGNOSTIC_CODES`.
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from cyberrange.domain import (
@@ -18,6 +20,7 @@ from cyberrange.domain import (
     DomainValidationError,
     Link,
     LinkType,
+    Node,
     NodeRole,
     NodeType,
     Plane,
@@ -28,6 +31,7 @@ from cyberrange.domain import (
 from cyberrange.topology.approvals import ApprovalLookup, ApprovalState
 from cyberrange.topology.compat import (
     EVIDENCE_PORT_TYPES,
+    FORWARDING_LINK_TYPES,
     LINK_PORT_TYPES,
     MIRROR_RECEIVER_ROLES,
     PORT_PLANES,
@@ -36,6 +40,7 @@ from cyberrange.topology.diagnostics import Diagnostic, Severity, ValidationRepo
 from cyberrange.topology.graph import (
     TopologyGraph,
     is_external,
+    is_forwarding_link,
     is_mirror_source,
 )
 
@@ -99,10 +104,17 @@ DIAGNOSTIC_CODES: dict[str, tuple[Severity, str]] = {
         Severity.ERROR,
         "external enclave without an explicit egress allowance",
     ),
-    "egress_too_broad": (Severity.ERROR, "egress allowance to a default route"),
+    "egress_too_broad": (
+        Severity.ERROR,
+        "egress allowances (alone or together) cover a prefix broader than the minimum",
+    ),
     "default_route_forbidden": (
         Severity.ERROR,
-        "default route on an access or site-to-site link",
+        "access/site-to-site routes (alone or together) cover the default route",
+    ),
+    "route_too_broad": (
+        Severity.ERROR,
+        "access/site-to-site routes (alone or together) cover a prefix broader than the minimum",
     ),
     # approvals
     "component_unapproved": (Severity.ERROR, "catalog component is not approved"),
@@ -111,7 +123,10 @@ DIAGNOSTIC_CODES: dict[str, tuple[Severity, str]] = {
     "image_unknown": (Severity.ERROR, "image/firmware version is not in the catalog"),
     "licence_unapproved": (Severity.ERROR, "required licence is not approved"),
     "licence_unknown": (Severity.ERROR, "licence status cannot be determined"),
-    "image_unspecified": (Severity.WARNING, "compute node names neither component nor image"),
+    "image_unspecified": (
+        Severity.ERROR,
+        "vm/container node names neither component nor image, so it cannot be approved",
+    ),
     # documents that do not parse (validate_data only)
     "schema_error": (Severity.ERROR, "document does not match the topology schema"),
 }
@@ -125,14 +140,19 @@ loader codes (``yaml_syntax``, ``yaml_duplicate_key``) as errors.
 _RESTRICTED_NODE_PLANES = frozenset({Plane.MANAGEMENT, Plane.CONTROL, Plane.EVIDENCE})
 _RESTRICTED_ROUTE_PLANES = frozenset({Plane.ACCESS, Plane.EXTERNAL_POC})
 _COMPUTE_TYPES = frozenset({NodeType.VM, NodeType.CONTAINER})
+_ACCESS_BRIDGE_TYPES = frozenset({NodeType.ACCESS_GATEWAY, NodeType.JUMP_HOST})
+_ACCESS_BRIDGE_ROLES = frozenset({NodeRole.ACCESS_GATEWAY, NodeRole.JUMP_HOST})
 
 
 class _Run:
     """One validation pass over one topology."""
 
-    def __init__(self, topology: Topology, approvals: ApprovalLookup) -> None:
+    def __init__(
+        self, topology: Topology, approvals: ApprovalLookup, min_prefixlen: Mapping[int, int]
+    ) -> None:
         self.topology = topology
         self.approvals = approvals
+        self.min_prefixlen = min_prefixlen
         self.graph = TopologyGraph(topology)
         self.found: list[Diagnostic] = []
 
@@ -250,15 +270,6 @@ class _Run:
                             links=(link.id,),
                             ports=(str(ep),),
                         )
-            if link.plane in _RESTRICTED_ROUTE_PLANES and any(
-                route.destination.prefixlen == 0 for route in link.routes
-            ):
-                self.add(
-                    "default_route_forbidden",
-                    f"link {link.id!r} in the {link.plane.value} plane carries a default "
-                    f"route; access and site-to-site links need specific prefixes",
-                    links=(link.id,),
-                )
             if link.inspection_required and not any(
                 node.role == NodeRole.INLINE_DUT or self._mirrored_to_sensor(node.id)
                 for _, node, _ in ends
@@ -320,6 +331,54 @@ class _Run:
                         nodes=(node.id,),
                         links=tuple(sorted({link.id for link, _ in joined})),
                     )
+
+            elif node.type != NodeType.NETWORK:
+                self._check_bridging(node)
+
+    def _check_bridging(self, node: Node) -> None:
+        """A node on the lab-data plane must not also forward into another plane.
+
+        Allowed: its own management port on an ``oob_management`` link (never a
+        forwarding link), telemetry export from its own telemetry port straight to a
+        collector over an evidence-plane link, and access-plane links on access gateways
+        and jump hosts (their job is to bring users into the lab).
+        """
+        graph = self.graph
+        links = graph.links_of[node.id]
+        if not any(is_forwarding_link(link) for link in links):
+            return
+        bridges = node.type in _ACCESS_BRIDGE_TYPES or node.role in _ACCESS_BRIDGE_ROLES
+        offending: dict[bool, list[str]] = {True: [], False: []}
+        for link in links:
+            if link.type not in FORWARDING_LINK_TYPES or link.plane == Plane.LAB_DATA:
+                continue
+            if link.plane == Plane.ACCESS and bridges:
+                continue
+            if link.plane == Plane.EVIDENCE:
+                own = next(ep for ep in link.endpoints if ep.node == node.id)
+                peer = graph.nodes[link.other_end(node.id).node]
+                if (
+                    graph.port_type(own.node, own.port) == PortType.TELEMETRY
+                    and peer.role == NodeRole.COLLECTOR
+                ):
+                    continue
+            offending[link.plane == Plane.EVIDENCE].append(link.id)
+        for evidence, link_ids in sorted(offending.items()):
+            if not link_ids:
+                continue
+            what = (
+                "evidence-plane links other than its own telemetry export to a collector"
+                if evidence
+                else "forwarding links in another plane (management belongs on an "
+                "oob_management link)"
+            )
+            self.add(
+                "evidence_path_in_band" if evidence else "plane_separation",
+                f"node {node.id!r} carries lab-data traffic and also {what}: "
+                f"{', '.join(repr(i) for i in link_ids)}",
+                nodes=(node.id,),
+                links=tuple(link_ids),
+            )
 
     # -------------------------------------------------------------- addressing
 
@@ -490,7 +549,7 @@ class _Run:
             coverage = graph.coverage(inspection) if inspection is not None else frozenset()
             for source, target in pairs:
                 if inspection is not None and source not in coverage and target not in coverage:
-                    detour = graph.paths_from(source, removed=coverage)
+                    detour = graph.detour_paths_from(source, removed=coverage)
                     if target in detour:
                         path_nodes, path_links = graph.trace(detour, target)
                         self.add(
@@ -530,14 +589,35 @@ class _Run:
                     nodes=tuple(ep.node for ep in link.endpoints),
                     links=(link.id,),
                 )
-        for rule in self.topology.egress.allow:
-            if rule.destination.prefixlen == 0:
-                self.add(
-                    "egress_too_broad",
-                    f"egress rule {rule.id!r} allows the default route {rule.destination}; "
-                    f"egress allowances must name specific prefixes",
-                    nodes=(rule.source_node,) if rule.source_node else (),
-                )
+        rules = {rule.id: rule for rule in self.topology.egress.allow}
+        for aggregate, refs in _broad_aggregates(
+            [(rule.destination, rule.id) for rule in rules.values()], self.min_prefixlen
+        ):
+            sources = sorted({rules[r].source_node for r in refs if rules[r].source_node})
+            self.add(
+                "egress_too_broad",
+                f"egress rule(s) {', '.join(repr(r) for r in refs)} together allow "
+                f"{aggregate}, broader than /{self.min_prefixlen[aggregate.version]}; "
+                f"egress allowances must name specific prefixes",
+                nodes=tuple(sources),
+            )
+        routed = [
+            (route.destination, link.id)
+            for link in self.topology.links
+            if link.plane in _RESTRICTED_ROUTE_PLANES
+            or link.type == LinkType.ENCRYPTED_SITE_TO_SITE
+            for route in link.routes
+        ]
+        for aggregate, refs in _broad_aggregates(routed, self.min_prefixlen):
+            default = aggregate.prefixlen == 0
+            self.add(
+                "default_route_forbidden" if default else "route_too_broad",
+                f"routes on access/site-to-site link(s) {', '.join(repr(r) for r in refs)} "
+                f"together cover {aggregate}"
+                + ("" if default else f", broader than /{self.min_prefixlen[aggregate.version]}")
+                + "; access and site-to-site links need specific prefixes",
+                links=tuple(refs),
+            )
         for node in self.topology.nodes:
             if not is_external(node):
                 continue
@@ -625,28 +705,84 @@ def _state(answer: object) -> ApprovalState:
         return ApprovalState.UNKNOWN
 
 
-def validate_topology(topology: Topology, approvals: ApprovalLookup) -> ValidationReport:
-    """Run every semantic rule and return all diagnostics in a stable order."""
+DEFAULT_MIN_PREFIXLEN: Mapping[int, int] = MappingProxyType({4: 8, 6: 32})
+"""Shortest prefix an egress allowance or access/site-to-site route may cover, per IP
+version: anything broader (e.g. ``/7`` for IPv4, ``/31`` for IPv6) is rejected, and so is
+a set of prefixes that together aggregate to something broader (``0/1 + 128/1``)."""
+
+_MIN_CONFIGURABLE = 2
+"""A configured minimum can never be below /2, so ``/0``, ``/1`` and split defaults are
+always rejected."""
+
+
+def check_min_prefixlen(min_prefixlen: Mapping[int, int] | None) -> Mapping[int, int]:
+    """Validate a minimum-prefix setting (``{4: n, 6: m}``); ``None`` gives the default."""
+    if min_prefixlen is None:
+        return DEFAULT_MIN_PREFIXLEN
+    limits = {4: 32, 6: 128}
+    if set(min_prefixlen) != {4, 6} or not all(
+        isinstance(v, int) and not isinstance(v, bool) and _MIN_CONFIGURABLE <= v <= limits[k]
+        for k, v in min_prefixlen.items()
+    ):
+        raise DomainValidationError(
+            "min_prefixlen must map 4 and 6 to prefix lengths between /2 and the address size",
+            code="invalid_min_prefixlen",
+        )
+    return MappingProxyType(dict(min_prefixlen))
+
+
+def _broad_aggregates(
+    members: list[tuple[Any, str]], min_prefixlen: Mapping[int, int]
+) -> list[tuple[Any, tuple[str, ...]]]:
+    """Aggregates of ``(network, ref)`` members broader than allowed, with their refs."""
+    found = []
+    for version in (4, 6):
+        nets = [(net, ref) for net, ref in members if net.version == version]
+        for aggregate in ipaddress.collapse_addresses(sorted({net for net, _ in nets})):
+            if aggregate.prefixlen < min_prefixlen[version]:
+                refs = tuple(sorted({ref for net, ref in nets if net.subnet_of(aggregate)}))
+                found.append((aggregate, refs))
+    return found
+
+
+def validate_topology(
+    topology: Topology,
+    approvals: ApprovalLookup,
+    *,
+    min_prefixlen: Mapping[int, int] | None = None,
+) -> ValidationReport:
+    """Run every semantic rule and return all diagnostics in a stable order.
+
+    ``min_prefixlen`` overrides :data:`DEFAULT_MIN_PREFIXLEN` (never below /2).
+    """
     return ValidationReport(
         topology_hash=topology.compute_hash(),
-        diagnostics=_Run(topology, approvals).run(),
+        diagnostics=_Run(topology, approvals, check_min_prefixlen(min_prefixlen)).run(),
     )
 
 
 class TopologyValidator:
-    """A validator bound to an :class:`ApprovalLookup`."""
+    """A validator bound to an :class:`ApprovalLookup` and prefix settings."""
 
-    def __init__(self, approvals: ApprovalLookup) -> None:
+    def __init__(
+        self, approvals: ApprovalLookup, *, min_prefixlen: Mapping[int, int] | None = None
+    ) -> None:
         self._approvals = approvals
+        self._min_prefixlen = check_min_prefixlen(min_prefixlen)
 
     def validate(self, topology: Topology) -> ValidationReport:
-        return validate_topology(topology, self._approvals)
+        return validate_topology(topology, self._approvals, min_prefixlen=self._min_prefixlen)
 
     def validate_data(self, data: Mapping[str, Any] | str) -> ValidationReport:
-        return validate_data(data, self._approvals)
+        return validate_data(data, self._approvals, min_prefixlen=self._min_prefixlen)
 
 
-def validate_data(data: Mapping[str, Any] | str, approvals: ApprovalLookup) -> ValidationReport:
+def validate_data(
+    data: Mapping[str, Any] | str,
+    approvals: ApprovalLookup,
+    *,
+    min_prefixlen: Mapping[int, int] | None = None,
+) -> ValidationReport:
     """Validate an unparsed topology document (mapping, or YAML/JSON text).
 
     Schema and structural failures become error diagnostics instead of an exception, so a
@@ -657,7 +793,7 @@ def validate_data(data: Mapping[str, Any] | str, approvals: ApprovalLookup) -> V
         topology = Topology.parse(load_yaml(data) if isinstance(data, str) else data)
     except DomainValidationError as exc:
         return ValidationReport(diagnostics=_schema_diagnostics(exc))
-    return validate_topology(topology, approvals)
+    return validate_topology(topology, approvals, min_prefixlen=min_prefixlen)
 
 
 def _schema_diagnostics(exc: DomainValidationError) -> tuple[Diagnostic, ...]:

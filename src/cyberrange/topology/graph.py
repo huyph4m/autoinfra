@@ -5,6 +5,12 @@ The *flow graph* has an edge for every lab-data forwarding link (``l2_segment``,
 site-to-site link. Only *transit* nodes (segments, switches, routers, inline DUTs, access
 gateways, anything with the ``forwarding`` role) pass traffic between their ports; every
 other node is a host that can start or end a path but never sits in the middle of one.
+This strict graph answers declared reachability.
+
+Bypass detection uses a separate fail-closed graph (:meth:`TopologyGraph.detour_paths_from`):
+``l2_segment``/``routed``/``inline_forwarding`` links of *every* plane plus site-to-site
+tunnels, and every multi-homed node except passive sensors and collectors is assumed to
+forward, because the validator cannot know that a guest does not route.
 """
 
 from __future__ import annotations
@@ -30,6 +36,16 @@ def is_forwarding_link(link: Link) -> bool:
 def is_flow_link(link: Link) -> bool:
     """True for a link a declared flow may traverse (lab-data or site-to-site tunnel)."""
     return is_forwarding_link(link) or link.type == LinkType.ENCRYPTED_SITE_TO_SITE
+
+
+def is_bypass_link(link: Link) -> bool:
+    """True for a link that could carry traffic around a control, whatever its plane.
+
+    Every ``l2_segment``/``routed``/``inline_forwarding`` link (in any plane) and every
+    site-to-site tunnel. Only dedicated ``oob_management`` links and ``tap_mirror`` links
+    are left out; plane separation polices those.
+    """
+    return link.type in FORWARDING_LINK_TYPES or link.type == LinkType.ENCRYPTED_SITE_TO_SITE
 
 
 def is_transit(node: Node) -> bool:
@@ -72,6 +88,23 @@ class TopologyGraph:
                     self.adjacency[b.node].append((a.node, link.id))
         for peers in self.adjacency.values():
             peers.sort()
+        # Fail-closed graph for bypass search: links of any plane, and every node that
+        # could forward (anything multi-homed except evidence receivers) is transit.
+        self.bypass_adjacency: dict[str, list[tuple[str, str]]] = {n.id: [] for n in topology.nodes}
+        for link in topology.links:
+            if is_bypass_link(link):
+                a, b = link.endpoints
+                if a.node != b.node:
+                    self.bypass_adjacency[a.node].append((b.node, link.id))
+                    self.bypass_adjacency[b.node].append((a.node, link.id))
+        for peers in self.bypass_adjacency.values():
+            peers.sort()
+        self.bypass_transit: frozenset[str] = self.transit | frozenset(
+            n.id
+            for n in topology.nodes
+            if n.role not in MIRROR_RECEIVER_ROLES
+            and len({link for _, link in self.bypass_adjacency[n.id]}) >= 2
+        )
         self.mirrored_by: dict[str, frozenset[str]] = self._mirrors()
         self.observed: frozenset[str] = self._observed()
 
@@ -146,8 +179,29 @@ class TopologyGraph:
     ) -> dict[str, tuple[str, str] | None]:
         """Breadth-first tree from ``source``: node -> (previous node, link) or ``None``.
 
-        Paths only continue through transit nodes and never enter a ``removed`` node.
+        Uses the strict lab-data graph (declared reachability). Paths only continue
+        through transit nodes and never enter a ``removed`` node.
         """
+        return self._tree(source, removed, self.adjacency, self.transit)
+
+    def detour_paths_from(
+        self, source: str, removed: Iterable[str] = ()
+    ) -> dict[str, tuple[str, str] | None]:
+        """Like :meth:`paths_from` on the fail-closed bypass graph.
+
+        Links of every plane count, and any multi-homed node other than a passive sensor
+        or collector is assumed able to forward: the validator cannot know a guest does
+        not route, so a path through it is a possible bypass.
+        """
+        return self._tree(source, removed, self.bypass_adjacency, self.bypass_transit)
+
+    @staticmethod
+    def _tree(
+        source: str,
+        removed: Iterable[str],
+        adjacency: Mapping[str, list[tuple[str, str]]],
+        transit: frozenset[str],
+    ) -> dict[str, tuple[str, str] | None]:
         blocked = set(removed)
         parents: dict[str, tuple[str, str] | None] = {}
         if source in blocked:
@@ -156,9 +210,9 @@ class TopologyGraph:
         queue = deque([source])
         while queue:
             current = queue.popleft()
-            if current != source and current not in self.transit:
+            if current != source and current not in transit:
                 continue
-            for peer, link_id in self.adjacency[current]:
+            for peer, link_id in adjacency[current]:
                 if peer not in parents and peer not in blocked:
                     parents[peer] = (current, link_id)
                     queue.append(peer)

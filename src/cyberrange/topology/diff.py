@@ -144,7 +144,9 @@ def _attribute_changes(
     _flatten(new, "", flat_new)
     changes = []
     for path in sorted(set(flat_old) | set(flat_new)):
-        before, after = flat_old.get(path), flat_new.get(path)
+        before, after = _jsonable(flat_old.get(path)), _jsonable(flat_new.get(path))
+        # An empty map is "unset": a map going {} -> {k: v} is reported only as the
+        # change of ``path.k``, never as a phantom change of ``path`` itself.
         if canonical_json(before) != canonical_json(after):
             changes.append(
                 Change(
@@ -152,8 +154,8 @@ def _attribute_changes(
                     entity=entity,
                     ref=ref,
                     field=path,
-                    old=_jsonable(before),
-                    new=_jsonable(after),
+                    old=before,
+                    new=after,
                 )
             )
     return changes

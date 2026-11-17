@@ -39,6 +39,7 @@ from cyberrange.topology.diff import (
 )
 from cyberrange.topology.graph import (
     TopologyGraph,
+    is_bypass_link,
     is_external,
     is_flow_link,
     is_forwarding_link,
@@ -56,13 +57,16 @@ from cyberrange.topology.revisions import (
 from cyberrange.topology.service import RevisionService
 from cyberrange.topology.store import InMemoryRevisionStore, RevisionStore, SqliteRevisionStore
 from cyberrange.topology.validation import (
+    DEFAULT_MIN_PREFIXLEN,
     DIAGNOSTIC_CODES,
     TopologyValidator,
+    check_min_prefixlen,
     validate_data,
     validate_topology,
 )
 
 __all__ = [
+    "DEFAULT_MIN_PREFIXLEN",
     "DIAGNOSTIC_CODES",
     "LINK_PORT_TYPES",
     "PORT_PLANES",
@@ -84,9 +88,11 @@ __all__ = [
     "TopologyRevision",
     "TopologyValidator",
     "ValidationReport",
+    "check_min_prefixlen",
     "compatible_link_types",
     "connection_problems",
     "diff_topologies",
+    "is_bypass_link",
     "is_compatible",
     "is_external",
     "is_flow_link",
