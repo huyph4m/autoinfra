@@ -9,3 +9,8 @@ htmlcov/
 .worktrees/
 *.sqlite
 *.db
+node_modules/
+src/cyberrange/web/static/
+frontend/dist/
+test-results/
+playwright-report/

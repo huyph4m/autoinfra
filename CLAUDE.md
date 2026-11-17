@@ -6,17 +6,21 @@ update it in the same change that makes it stale.
 ## What this is
 
 A vendor-neutral cyber range orchestration platform, built from
-`docs/plan/implementation-plan.md` (the source of truth for scope — cite section numbers,
-e.g. "plan §4.3"). Users compose or pick an approved topology, reserve resources,
+`docs/plan/implementation-plan.md` as amended by `docs/plan/amendments.md` (together the
+source of truth for scope — cite "plan §4.3" or "amendment A1"; amendments win). Users compose or pick an approved topology, reserve resources,
 provision an isolated range, pick a test case, get an explainable stimulus plan
 (TRex / Ostinato / Atomic Red Team / MITRE Caldera), run it, and receive a
 hash-verified evidence package and scorecard; then everything is torn down cleanly.
 
-**Current target: the mock-provider MVP** (plan §4.5 step 1–3, §14 next-step 4). Every
-provider, generator, emulation tool, VPN gateway, and device sits behind an adapter with a
-*simulated* backend. Nothing in this repo may open sockets to real infrastructure, shell
-out to real tools, or generate real attack traffic. Emulation content is metadata only
-(technique IDs, profile names, counters) — never payloads or exploit code.
+**Current target: the MVP** (plan §4.5 steps 1–3). Infrastructure is provisioned on
+**VMware ESXi** through the vSphere API (amendment A1); a mock provider with the same
+adapter contract is the default for tests and development. Generators, emulation tools,
+VPN gateways, and devices sit behind adapters with *simulated* backends. The only code
+allowed to talk to real infrastructure is `providers/esxi`'s `PyVmomiClient`, and only
+when a site is explicitly configured for it; tests never do unless opted in by
+environment variable. Nothing shells out to real tools or generates real attack traffic.
+Emulation content is metadata only (technique IDs, profile names, counters) — never
+payloads or exploit code.
 
 ## Layout
 
@@ -29,6 +33,7 @@ src/cyberrange/
   catalog/     component catalog + topology templates
   inventory/   sites, capacity, IPAM, VLAN/VRF pools, reservations, quotas
   adapters/    adapter contract, capability manifest, registry, mock provider, conformance
+  providers/   real infrastructure providers: esxi/ (vSphere via pyVmomi + in-repo fake)
   compiler/    topology revision -> site placement -> allocation -> execution plan
   workflow/    durable workflow engine, range lifecycle (provision/reset/teardown/reconcile)
   stimulus/    TRex, Ostinato, Atomic Red Team, Caldera adapters (simulated drivers)
@@ -38,10 +43,11 @@ src/cyberrange/
   access/      user VPN (WireGuard/OpenVPN) + site-to-site access adapters
   poc/         POC charter, control-class blueprints, bake-off comparison
   api/         FastAPI application
-  web/         static visual topology designer served by the API
+  web/         serves the built designer (static/ is build output, git-ignored)
   cli.py       operator CLI
+frontend/      n8n-style topology designer: Vue 3 + Vue Flow + TypeScript + Vite (amendment A2)
 tests/<package>/   mirrors src layout;  tests/e2e/ for cross-package scenarios
-docs/plan/     the implementation plan      docs/tasks/BACKLOG.md   task specs + status
+docs/plan/     plan + amendments.md         docs/tasks/BACKLOG.md   task specs + status
 docs/process.md  delivery workflow          docs/reviews/           reviewer verdicts
 ```
 
@@ -64,7 +70,8 @@ All three gates (pytest, ruff check, ruff format --check) must pass before a tas
   recorded facts (revisions, manifests, receipts, audit events, evidence) are
   `frozen=True`. `extra="forbid"` on anything parsed from user input.
 - Runtime dependencies are limited to those in `pyproject.toml` (pydantic, PyYAML,
-  FastAPI, uvicorn) plus the stdlib. Durable state uses stdlib `sqlite3`. Do not add
+  FastAPI, uvicorn) plus the stdlib; `pyVmomi` is an optional extra (`esxi`) imported
+  lazily and only inside `providers/esxi`. Durable state uses stdlib `sqlite3`. Do not add
   dependencies in a task; raise it with the orchestrator.
 - **Import shared things from `cyberrange.domain`** — IDs, `Clock`, error base classes,
   `canonical_hash`, enums, lifecycle state machines, `AuditSink`. Never redefine them

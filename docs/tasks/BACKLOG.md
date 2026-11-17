@@ -1,6 +1,7 @@
 # Task backlog
 
-Derived from `docs/plan/implementation-plan.md`. Process: `docs/process.md`.
+Derived from `docs/plan/implementation-plan.md` as amended by `docs/plan/amendments.md`
+(A1: VMware ESXi provider; A2: n8n-style designer). Process: `docs/process.md`.
 Only the orchestrator edits this file.
 
 Every task shares this definition of done: acceptance criteria each proven by a test;
@@ -28,8 +29,9 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
 | T16 | REST API | 5 | T02–T14 | pending |
-| T17 | Visual topology designer (web) | 6 | T16 | pending |
-| T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 | pending |
+| T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
+| T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
+| T19 | VMware ESXi provider adapter | 3 | T06 | pending |
 
 ---
 
@@ -196,7 +198,11 @@ Acceptance:
 Scope:
 - Site inventory: sites with capacity (vCPU, memory, storage), physical DUTs, generator
   ports with speeds, licences, supported adapter families, isolation tier, maintenance
-  windows. Loaded from YAML; a sample single-site inventory ships with the package.
+  windows. Each site names its compute/network **provider** (`esxi` or `mock`,
+  amendment A1) and, for ESXi, models hosts, datastores with free space, approved
+  template/image locations, and the VLAN range usable for range port groups (connection
+  details only as an endpoint name plus `SecretRef`). Loaded from YAML; a sample
+  single-site ESXi inventory and a mock-provider inventory ship with the package.
 - Allocators: IPAM (non-overlapping subnets from pools, per-tenant), VLAN/VXLAN IDs,
   VRF names, DNS names. Release returns resources; double release is an error.
 - Reservation service: time-window-aware exclusive locks on DUTs, generator ports,
@@ -366,7 +372,10 @@ Scope: compile an *approved* topology revision into a frozen, hashable
   explanation of why each candidate was accepted or rejected.
 - Resolve allocations through T05 (compute, IP space, VLAN/VXLAN, VRF, DNS, access
   routes, appliance interfaces, generator ports) and bind each node/link to an adapter
-  from the T06 registry.
+  from the T06 registry — the compute/network adapter is the one registered for the
+  selected site's provider (`esxi` per amendment A1, or `mock`); the compiler itself
+  stays provider-neutral and emits only normalized commands. Container nodes on an ESXi
+  site compile to a container-host VM step plus a container step.
 - Emit plan steps as a DAG in the order of §4.3 step 4 (reserve → segments → compute →
   appliances → access and tools → telemetry → bootstrap → readiness checks), each step
   with adapter, normalized command, parameters, dependencies, deterministic idempotency
@@ -592,26 +601,44 @@ Acceptance:
 
 ---
 
-## T17 — Visual topology designer (web)
+## T17 — n8n-style visual topology designer (web)
 
-**Plan:** §4.1, §10.1 step 1, §2 principle "the canvas is not the source of truth".
-**Owns:** `src/cyberrange/web/`, `tests/web/`
+**Plan:** §4.1, §10.1 step 1, §2 principle "the canvas is not the source of truth"; **amendment A2** (read it first — it is the UX specification).
+**Owns:** `frontend/`, `src/cyberrange/web/`, `tests/web/`
 **Depends:** T16
 
-Scope: a dependency-free static single-page app (HTML/CSS/vanilla JS, SVG canvas) served
-by the API at `/designer`: component palette from the catalog API; drag-and-drop nodes;
-typed ports and typed links with client-side compatibility hints; zone/role assignment;
-template picker with variable form; live validation diagnostics from the API highlighted
-on the canvas; save as draft / submit for review; revision list and diff view;
-YAML/JSON import and export. The server-side topology is authoritative: the canvas
-stores only layout hints alongside the topology and never provider commands or
-credentials.
+Scope: a single-page topology editor with the look and interaction model of the n8n
+workflow editor, built with Vue 3 + Vue Flow (`@vue-flow/core`, `background`,
+`controls`, `minimap`) + TypeScript + Vite in `frontend/`, building into
+`src/cyberrange/web/static/` (git-ignored) and served by the API at `/designer`. All
+assets are bundled — no CDN or other external requests at runtime. Original code, icons,
+and styling; nothing copied from n8n.
+- Canvas: dotted grid, pan/zoom/fit, zoom controls, minimap; rounded node cards with type
+  icon, name, subtitle (role · zone), status badge, and typed port handles; smooth curved
+  typed edges drawn handle-to-handle, styled per link type; "+" on a handle to add and
+  connect a node in one step; sticky notes.
+- Node creator: right-hand sliding panel (button and Tab key), searchable and grouped by
+  category, fed by the catalog API; drag or click to add.
+- Node details panel on double-click: forms generated from the component config schema;
+  port and addressing editing; link details panel for link type, zone, bandwidth.
+- Typed connections: incompatible port/link combinations are refused at drag time with a
+  reason; server validation diagnostics appear as badges on the offending nodes/edges and
+  in a problems drawer that focuses the element on click.
+- Top bar: editable name, revision/status tag, save draft, validate, submit for review;
+  templates gallery with a variable form; revision list and visual diff; YAML/JSON
+  import/export; when a range is provisioning, per-node live state from the API.
+- Editing: multi-select, copy/paste, duplicate, delete, undo/redo, keyboard shortcuts.
+- The server topology is authoritative; layout positions and sticky notes are stored as
+  hints outside the topology content hash; no provider commands or credentials.
 
 Acceptance:
-1. Playwright tests (Chromium is preinstalled; see `CLAUDE.md` of the environment — use `--trace off`) cover: add two nodes and link them, incompatible link is refused, load a template, validation errors are shown, save and reload round-trips.
-2. Exported YAML from the canvas loads through the domain model with an identical hash to the server's stored draft.
-3. The page works with no external network requests (no CDNs).
-4. Layout hints do not change the topology content hash.
+1. Playwright tests (Chromium is preinstalled; run with `--trace off`) cover: open the node creator, search, add two nodes, connect them by dragging handles; an incompatible connection is refused with a message; load a template from the gallery; validation errors show as badges and in the problems drawer; edit a parameter in the node details panel; undo/redo; save and reload round-trips including positions.
+2. Exported YAML loads through the domain model with a hash identical to the server's stored draft; moving nodes or adding sticky notes does not change the topology content hash.
+3. No network request leaves the app origin (asserted in Playwright).
+4. `npm run build`, `npm run lint`, and `npm run test` (unit tests for the graph ↔ topology mapping and the connection-compatibility rules) pass; the API serves the built app at `/designer` and returns a clear message when it has not been built.
+5. Screenshots of the editor (empty canvas, populated topology with diagnostics, node creator open, node details open) are saved to `docs/designer/` for orchestrator review of the n8n-like UX.
+
+**Also owns:** `docs/designer/`
 
 ---
 
@@ -629,7 +656,10 @@ Scope:
   provisioning → teardown with injected partial failure; (2) trainee/trainer remote
   access including isolation and expiry; (3) test-case selection and stimulus resolution
   through to scorecard; (4) two-candidate IPS/NGFW bake-off; (5) site-to-site POC
-  including fail-closed route withdrawal.
+  including fail-closed route withdrawal. Scenario 1 additionally runs against the ESXi
+  adapter backed by the T19 fake vSphere client, and an **opt-in live smoke test**
+  (skipped unless `CYBERRANGE_ESXI_HOST` and credential env vars are set) provisions and
+  fully deprovisions one small template on a real ESXi host.
 - `docs/acceptance.md`: a matrix mapping each §13 acceptance gate to the tests that
   demonstrate it (mock-level) and stating plainly what still needs real infrastructure.
 - `docs/runbooks/`: daily health check, pre-event readiness, emergency response,
@@ -641,3 +671,48 @@ Acceptance:
 3. CLI commands have tests for success and failure exit codes; `cyberrange scenario run` produces a verifiable evidence package on disk.
 4. `docs/acceptance.md` references only tests that exist (checked by a test).
 5. Runbook command snippets are exercised by a test that extracts and runs them in dry-run mode.
+
+---
+
+## T19 — VMware ESXi provider adapter
+
+**Plan:** §4.4 compute and network families, §4.3 steps 5–6, §9 provider-timeout behaviour; **amendment A1** (read it first).
+**Owns:** `src/cyberrange/providers/esxi/`, `src/cyberrange/providers/__init__.py`, `tests/providers/`, `docs/providers/esxi.md`
+**Depends:** T06
+
+Scope: compute and network adapters for VMware ESXi implementing the T06 contract and
+capability manifest, registered under provider name `esxi`.
+- A narrow `VSphereClient` protocol expressing only the operations the adapters need
+  (connect/about, find template, clone or copy-and-register VM, reconfigure CPU/memory/
+  NICs, power on/off, snapshot/revert/remove, destroy VM, create/remove folder or
+  resource pool, create/remove vSwitch and port group with VLAN and security policy,
+  list inventory under a folder, wait for task). Two implementations:
+  `PyVmomiClient` (real; imports `pyVmomi` lazily so the package works without the
+  optional `esxi` extra; TLS verification on by default; credentials resolved from
+  `SecretRef` → environment at connect time, never stored or logged) and
+  `FakeVSphereClient` (in-memory, deterministic, with the same fault-injection modes as
+  the T06 mock provider and vCenter/standalone modes).
+- Compute adapter: VM from approved template (clone under vCenter, disk copy + register
+  on standalone), configure, power, snapshot for the reset checkpoint, revert, destroy.
+  Every VM is placed in the reservation's folder/resource pool and annotated with
+  reservation and idempotency key; idempotent create finds the existing VM by that key.
+- Network adapter: per-range standard vSwitch, a port group per segment with the
+  allocated VLAN, mirror/promiscuous port group for TAP links, uplink only when the
+  normalized command carries an approved external path.
+- **Ownership guard**: before any destructive call the adapter verifies the object is in
+  the reservation's folder and annotated with that reservation ID; otherwise it refuses
+  with a structured error. Cleanup enumerates only that folder/vSwitch.
+- vSphere task failures and timeouts map to structured error receipts that truthfully
+  list partial resources; the adapter exposes provider inventory for reconciliation.
+- `docs/providers/esxi.md`: prerequisites (licensed ESXi 7/8 or vCenter, service account
+  privileges, template preparation, datastore and VLAN ranges), configuration, and how to
+  run the live smoke test.
+
+Acceptance:
+1. Both adapters pass the T06 conformance suite against `FakeVSphereClient` in vCenter mode and in standalone mode.
+2. Provisioning then cleanup of a multi-VM, multi-segment range leaves the fake inventory empty; a pre-existing unrelated VM, port group, and vSwitch are untouched.
+3. A destructive call on a VM outside the reservation folder, or whose annotation names another reservation, is refused and nothing is changed.
+4. Repeating create with the same idempotency key returns the same receipt and one VM; a create interrupted after the VM exists (fault injection) is completed, not duplicated, on retry.
+5. Each fault mode (task error, timeout, failure during cleanup, partial NIC attach) yields a structured error receipt and an accurate partial-resource list.
+6. Snapshot then revert restores the recorded VM state in the fake; reset uses it.
+7. `import cyberrange.providers.esxi` works without `pyVmomi` installed (tested by blocking the import); `PyVmomiClient` is unit-tested against stubbed `pyVmomi` objects for call shape, and no test or log output contains a credential value.
