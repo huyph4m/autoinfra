@@ -50,6 +50,9 @@ class FrozenDict(dict[Any, Any]):
     setdefault = _immutable
     update = _immutable
 
+    def __hash__(self) -> int:  # type: ignore[override]
+        return hash(frozenset(self.items()))
+
     def __reduce__(self) -> tuple[Any, ...]:
         return (type(self), (dict(self),))
 
@@ -120,6 +123,9 @@ class DomainModel(BaseModel):
       so that subclasses remain free to declare a ``content_hash`` *field*.)
     * :meth:`evolve` - a re-validated copy with some fields changed.
     * ``parse`` / ``from_json`` / ``from_yaml`` raise ``DomainValidationError``.
+    * ``model_copy(update=...)`` re-validates. ``model_construct`` is pydantic's explicit
+      "trusted data" escape hatch and must not be used on domain models.
+    * Instances are hashable (usable in sets / as dict keys).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
@@ -139,6 +145,16 @@ class DomainModel(BaseModel):
         data = {name: getattr(self, name) for name in type(self).model_fields}
         data.update(changes)
         return type(self).parse(data)
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """Copy; with ``update`` the result is fully re-validated (same as :meth:`evolve`).
+
+        Pydantic's own ``model_copy(update=...)`` skips validation, which would let a frozen
+        record change without its invariants (e.g. approval-hash binding) being checked.
+        """
+        if update:
+            return self.evolve(**dict(update))
+        return super().model_copy(deep=deep)
 
     @classmethod
     def parse(cls, data: Any) -> Self:

@@ -332,3 +332,81 @@ def test_find_forbidden_content_reports_all_paths_in_order() -> None:
         ("secret_value_forbidden", "pem"),
         ("secret_requires_ref", "z.password"),
     ]
+
+
+# Values below are obvious fakes; they only exercise the pattern matching.
+@pytest.mark.parametrize(
+    "data,code",
+    [
+        # credential-named keys
+        ({"pass": "x"}, "secret_requires_ref"),
+        ({"pw": "x"}, "secret_requires_ref"),
+        ({"admin_pw": "x"}, "secret_requires_ref"),
+        ({"ssh_key": "x"}, "secret_requires_ref"),
+        ({"sshKey": "x"}, "secret_requires_ref"),
+        ({"wg_private": "x"}, "secret_requires_ref"),
+        ({"community": "public"}, "secret_requires_ref"),
+        ({"snmp_community": "public"}, "secret_requires_ref"),
+        ({"connection_string": "x"}, "secret_requires_ref"),
+        ({"dsn": "x"}, "secret_requires_ref"),
+        ({"enable": "x"}, "secret_requires_ref"),
+        ({"key": "x"}, "secret_requires_ref"),
+        ({"password": 123456}, "secret_requires_ref"),  # numbers only under measure keys
+        ({"token_count": "3"}, "secret_requires_ref"),  # ... and only as numbers
+        ({"credentials": {"user": "a"}}, "secret_requires_ref"),
+        # credential-bearing values
+        ({"endpoint": "https://admin:fake-pass@vc.local/sdk"}, "secret_value_forbidden"),
+        ({"db": "Server=db1;User Id=sa;Password=fake"}, "secret_value_forbidden"),
+        ({"url": "https://h/?token=abcdef"}, "secret_value_forbidden"),
+        ({"cfg": "hostname r1\nenable secret 0 fake"}, "secret_value_forbidden"),
+        ({"cfg": "username admin password 0 fake"}, "secret_value_forbidden"),
+        ({"cfg": "snmp-server community fake RO"}, "secret_value_forbidden"),
+        ({"id": "AKIA" + "ABCDEFGHIJKLMNOP"}, "secret_value_forbidden"),
+        ({"t": "ghp_" + "a" * 36}, "secret_value_forbidden"),
+        ({"j": "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2ln"}, "secret_value_forbidden"),
+        ({"list": ["ok", "https://u:p@h"]}, "secret_value_forbidden"),
+        # command-carrying keys
+        ({"entrypoint": "/bin/x"}, "provider_command_forbidden"),
+        ({"post_install": "x"}, "provider_command_forbidden"),
+        ({"startup_script": "x"}, "provider_command_forbidden"),
+        ({"playbook": "site.yml"}, "provider_command_forbidden"),
+        ({"powershell": "x"}, "provider_command_forbidden"),
+        ({"bash": "x"}, "provider_command_forbidden"),
+        ({"run": "x"}, "provider_command_forbidden"),
+        ({"guest_ops": "x"}, "provider_command_forbidden"),
+        ({"commands": ["a", "b"]}, "provider_command_forbidden"),
+        ({"cmd": {"argv": "x"}}, "provider_command_forbidden"),
+    ],
+)
+def test_guard_rejects_common_credential_and_command_shapes(data: dict, code: str) -> None:
+    problems = find_forbidden_content(data)
+    assert problems and problems[0][0] == code, problems
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"credentials_revoked": True},
+        {"password_changed": False},
+        {"token": None},
+        {"token_count": 3},
+        {"password_max_age_days": 90},
+        {"commands_executed": 2},
+        {"exec_time_ms": 5.5},
+        {"run_id": "run_000001"},
+        {"steps_total": 4},
+        {"public_key": "fake-public-key"},
+        {"idempotency_key": "req-1"},
+        {"private_subnet": "10.0.0.0/24"},
+        {"enable_ssh": True},
+        {"keyboard": "us"},
+        {"operation": "configure"},
+        {"password": "secret://tenant-a/db/admin"},
+        {"endpoint": "https://vc.local/sdk"},
+        {"endpoint": "https://user@vc.local/sdk"},  # userinfo without a password
+        {"note": "rotate the password weekly"},
+        {"hash": "sha256:" + "a" * 64},
+    ],
+)
+def test_guard_accepts_harmless_values(data: dict) -> None:
+    assert find_forbidden_content(data) == []

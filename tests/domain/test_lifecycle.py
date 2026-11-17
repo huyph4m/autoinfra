@@ -9,6 +9,7 @@ state is attempted from it.
 from __future__ import annotations
 
 from collections import deque
+from datetime import timedelta
 from enum import StrEnum
 
 import pytest
@@ -239,11 +240,14 @@ def test_restore_replays_history() -> None:
     restored.transition(R.PROVISIONING, actor="op")
 
 
-@pytest.mark.parametrize("tamper", ["skip", "reorder", "subject", "illegal", "lifecycle"])
+@pytest.mark.parametrize(
+    "tamper", ["skip", "reorder", "subject", "illegal", "lifecycle", "timestamp"]
+)
 def test_restore_rejects_corrupt_history(tamper: str) -> None:
     clock = FixedClock()
     m = range_state_machine(clock, subject_id="rng-1")
     for s in [R.VALIDATING, R.WAITING_FOR_APPROVAL, R.SCHEDULED]:
+        clock.advance(10)
         m.transition(s, actor="op")
     history = list(m.history)
     if tamper == "skip":
@@ -254,6 +258,8 @@ def test_restore_rejects_corrupt_history(tamper: str) -> None:
         history[2] = history[2].evolve(subject_id="rng-2")
     elif tamper == "lifecycle":
         history[2] = history[2].evolve(lifecycle="run")
+    elif tamper == "timestamp":
+        history[2] = history[2].evolve(at=history[1].at - timedelta(seconds=1))
     else:
         history[2] = history[2].evolve(to_state=R.ACTIVE.value)
     with pytest.raises(InvariantViolationError) as info:

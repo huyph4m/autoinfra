@@ -3,9 +3,9 @@
 Rules shared by both lifecycles (see :class:`LifecycleSpec`):
 
 * the *primary* path is an explicit table of forward transitions;
-* the exception states Degraded, Invalid and Stopped are reachable from every non-terminal
-  state (including from each other, but only as escalation: Degraded → Invalid/Stopped and
-  Invalid ↔ Stopped; nothing returns to Degraded from Invalid/Stopped);
+* the exception states Degraded, Invalid and Stopped are reachable from every primary
+  non-terminal state; among the exception states only escalation is allowed
+  (Degraded → Invalid/Stopped, Invalid ↔ Stopped; nothing returns to Degraded);
 * from an exception state the only way forward is the *recovery* state (range: Teardown,
   run: Cleaning); Degraded may additionally return to the primary state it came from;
 * terminal states (Archived, Closed) have no exits.
@@ -248,8 +248,9 @@ class StateMachine[S: StrEnum]:
     ) -> StateMachine[S]:
         """Rebuild a machine by replaying a persisted history from the initial state.
 
-        A history that is out of sequence, for another subject, or contains an illegal
-        transition raises ``InvariantViolationError`` (corruption or tampering).
+        A history that is out of sequence, for another subject, timestamped out of order,
+        or contains an illegal transition raises ``InvariantViolationError`` (corruption or
+        tampering).
         """
         machine = cls(spec, clock, subject_id=subject_id)
         for expected_seq, record in enumerate(history, start=1):
@@ -262,6 +263,8 @@ class StateMachine[S: StrEnum]:
                 problem = f"starts from {record.from_state!r}, machine is in {machine._state!r}"
             elif not machine.can_transition(record.to_state):
                 problem = f"is an illegal transition to {record.to_state!r}"
+            elif machine._history and record.at < machine._history[-1].at:
+                problem = "is timestamped before the previous record"
             if problem is not None:
                 raise InvariantViolationError(
                     f"{spec.name} history for {subject_id!r}: record {expected_seq} {problem}",

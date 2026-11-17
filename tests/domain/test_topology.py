@@ -305,3 +305,47 @@ def test_provider_binding_is_generic(topology_data: dict[str, Any]) -> None:
     ]:
         data["nodes"][2]["provider_binding"] = bad
         assert code in error_types(reject(data))
+
+
+@pytest.mark.parametrize(
+    "key,value,code",
+    [
+        ("ssh_key", "fake", "secret_requires_ref"),
+        ("snmp_community", "public", "secret_requires_ref"),
+        ("admin_pw", "fake", "secret_requires_ref"),
+        ("vcenter", "https://admin:fake@vc.local/sdk", "secret_value_forbidden"),
+        ("db", "Server=x;Password=fake", "secret_value_forbidden"),
+        ("entrypoint", "/bin/x", "provider_command_forbidden"),
+        ("playbook", "site.yml", "provider_command_forbidden"),
+    ],
+)
+@pytest.mark.parametrize("where", ["node_config", "provider_hints", "variables"])
+def test_guard_applies_to_every_free_form_topology_map(
+    topology_data: dict[str, Any], key: str, value: str, code: str, where: str
+) -> None:
+    data = copy.deepcopy(topology_data)
+    if where == "node_config":
+        data["nodes"][2]["config"] = {key: value}
+    elif where == "provider_hints":
+        data["nodes"][2]["provider_binding"] = {"provider": "vcenter", "hints": {key: value}}
+    else:
+        data["variables"] = {key: value}
+    err = reject(data)
+    assert code in error_types(err)
+    assert "fake" not in str(err.to_dict())
+
+
+def test_topology_models_are_hashable(topology_data: dict[str, Any]) -> None:
+    topo = Topology.parse(topology_data)
+    same = Topology.parse(copy.deepcopy(topology_data))
+    assert hash(topo) == hash(same) and len({topo, same}) == 1
+    assert len({n for n in topo.nodes}) == len(topo.nodes)
+
+
+def test_model_copy_with_update_is_validated(topology_data: dict[str, Any]) -> None:
+    topo = Topology.parse(topology_data)
+    assert topo.model_copy() == topo
+    assert topo.model_copy(update={"name": "Renamed"}).name == "Renamed"
+    dup = (*topo.nodes, topo.nodes[0])
+    with pytest.raises(DomainValidationError):
+        topo.model_copy(update={"nodes": dup})

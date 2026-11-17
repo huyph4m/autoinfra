@@ -12,14 +12,23 @@ name exported by the package is missing from the tables below, or vice versa.
 - **Base model.** Every model subclasses `DomainModel`: `frozen=True`, `extra="forbid"`,
   mapping fields are `FrozenDict` and sequence fields are tuples, so nothing nested can be
   mutated either (`ImmutableError`, which is also a `TypeError`). Change a model with
-  `model.evolve(**changes)`, which re-validates. Parse untrusted input with
+  `model.evolve(**changes)`, which re-validates; `model_copy(update=...)` is routed
+  through `evolve` too, so pydantic's copy cannot skip validators. Never use
+  `model_construct` on a domain model (it is pydantic's unvalidated escape hatch). Models
+  are hashable, so they can go in sets or be dict keys. Parse untrusted input with
   `Model.parse(data)` / `from_yaml` / `from_json`; failures are a
   `DomainValidationError` whose `details["errors"]` lists `{loc, type, msg}` per problem
   (the `type` is a stable code, e.g. `duplicate_node_id`). Input values are never echoed
   into errors, so secrets cannot leak through them.
 - **Hashing.** `canonical_hash(obj)` → `"sha256:<64 hex>"` over `canonical_json(obj)`
   (sorted keys, compact, UTF-8; datetimes normalised to UTC; sets sorted; naive datetimes,
-  NaN/inf, non-string keys and unknown types are rejected rather than guessed).
+  NaN/inf, non-string keys, two entries normalising to the same key, and unknown types are
+  rejected rather than guessed). Numbers follow RFC 8785 / ECMAScript `JSON.stringify`:
+  an integral float hashes like the equal int (`2.0` ≡ `2`, `-0.0` ≡ `0`, up to 2^53-1)
+  and other floats use the ECMAScript shortest form (`1e-7`, `1e+21`), so a topology
+  re-serialised by the TypeScript designer keeps its hash. (Keys are sorted by Python code
+  point, which differs from RFC 8785's UTF-16 order only for characters outside the
+  Basic Multilingual Plane.)
   `model.compute_hash()` is the same thing for a model. A model class can declare
   `hash_exclude: ClassVar[frozenset[str]]` for fields that are not content; this is
   honoured wherever the model is nested. Use `derive_key(namespace, *parts)` for
@@ -37,8 +46,26 @@ name exported by the package is missing from the tables below, or vice versa.
   Free-form maps (`ConfigMap`, `OpaqueHints`, `AuditDetails`, manifest parameters) run
   `check_no_secrets`, which rejects credential-named keys whose value is not a reference
   (`secret_requires_ref`), command/script-named keys (`provider_command_forbidden`) and
-  values that look like key material (`secret_value_forbidden`). Reuse
-  `check_no_secrets` / `find_forbidden_content` for any new free-form field.
+  values that look like key material or embedded credentials (`secret_value_forbidden`:
+  PEM blocks, WireGuard keys, `scheme://user:pass@host`, `password=`-style assignments,
+  `enable secret` / `username … password` / `snmp-server community` lines, AWS/GitHub/
+  Slack/JWT token shapes). Reuse `check_no_secrets` / `find_forbidden_content` for any new
+  free-form field.
+  - Credential-named keys include `password`, `pass`, `pw`, `token`, `secret`, `psk`,
+    `community`, `dsn`, `connection_string`, `credentials`, `enable` / `key` as
+    whole keys, any key ending in `key` (`ssh_key`, `wg_key`; but not `public_key`,
+    `idempotency_key`, `sort_key`, ...), and keys ending in `private`. Such a key may hold
+    null, a boolean (`credentials_revoked: true`), a `SecretRef` / `secret://` string, or -
+    only when the key also has a count/measure word such as `count`, `ttl`, `days`,
+    `max`, `version` - a number (`token_count: 3`). `password: 123456` is rejected.
+  - Command-named keys include `command(s)`, `cmd`, `script`, `shell`, `exec`,
+    `entrypoint`, `playbook`, `powershell`, `bash`, `sh`, `user_data`, `cloud_init`,
+    `post_install`, `guest_ops`, and `run` / `steps` / `hooks` as whole keys. They may
+    hold only null, a boolean or a number (`commands_executed: 2`). In audit details and
+    adapter parameters name a normalized adapter command `operation`, never
+    `command`/`cmd`.
+  - It is a heuristic. It catches the common shapes; it is not a substitute for keeping
+    secrets behind references.
 - **Loaders.** `load_yaml` (safe loader) and `load_json` reject duplicate keys and
   non-finite numbers.
 
@@ -63,7 +90,13 @@ bandwidth, subnet, VLAN, routes, `inspection_required` and an optional
   listing order never changes equality or the hash.
 - **Egress** is default-deny; `default_action` can only be `"deny"`.
 - **Multi-member L2 segments** are a node of type `network` with one port per member.
-  `tap_mirror` links run mirror source → receiver.
+- **Mirroring** (`tap_mirror`): endpoint 1 is a dedicated mirror/SPAN port on the
+  *mirrored node* (a switch, `network` segment, router or TAP device), endpoint 2 is the
+  receiver (sensor/collector). What is mirrored is node-level: the traffic crossing the
+  mirrored node. There is no per-port or per-link mirror selection in schema version 1;
+  if that is ever needed, an optional `mirrors: tuple[LinkEndpoint, ...]` on `Link` can
+  be added without breaking existing documents. T04 observation-point checks work at
+  node granularity.
 - **Provider binding** is provider-neutral: `provider` is a free name (`mock`,
   `vcenter`, ...), `adapter`/`version` optionally pin an adapter, and `hints` holds
   provider-specific placement scalars (datastore, folder, port group). No enum of
@@ -83,7 +116,7 @@ bandwidth, subnet, VLAN, routes, `inspection_required` and an optional
 `TransitionRecord` (sequence, from, to, time, actor, reason) per transition and raises
 `InvalidTransitionError` (state unchanged) for anything else. `StateMachine.restore`
 replays a persisted history and raises `InvariantViolationError("corrupt_history")` on
-gaps, reordering, foreign records or illegal steps.
+gaps, reordering, foreign records, timestamps that go backwards, or illegal steps.
 
 Primary range transitions: the linear chain Draft → Validating → WaitingForApproval →
 Scheduled → Provisioning → Configuring → ReadinessVerification → Active → Expiring →
@@ -94,7 +127,9 @@ transitions: the linear chain Draft → … → Closed.
 
 Exception states, in both lifecycles:
 
-- Degraded, Invalid and Stopped are reachable from every non-terminal state.
+- Degraded, Invalid and Stopped are reachable from every *primary* non-terminal state
+  (including the recovery state). Among the exception states only escalation is
+  allowed: Degraded → Invalid/Stopped and Invalid ↔ Stopped; nothing returns to Degraded.
 - From Degraded: return to the primary state it came from (`resume_state`), or go to
   Invalid, Stopped, or the recovery state.
 - From Invalid / Stopped: only the recovery state, or the other of the two (escalation);

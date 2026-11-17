@@ -1,7 +1,10 @@
 """Canonical JSON and content hashing.
 
 ``canonical_json`` renders a value as compact JSON with sorted keys so that semantically
-equal inputs produce identical bytes regardless of key order. ``canonical_hash`` is the
+equal inputs produce identical bytes regardless of key order. Numbers follow RFC 8785 /
+ECMAScript: an integral float equals the int (``2.0`` and ``2`` hash the same, ``-0.0``
+is ``0``) and other floats use the ECMAScript shortest form, so a document re-serialised
+by the TypeScript designer keeps its hash. ``canonical_hash`` is the
 SHA-256 of that text, formatted ``sha256:<64 hex>``.
 
 Supported values: ``None``, ``bool``, ``int``, finite ``float``, ``str``, enums (by value),
@@ -41,6 +44,9 @@ _CONTENT_HASH_RE = re.compile(CONTENT_HASH_PATTERN)
 ContentHash = Annotated[str, StringConstraints(pattern=CONTENT_HASH_PATTERN)]
 """A ``sha256:<hex>`` digest string."""
 
+_MAX_SAFE_INT = 2**53 - 1
+"""Largest integer a JavaScript number holds exactly; integral floats up to it hash as ints."""
+
 _IP_TYPES = (
     ipaddress.IPv4Address,
     ipaddress.IPv6Address,
@@ -70,6 +76,8 @@ def _normalize(value: Any, path: str, exclude: frozenset[str]) -> Any:
     if isinstance(value, float):
         if not math.isfinite(value):
             raise _unsupported(value, path)
+        if value.is_integer() and abs(value) <= _MAX_SAFE_INT:
+            return int(value)  # 2.0 -> 2, -0.0 -> 0 (as JSON.stringify does)
         return value
     if isinstance(value, datetime):
         return ensure_utc(value).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -98,6 +106,12 @@ def _normalize(value: Any, path: str, exclude: frozenset[str]) -> Any:
                 )
             if k in exclude:
                 continue
+            if k in out:
+                raise DomainValidationError(
+                    f"mapping at {path or '<root>'} has two entries for key {k!r}",
+                    code="not_canonicalizable",
+                    details={"path": path, "key": k},
+                )
             out[k] = _normalize(item, f"{path}.{k}" if path else k, frozenset())
         return out
     if isinstance(value, list | tuple):
@@ -108,10 +122,55 @@ def _normalize(value: Any, path: str, exclude: frozenset[str]) -> Any:
     raise _unsupported(value, path)
 
 
+def _es_number(value: float) -> str:
+    """Format a finite float the way ECMAScript ``Number.prototype.toString`` does."""
+    if value == 0:
+        return "0"
+    sign = "-" if value < 0 else ""
+    # repr() is the shortest round-tripping form, as in ECMAScript.
+    parts = Decimal(repr(abs(value))).as_tuple()
+    all_digits = "".join(map(str, parts.digits))
+    n = len(all_digits) + int(parts.exponent)  # value = 0.<digits> * 10**n
+    digits = all_digits.strip("0")
+    n -= len(all_digits) - len(all_digits.lstrip("0"))
+    k = len(digits)
+    if k <= n <= 21:
+        text = digits + "0" * (n - k)
+    elif 0 < n <= 21:
+        text = f"{digits[:n]}.{digits[n:]}"
+    elif -6 < n <= 0:
+        text = "0." + "0" * (-n) + digits
+    else:
+        e = n - 1
+        text = digits[0] + (f".{digits[1:]}" if k > 1 else "") + f"e{'+' if e > 0 else '-'}{abs(e)}"
+    return sign + text
+
+
 def _dumps(value: Any) -> str:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
+    """Compact JSON with sorted keys; numbers formatted as in ECMAScript ``JSON.stringify``."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return _es_number(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ",".join(_dumps(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ",".join(
+                f"{json.dumps(k, ensure_ascii=False)}:{_dumps(value[k])}" for k in sorted(value)
+            )
+            + "}"
+        )
+    raise _unsupported(value, "")
 
 
 def canonical_json(obj: Any, *, exclude: Iterable[str] = ()) -> str:

@@ -6,7 +6,7 @@ import copy
 import ipaddress
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Any
 
 import pytest
@@ -92,7 +92,6 @@ def test_any_leaf_value_change_changes_hash(path: tuple[Any, ...]) -> None:
         ({"a": 1}, {"a": 1, "b": None}),  # added key
         ({"a": 1}, {"b": 1}),  # renamed key
         ([1, 2], [2, 1]),  # list order is significant
-        ({"a": 1}, {"a": 1.0}),  # int vs float
         ({"a": True}, {"a": 1}),  # bool vs int
         ({"a": "1"}, {"a": 1}),  # str vs int
         ({"a": None}, {"a": "null"}),
@@ -100,6 +99,62 @@ def test_any_leaf_value_change_changes_hash(path: tuple[Any, ...]) -> None:
 )
 def test_structural_differences_change_hash(a: Any, b: Any) -> None:
     assert canonical_hash(a) != canonical_hash(b)
+
+
+@pytest.mark.parametrize(
+    "a,b",
+    [
+        (1, 1.0),
+        (0, -0.0),
+        (-3, -3.0),
+        ({"scale": 2}, {"scale": 2.0}),
+        ([1, 2.0], [1.0, 2]),
+        (2**53 - 1, float(2**53 - 1)),
+    ],
+)
+def test_integral_floats_hash_like_ints(a: Any, b: Any) -> None:
+    """A TypeScript client serialises 2.0 as 2; hashes must not depend on that."""
+    assert canonical_hash(a) == canonical_hash(b)
+    assert canonical_hash(1.5) != canonical_hash(1) and canonical_hash(True) != canonical_hash(1)
+
+
+@pytest.mark.parametrize(
+    "value,text",
+    [
+        (1.5, "1.5"),
+        (0.1, "0.1"),
+        (-2.5e-10, "-2.5e-10"),
+        (1e-7, "1e-7"),
+        (1e-6, "0.000001"),
+        (0.000001234, "0.000001234"),
+        (123456789012.5, "123456789012.5"),
+        (2.0**60, "1152921504606847000"),
+        (1e21, "1e+21"),
+        (1.2345e21, "1.2345e+21"),
+        (5e-324, "5e-324"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"),
+    ],
+)
+def test_floats_use_ecmascript_number_form(value: float, text: str) -> None:
+    """Expected strings are what JavaScript's String(value) / JSON.stringify produce."""
+    assert canonical_json(value) == text
+    assert canonical_json({"v": value}) == f'{{"v":{text}}}'
+
+
+class Zone(Enum):
+    LAB = "lab_data"
+
+
+def test_enum_and_string_key_collision_is_rejected() -> None:
+    # A plain (non-str) Enum key and its value string are distinct dict keys that would
+    # normalise to the same JSON key; one entry must not silently win.
+    with pytest.raises(DomainValidationError) as info:
+        canonical_hash({Zone.LAB: 1, "lab_data": 2})
+    assert info.value.code == "not_canonicalizable"
+
+
+def test_canonical_json_escapes_like_json_stringify() -> None:
+    assert canonical_json({"s": 'a"b\\c\n\u0001é'}) == '{"s":"a\\"b\\\\c\\n\\u0001é"}'
 
 
 def test_hash_format() -> None:
@@ -131,7 +186,7 @@ def test_misc_types() -> None:
     assert canonical_json({"p": Plane.LAB_DATA}) == '{"p":"lab_data"}'
     assert canonical_json(ipaddress.ip_network("10.0.0.0/8")) == '"10.0.0.0/8"'
     assert canonical_json(Decimal("1.50")) == '"1.50"'
-    assert canonical_json(timedelta(seconds=90)) == "90.0"
+    assert canonical_json(timedelta(seconds=90)) == "90"
 
 
 class Color(StrEnum):

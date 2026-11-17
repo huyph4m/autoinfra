@@ -248,3 +248,51 @@ def test_sinks(clock: FixedClock, ids: SequentialIdFactory) -> None:
     assert rec.find(tenant="tenant-b") == ()
     with pytest.raises(InvariantViolationError):
         rec.emit({"action": "x"})  # type: ignore[arg-type]
+
+
+def test_model_copy_cannot_bypass_manifest_invariants(
+    make_manifest: MakeManifest, approve: Any
+) -> None:
+    manifest = make_manifest()
+    approved = manifest.with_approvals(ApprovalRecord.parse(approve(manifest)))
+    with pytest.raises(DomainValidationError) as info:
+        approved.model_copy(update={"seed": 7})
+    assert "approval_hash_mismatch" in error_types(info.value)
+    with pytest.raises(DomainValidationError) as info:
+        manifest.model_copy(update={"safety_class": "prohibited"})
+    assert "prohibited_safety_class" in error_types(info.value)
+    assert manifest.model_copy(update={"seed": 7}).seed == 7
+    assert approved.model_copy(deep=True) == approved
+    assert hash(approved) == hash(approved.model_copy())
+
+
+def test_audit_details_accept_flags_and_counts(clock: FixedClock, ids: SequentialIdFactory) -> None:
+    event = AuditEvent.new(
+        clock=clock,
+        ids=ids,
+        actor="svc-access",
+        action="access.teardown",
+        subject_type="tunnel",
+        subject_id="tun_000001",
+        tenant="tenant-a",
+        correlation_id="cor_000001",
+        details={
+            "credentials_revoked": True,
+            "token_count": 3,
+            "commands_executed": 2,
+            "operation": "withdraw_routes",
+        },
+    )
+    assert event.details["credentials_revoked"] is True
+    with pytest.raises(DomainValidationError):
+        AuditEvent.new(
+            clock=clock,
+            ids=ids,
+            actor="svc",
+            action="access.issue",
+            subject_type="grant",
+            subject_id="grt_1",
+            tenant="tenant-a",
+            correlation_id="cor_000001",
+            details={"config": "https://u:fake@gw.local"},
+        )
