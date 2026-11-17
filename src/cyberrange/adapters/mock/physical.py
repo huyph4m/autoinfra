@@ -102,8 +102,9 @@ class MockPhysicalLabAdapter(MockAdapter, PhysicalLabAdapter):
     def _pdu(self, call: Call, running: bool, cycle: bool = False) -> None:
         lease = self.resolve(call, ("device_lease",))
         attrs = {"pdu": "on" if running else "off"}
-        if cycle:
+        if cycle and lease.attributes.get("cycle_idempotency_key") != call.key:
             attrs["power_cycles"] = lease.attributes.get("power_cycles", 0) + 1
+            attrs["cycle_idempotency_key"] = call.key
         self.update(call, lease, running=running, attributes=attrs)
 
     def do_physical_pdu_power_on(self, call: Call) -> None:

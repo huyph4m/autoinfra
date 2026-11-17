@@ -123,9 +123,19 @@ class MockComputeAdapter(MockAdapter, ComputeAdapter):
 
     def do_compute_workload_power_cycle(self, call: Call) -> None:
         workload = self._ready(call)
+        if workload.attributes.get("cycle_idempotency_key") == call.key:
+            self.update(call, workload, running=True, attributes={"power": "on"})
+            return
         cycles = workload.attributes.get("power_cycles", 0)
         self.update(
-            call, workload, running=True, attributes={"power": "on", "power_cycles": cycles + 1}
+            call,
+            workload,
+            running=True,
+            attributes={
+                "power": "on",
+                "power_cycles": cycles + 1,
+                "cycle_idempotency_key": call.key,
+            },
         )
 
     def do_compute_workload_suspend(self, call: Call) -> None:

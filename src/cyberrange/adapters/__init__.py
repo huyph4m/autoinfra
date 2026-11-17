@@ -60,10 +60,13 @@ Writing an adapter
     ``destroy`` of dependents first).
 
 Registry (``registry.AdapterRegistry``)
-    Registers only sealed, approved (approval records bound to the manifest content hash)
-    and - when signed - verified manifests; duplicate name+version is a conflict. Lookups
-    (``find``, ``get``, ``resolve(AdapterPin)``, ``for_provider``) are sorted and never
-    guess a version.
+    Registers only sealed, approved and - when signed - verified manifests. Approval
+    records must be bound to the manifest content hash and come from
+    ``manifest.MANIFEST_APPROVER_ROLES``, with at least one ``security_approver``.
+    Entries are keyed by ``(site, name, version)``: the same adapter version can be bound
+    once per site, and a duplicate for the same site is a conflict. Lookups (``find``,
+    ``get``, ``resolve(AdapterPin)``, ``for_provider``, each with an optional ``site``)
+    are sorted and never guess a version or a site.
 
 Mock provider (``mock``)
     ``MockProvider`` + ``build_mock_adapters``: deterministic in-memory compute, network,
@@ -74,6 +77,16 @@ Mock provider (``mock``)
 Conformance (``conformance``)
     ``CONFORMANCE_CHECKS`` + ``run_check(name, make_subject)`` / ``run_conformance``;
     see that module's docstring for how to parametrize it from another package's tests.
+    A subject must expose the backend's full provider-truth inventory, seed unowned site
+    infrastructure, and be able to inject a timeout; handlers are re-run with the same
+    key (lost receipt cache, retry after timeout) and must not duplicate or re-apply.
+    ``testing`` has ready-made mock subjects and builders.
+
+Timeouts and cleanup keys
+    ``timeout_seconds`` is carried to handlers but enforced by the adapter (mapped to its
+    provider wait) and by the workflow engine's step deadline, not by the base class.
+    ``lifecycle.cleanup`` is idempotent: use a fresh key for every teardown or reconcile
+    pass.
 """
 
 from cyberrange.adapters.contract import (
@@ -99,6 +112,7 @@ from cyberrange.adapters.errors import (
     ReceiptError,
 )
 from cyberrange.adapters.manifest import (
+    MANIFEST_APPROVER_ROLES,
     CapabilityManifest,
     CleanupMethod,
     EgressMode,
@@ -130,6 +144,7 @@ from cyberrange.adapters.model import (
     Observation,
     ProgressReport,
     ProviderResource,
+    ProviderResourceKind,
     ReceiptStatus,
     ResourceRef,
     WorkloadContext,
@@ -149,6 +164,7 @@ from cyberrange.adapters.store import InMemoryReceiptStore, ReceiptStore, Sqlite
 __all__ = [
     "CONTRACT_ERROR_CODES",
     "FAMILY_INTERFACES",
+    "MANIFEST_APPROVER_ROLES",
     "MAX_CONTEXT_TTL",
     "OPERATIONS",
     "UNIVERSAL_OPERATIONS",
@@ -191,6 +207,7 @@ __all__ = [
     "PolicyProfile",
     "ProgressReport",
     "ProviderResource",
+    "ProviderResourceKind",
     "ReceiptError",
     "ReceiptStatus",
     "ReceiptStore",

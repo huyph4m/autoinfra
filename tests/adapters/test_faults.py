@@ -124,3 +124,26 @@ def test_unexpected_exception_becomes_internal_error_receipt(env: Env) -> None:
     assert receipt.status is ReceiptStatus.FAILED
     assert receipt.error_code == ErrorCode.ADAPTER_INTERNAL_ERROR
     assert env.audit.find(subject_id=receipt.id)
+
+
+def test_start_and_power_cycle_retried_after_timeout_apply_once(env: Env) -> None:
+    c, t = env.site.compute, env.site.telemetry
+    assert _clone(env).ok
+    env.provider.faults.inject(FaultMode.TIMEOUT, operation="compute.workload.power_cycle")
+    cycle = req("compute.workload.power_cycle", "cycle", "web")
+    assert c.execute(env.ctx_a, cycle).status is ReceiptStatus.TIMED_OUT
+    assert c.execute(env.ctx_a, cycle).ok
+    vm = env.provider.by_name(env.ctx_a.reservation_id, "web", ("vm",))
+    assert vm is not None and vm.attributes["power_cycles"] == 1
+
+    t.call(env.ctx_a, "telemetry.collector.attach", "a", target="col").raise_for_status()
+    env.provider.faults.inject(FaultMode.TIMEOUT, operation="telemetry.collection.start")
+    start = req("telemetry.collection.start", "start", "col")
+    assert t.execute(env.ctx_a, start).status is ReceiptStatus.TIMED_OUT
+    assert t.execute(env.ctx_a, start).ok
+    col = env.provider.by_name(env.ctx_a.reservation_id, "col", ("collector",))
+    assert col is not None and col.attributes["sessions"] == 1
+    # A new start (new key) is a new session.
+    assert t.execute(env.ctx_a, req("telemetry.collection.start", "start2", "col")).ok
+    col = env.provider.by_name(env.ctx_a.reservation_id, "col", ("collector",))
+    assert col is not None and col.attributes["sessions"] == 2

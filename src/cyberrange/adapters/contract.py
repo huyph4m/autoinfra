@@ -25,8 +25,29 @@ raises for an operational problem: every call returns a frozen
    :class:`AdapterRejectedError` -> ``rejected``, :class:`AdapterTimeoutError` ->
    ``timed_out``, any other error -> ``failed``. Resources recorded before the failure are
    listed in ``resources_created`` (a truthful partial create).
-6. **Audit** - every call that is not a succeeded read emits an ``adapter.call`` audit
+6. **Screening** - error messages, operator actions, error details and success outputs
+   pass the domain secret/command guard. Credential-looking text is replaced, offending
+   details are dropped (only their count is kept), and outputs that fail the guard turn
+   the call into ``failed``/``adapter_internal_error``. If receipt data cannot be
+   validated at all, ``execute`` still returns a ``failed``/``adapter_internal_error``
+   receipt listing every resource the call created, released or changed: it never raises
+   after a side effect.
+7. **Audit** - every call that is not a succeeded read emits an ``adapter.call`` audit
    event with the context's tenant and correlation ID.
+
+Responsibilities that stay with callers and adapters:
+
+* ``timeout_seconds`` is carried to the handler (``call.request.timeout_seconds``) and is
+  not part of the payload hash. The base class does not enforce it: an adapter maps it to
+  its provider wait (e.g. vSphere wait-for-task) and raises ``AdapterTimeoutError`` when it
+  expires; the workflow engine enforces its own step deadline.
+* Handlers must be idempotent *by themselves*: the receipt cache only answers repeats of
+  succeeded calls, so a retry after ``failed``/``timed_out`` or a worker that lost its
+  receipt store re-runs the handler with the same key. It must find what that key already
+  did at the provider and neither duplicate nor re-apply it (the conformance check
+  ``idempotent_replay`` enforces this).
+* ``lifecycle.cleanup`` is idempotent like every call, so each teardown or reconcile pass
+  needs a fresh idempotency key; reusing a key returns the earlier receipt.
 
 Subclasses implement: the family operations their manifest lists, ``lifecycle.stop``
 (safe stop) and ``lifecycle.cleanup`` (remove everything held for the reservation),
@@ -95,6 +116,8 @@ from cyberrange.domain import (
     IdPrefix,
     InvariantViolationError,
     canonical_hash,
+    find_forbidden_content,
+    looks_like_secret_value,
 )
 
 _MISSING: Any = object()
@@ -320,11 +343,22 @@ class Adapter:
                 )
                 return self._finish_error(context, request, spec, started, call, wrapped)
 
-            receipt = self._receipt(
+            if _screen_map(call.outputs)[1]:
+                withheld = AdapterFailedError(
+                    "adapter outputs contained credential- or command-like content and were "
+                    "withheld",
+                    code=ErrorCode.ADAPTER_INTERNAL_ERROR,
+                    operator_action="fix the adapter; the resources listed in this receipt "
+                    "exist at the provider",
+                )
+                call.outputs.clear()
+                return self._finish_error(context, request, spec, started, call, withheld)
+            receipt = self._safe_receipt(
                 context, request, spec, started, ReceiptStatus.SUCCEEDED, None, call
             )
-            self.receipt_store.put(receipt)
-            if spec.effect is not Effect.READ:
+            if receipt.ok:
+                self.receipt_store.put(receipt)
+            if spec.effect is not Effect.READ or not receipt.ok:
                 self._audit(context, receipt)
             return receipt
 
@@ -595,18 +629,57 @@ class Adapter:
         )
         if status is ReceiptStatus.REJECTED and call is not None and call.has_effects:
             status = ReceiptStatus.FAILED  # something happened: never report it as refused
-        error = ErrorInfo.parse(
-            {
-                "code": exc.code,
-                "message": exc.message[:4000],
-                "retryable": exc.retryable,
-                "details": _json_safe(exc.details),
-                "operator_action": exc.operator_action,
-            }
-        )
-        receipt = self._receipt(context, request, spec, started, status, error, call)
+        message, message_redacted = _screen_text(exc.message)
+        action, action_redacted = _screen_text(exc.operator_action)
+        details, redacted = _screen_map(exc.details)
+        if redacted:
+            details = {"redacted_entries": len(redacted)}
+        if message_redacted or action_redacted:
+            details["message_redacted"] = True
+        try:
+            error = ErrorInfo.parse(
+                {
+                    "code": exc.code,
+                    "message": message or exc.code,
+                    "retryable": exc.retryable,
+                    "details": details,
+                    "operator_action": action,
+                }
+            )
+        except CyberRangeError as bad:
+            error = _internal_error(bad)
+        receipt = self._safe_receipt(context, request, spec, started, status, error, call)
         self._audit(context, receipt)
         return receipt
+
+    def _safe_receipt(
+        self,
+        context: WorkloadContext,
+        request: AdapterRequest,
+        spec: OperationSpec | None,
+        started: datetime,
+        status: ReceiptStatus,
+        error: ErrorInfo | None,
+        call: Call | None,
+    ) -> ExecutionReceipt:
+        """Build the receipt; if the adapter's data cannot be put in one, still return a
+        ``failed`` receipt that lists every resource the call touched (never raise after
+        side effects)."""
+        try:
+            return self._receipt(context, request, spec, started, status, error, call)
+        except CyberRangeError as bad:
+            fallback_status = (
+                ReceiptStatus.REJECTED
+                if status is ReceiptStatus.REJECTED and (call is None or not call.has_effects)
+                else ReceiptStatus.FAILED
+            )
+            if call is not None:
+                call.outputs.clear()
+                call.artifacts.clear()
+                call.observation = None
+            return self._receipt(
+                context, request, spec, started, fallback_status, _internal_error(bad), call
+            )
 
     def _receipt(
         self,
@@ -680,6 +753,35 @@ class Adapter:
                 },
             )
         )
+
+
+_REDACTED_TEXT = "error text withheld: it contained credential-like content"
+
+
+def _screen_text(text: str | None) -> tuple[str | None, bool]:
+    """Bounded text with credential-looking content replaced (never echoed)."""
+    if text is None:
+        return None, False
+    if looks_like_secret_value(text):
+        return _REDACTED_TEXT, True
+    return text[:4000], False
+
+
+def _screen_map(data: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """JSON-safe copy of ``data`` and the paths the secret/command guard objects to."""
+    safe = _json_safe(data)
+    return safe, [path for _, path in find_forbidden_content(safe)]
+
+
+def _internal_error(bad: CyberRangeError) -> ErrorInfo:
+    return ErrorInfo(
+        code=ErrorCode.ADAPTER_INTERNAL_ERROR,
+        message="the adapter produced receipt data that failed validation; it was withheld",
+        retryable=False,
+        details={"validation_code": bad.code},
+        operator_action="inspect the adapter and the provider inventory for this "
+        "reservation before retrying",
+    )
 
 
 def _handler(operation: str) -> str:

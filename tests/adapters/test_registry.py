@@ -215,3 +215,96 @@ def test_manifest_round_trip_keeps_checksum(env: Env) -> None:
     manifest = _approved(env)
     again = CapabilityManifest.from_yaml(manifest.to_yaml())
     assert again == manifest and again.checksum_ok()
+
+
+def _record(manifest: CapabilityManifest, env: Env, role: Role, n: int) -> ApprovalRecord:
+    return ApprovalRecord(
+        approval_id=f"apr_r{n}",
+        approver="someone",
+        approver_role=role,
+        decided_at=env.clock.now(),
+        subject_hash=manifest.content_hash(),
+    )
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        Role.TRAINEE,
+        Role.TRAINER,
+        Role.EVALUATOR,
+        Role.VENDOR_OPERATOR,
+        Role.AUDITOR,
+        Role.TENANT_ADMIN,
+    ],
+)
+def test_approval_must_come_from_an_approver_role(env: Env, role: Role) -> None:
+    manifest = mock_manifest(AdapterFamily.COMPUTE)
+    bad = manifest.approved_by(
+        _record(manifest, env, Role.SECURITY_APPROVER, 1), _record(manifest, env, role, 2)
+    )
+    with pytest.raises(PolicyDeniedError, match="cannot approve"):
+        _registry(env).register(bad)
+
+
+def test_a_security_approver_is_required(env: Env) -> None:
+    manifest = mock_manifest(AdapterFamily.NETWORK)
+    network_only = manifest.approved_by(_record(manifest, env, Role.NETWORK_APPROVER, 1))
+    with pytest.raises(PolicyDeniedError, match="security approver"):
+        _registry(env).register(network_only)
+    both = manifest.approved_by(
+        _record(manifest, env, Role.NETWORK_APPROVER, 1),
+        _record(manifest, env, Role.SECURITY_APPROVER, 2),
+    )
+    assert _registry(env).register(both)
+
+
+def test_raising_verifier_is_an_audited_bad_signature(env: Env) -> None:
+    class Broken:
+        def verify(self, digest: str, signature: ManifestSignature) -> bool:
+            raise RuntimeError("key store unreachable")
+
+    sig = ManifestSignature(
+        algorithm="ed25519", key_ref=SecretRef(ref="secret://platform/signing"), value="ab" * 16
+    )
+    signed = _approved(env).evolve(signature=sig)
+    with pytest.raises(PolicyDeniedError) as exc:
+        _registry(env, verifier=Broken()).register(signed)
+    assert exc.value.code == "bad_signature"
+    (event,) = env.audit.find(action="adapter.register")
+    assert event.outcome is AuditOutcome.DENIED
+    assert event.details["error_code"] == "bad_signature"
+
+
+def test_same_adapter_version_bound_per_site(env: Env) -> None:
+    from cyberrange.adapters.mock import MockComputeAdapter, MockProvider
+
+    registry = _registry(env)
+    lab1 = env.site.compute
+    lab2 = MockComputeAdapter(
+        provider=MockProvider(site="lab-2", ids=env.ids),
+        manifest=lab1.manifest,
+        clock=env.clock,
+        ids=env.ids,
+        audit=env.audit,
+    )
+    registry.register(lab1.manifest, lab1)
+    registry.register(lab2.manifest, lab2)
+    with pytest.raises(ConflictError) as exc:
+        registry.register(lab1.manifest, lab1)
+    assert exc.value.code == "duplicate_adapter"
+    assert registry.get("mock-compute", "1.0.0", site="lab-2").require_adapter() is lab2
+    assert registry.for_provider(AdapterFamily.COMPUTE, "mock", site="lab-1").adapter is lab1
+    with pytest.raises(ConflictError) as amb:
+        registry.get("mock-compute", "1.0.0")
+    assert amb.value.code == "ambiguous_adapter_site"
+    assert [e.site for e in registry.entries()] == ["lab-1", "lab-2"]
+    assert registry.find(site="lab-3") == ()
+    # Same name+version with different content at another site is refused.
+    other = _approved(env, description="different build")
+    with pytest.raises(ConflictError) as exc:
+        registry.register(other, site="lab-9")
+    assert exc.value.code == "manifest_content_conflict"
+    # A bound adapter must be registered for its own site.
+    with pytest.raises(InvariantViolationError):
+        _registry(env).register(lab1.manifest, lab1, site="lab-2")

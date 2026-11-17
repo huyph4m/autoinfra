@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
-from cyberrange.adapters import ExecutionReceipt, InMemoryReceiptStore
+from cyberrange.adapters import HealthCheckResult, HealthStatus
 from cyberrange.adapters.conformance import (
     CONFORMANCE_CHECKS,
     ConformanceFailure,
-    ConformanceSubject,
     run_check,
     run_conformance,
 )
 from cyberrange.adapters.contract import Call
-from cyberrange.adapters.mock import MockComputeAdapter, mock_manifest
-from cyberrange.adapters.testing import approve, compute_scenario, make_env, req, subject_factory
+from cyberrange.adapters.mock import (
+    FaultMode,
+    MockAdapter,
+    MockComputeAdapter,
+    MockPhysicalLabAdapter,
+)
+from cyberrange.adapters.testing import make_env, req, subject_factory
 from cyberrange.domain import AdapterFamily
 
 MOCK_FAMILIES = (
@@ -40,6 +42,9 @@ def test_run_conformance_reports_every_check() -> None:
 
 
 # -- deliberately broken sample adapters ---------------------------------------------
+# Each is judged with exactly the subject construction the correct mocks pass with
+# (``subject_factory(family, adapter_cls=...)``): provider-truth inventory, seeded site
+# infrastructure, timeout injection, health breaking.
 
 
 class LeakyComputeAdapter(MockComputeAdapter):
@@ -56,21 +61,8 @@ class LeakyComputeAdapter(MockComputeAdapter):
             )
 
 
-class ForgetfulStore(InMemoryReceiptStore):
-    """Never remembers power-on receipts."""
-
-    def put(self, receipt: ExecutionReceipt) -> None:
-        if receipt.operation != "compute.workload.power_on":
-            super().put(receipt)
-
-
 class NonIdempotentStartAdapter(MockComputeAdapter):
-    """Boots again (and counts it) every time power_on is repeated with the same key."""
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(
-            receipts=ForgetfulStore(), **{k: v for k, v in kwargs.items() if k != "receipts"}
-        )
+    """Boots again (and counts it) whenever power_on runs, even for the same key."""
 
     def do_compute_workload_power_on(self, call: Call) -> None:
         workload = self._ready(call)
@@ -78,37 +70,131 @@ class NonIdempotentStartAdapter(MockComputeAdapter):
         self.update(call, workload, running=True, attributes={"power": "on", "boots": boots + 1})
 
 
-def _broken_subject(cls: type[MockComputeAdapter]) -> ConformanceSubject:
+class DupOnRetryAdapter(MockComputeAdapter):
+    """A clone handler that ignores its idempotency key: every run makes a new VM."""
+
+    def do_compute_vm_clone(self, call: Call) -> None:
+        taken = {r.name for r in self.mock.inventory(call.reservation_id)}
+        name, n = call.target, 0
+        while name in taken:
+            n += 1
+            name = f"{call.target}-{n}"
+        vm = self.mock.add(
+            kind="vm",
+            name=name,
+            reservation_id=call.reservation_id,
+            tenant=call.context.tenant,
+            idempotency_key=call.key,
+            attributes={"template": call.param("template"), "power": "off"},
+        )
+        call.record_created(vm)
+
+
+class StopAllAdapter(MockComputeAdapter):
+    """Its safe stop powers off every running VM at the site, any reservation's."""
+
+    def do_lifecycle_stop(self, call: Call) -> None:
+        for res in self.mock.inventory(kinds=("vm", "container")):
+            if res.running:
+                self.mock.replace(res.evolve(running=False))
+                if res.reservation_id == call.reservation_id:
+                    call.record_affected(res)
+
+
+class EatsUnownedAdapter(MockComputeAdapter):
+    """Its cleanup also deletes unowned VMs (site templates) it finds."""
+
+    def do_lifecycle_cleanup(self, call: Call) -> None:
+        super().do_lifecycle_cleanup(call)
+        for res in self.mock.inventory(kinds=("vm",)):
+            if res.reservation_id is None:
+                self.mock.remove(res.id)
+
+
+class PhysicalEatsDevicesAdapter(MockPhysicalLabAdapter):
+    """Its cleanup also deletes the site's DUT devices it had leased."""
+
+    def do_lifecycle_cleanup(self, call: Call) -> None:
+        devices = [r.parent_id for r in self.provider_inventory(call.reservation_id) if r.parent_id]
+        super().do_lifecycle_cleanup(call)
+        for device_id in devices:
+            if self.mock.find(device_id) is not None and self.mock.get(device_id).kind == "device":
+                self.mock.remove(device_id)
+
+
+class SickButHealthyAdapter(MockComputeAdapter):
+    """Always reports healthy, whatever the backend says."""
+
+    def check_health(self) -> tuple[HealthCheckResult, ...]:
+        return (HealthCheckResult(name="provider_api", status=HealthStatus.HEALTHY),)
+
+
+BROKEN: list[tuple[type[MockAdapter], AdapterFamily, set[str]]] = [
+    (
+        LeakyComputeAdapter,
+        AdapterFamily.COMPUTE,
+        {"created_resources_reported", "cleanup_receipts"},
+    ),
+    (NonIdempotentStartAdapter, AdapterFamily.COMPUTE, {"idempotent_replay"}),
+    (DupOnRetryAdapter, AdapterFamily.COMPUTE, {"idempotent_replay", "retry_after_timeout"}),
+    (StopAllAdapter, AdapterFamily.COMPUTE, {"safe_stop"}),
+    (EatsUnownedAdapter, AdapterFamily.COMPUTE, {"cleanup_isolated"}),
+    (PhysicalEatsDevicesAdapter, AdapterFamily.PHYSICAL_LAB, {"cleanup_isolated"}),
+    (SickButHealthyAdapter, AdapterFamily.COMPUTE, {"health"}),
+]
+
+
+@pytest.mark.parametrize(
+    ("cls", "family", "expected"), BROKEN, ids=lambda v: getattr(v, "__name__", None)
+)
+def test_broken_adapter_fails_conformance(
+    cls: type[MockAdapter], family: AdapterFamily, expected: set[str]
+) -> None:
+    report = run_conformance(subject_factory(family, adapter_cls=cls))
+    failed = {r.check for r in report.failures}
+    assert expected <= failed, (failed, [r.message for r in report.failures])
+    for check in expected:
+        with pytest.raises(ConformanceFailure):
+            run_check(check, subject_factory(family, adapter_cls=cls))
+
+
+def test_dup_on_retry_really_duplicates_after_timeout() -> None:
+    """What the retry check guards against, shown directly."""
     env = make_env()
-    adapter = cls(
+    adapter = DupOnRetryAdapter(
         provider=env.provider,
-        manifest=approve(mock_manifest(AdapterFamily.COMPUTE), env.clock, env.ids),
+        manifest=env.site.compute.manifest,
         clock=env.clock,
         ids=env.ids,
         audit=env.audit,
     )
-    return ConformanceSubject(
-        adapter=adapter,
-        clock=env.clock,
-        context=env.ctx_a,
-        other_context=env.ctx_b,
-        scenario=compute_scenario,
-        start=req("compute.workload.power_on", "c.web.on", "web"),
-        inventory=env.provider.inventory,  # provider truth, not the adapter's own view
-    )
+    env.provider.faults.inject(FaultMode.TIMEOUT, operation="compute.vm.clone")
+    request = req("compute.vm.clone", "k", "web", template="t")
+    assert not adapter.execute(env.ctx_a, request).ok
+    assert adapter.execute(env.ctx_a, request).ok
+    assert len(env.provider.inventory(env.ctx_a.reservation_id)) == 2
 
 
-def test_leaky_adapter_fails_conformance() -> None:
-    report = run_conformance(lambda: _broken_subject(LeakyComputeAdapter))
-    failed = {r.check for r in report.failures}
-    assert {"created_resources_reported", "cleanup_receipts"} <= failed
-    with pytest.raises(ConformanceFailure, match=r"does not list|remain after cleanup"):
-        run_check("cleanup_receipts", lambda: _broken_subject(LeakyComputeAdapter))
+def test_subject_without_unowned_infrastructure_fails_isolation_checks() -> None:
+    def make():  # type: ignore[no-untyped-def]
+        subject = subject_factory(AdapterFamily.COMPUTE)()
+        subject.seed_unowned = None
+        subject.inventory = lambda: [
+            r for r in subject.adapter.provider_inventory() if r.reservation_id is not None
+        ]
+        return subject
+
+    with pytest.raises(ConformanceFailure, match="unowned"):
+        run_check("cleanup_isolated", make)
+    with pytest.raises(ConformanceFailure, match="unowned"):
+        run_check("safe_stop", make)
 
 
-def test_non_idempotent_start_fails_conformance() -> None:
-    report = run_conformance(lambda: _broken_subject(NonIdempotentStartAdapter))
-    failed = {r.check for r in report.failures}
-    assert "idempotent_repeat" in failed
-    with pytest.raises(ConformanceFailure, match=r"compute\.workload\.power_on"):
-        run_check("idempotent_repeat", lambda: _broken_subject(NonIdempotentStartAdapter))
+def test_retry_check_requires_timeout_injection() -> None:
+    def make():  # type: ignore[no-untyped-def]
+        subject = subject_factory(AdapterFamily.COMPUTE)()
+        subject.inject_timeout = None
+        return subject
+
+    with pytest.raises(ConformanceFailure, match="inject_timeout"):
+        run_check("retry_after_timeout", make)

@@ -16,7 +16,14 @@ from typing import Any
 
 from cyberrange.adapters import AdapterRequest, CapabilityManifest, WorkloadContext
 from cyberrange.adapters.conformance import ConformanceSubject
-from cyberrange.adapters.mock import MockProvider, MockSite, build_mock_adapters
+from cyberrange.adapters.mock import (
+    FaultMode,
+    MockAdapter,
+    MockProvider,
+    MockSite,
+    build_mock_adapters,
+)
+from cyberrange.adapters.model import HealthStatus
 from cyberrange.domain import (
     AdapterFamily,
     ApprovalRecord,
@@ -198,10 +205,39 @@ def telemetry_scenario(ctx: WorkloadContext) -> tuple[AdapterRequest, ...]:
     )
 
 
-def subject_factory(family: AdapterFamily) -> Callable[[], ConformanceSubject]:
+_SITE_OBJECTS: dict[AdapterFamily, tuple[str, str]] = {
+    AdapterFamily.COMPUTE: ("vm", "site-template-vm"),
+    AdapterFamily.NETWORK: ("segment", "site-uplink"),
+    AdapterFamily.PHYSICAL_LAB: ("device", "site-spare-dut"),
+    AdapterFamily.TELEMETRY: ("collector", "site-collector"),
+}
+
+
+def subject_factory(
+    family: AdapterFamily, adapter_cls: type[MockAdapter] | None = None
+) -> Callable[[], ConformanceSubject]:
+    """Conformance subjects for the mock adapters, judged on provider truth.
+
+    ``adapter_cls`` replaces the family's mock adapter class (same provider, same approved
+    manifest); the broken sample adapters in the tests use it, so they are judged with
+    exactly the construction the correct mocks pass with.
+    """
+
     def make() -> ConformanceSubject:
         env = make_env()
         site = env.site
+        default: MockAdapter = {a.family: a for a in site.adapters}[family]  # type: ignore[assignment]
+        adapter = (
+            default
+            if adapter_cls is None
+            else adapter_cls(
+                provider=env.provider,
+                manifest=default.manifest,
+                clock=env.clock,
+                ids=env.ids,
+                audit=env.audit,
+            )
+        )
 
         def prep_vms(ctx: WorkloadContext) -> None:
             for name in ("web", "ids"):
@@ -214,43 +250,47 @@ def subject_factory(family: AdapterFamily) -> Callable[[], ConformanceSubject]:
                 ctx, "network.segment.create", "prep.lan", target="lan"
             ).raise_for_status()
 
+        def seed() -> None:
+            kind, name = _SITE_OBJECTS[family]
+            env.provider.add(kind=kind, name=name, running=True)
+
+        def timeout_next(operation: str) -> None:
+            env.provider.faults.inject(FaultMode.TIMEOUT, operation=operation)
+
+        def break_api() -> None:
+            env.provider.set_health("provider_api", HealthStatus.UNHEALTHY)
+
+        common: dict[str, Any] = {
+            "adapter": adapter,
+            "clock": env.clock,
+            "context": env.ctx_a,
+            "other_context": env.ctx_b,
+            "inventory": env.provider.inventory,
+            "seed_unowned": seed,
+            "inject_timeout": timeout_next,
+            "make_unhealthy": break_api,
+        }
         if family is AdapterFamily.COMPUTE:
             return ConformanceSubject(
-                adapter=site.compute,
-                clock=env.clock,
-                context=env.ctx_a,
-                other_context=env.ctx_b,
                 scenario=compute_scenario,
                 start=req("compute.workload.power_on", "c.web.on", "web"),
+                **common,
             )
         if family is AdapterFamily.NETWORK:
-            return ConformanceSubject(
-                adapter=site.network,
-                clock=env.clock,
-                context=env.ctx_a,
-                other_context=env.ctx_b,
-                scenario=network_scenario,
-                prepare=prep_vms,
-            )
+            return ConformanceSubject(scenario=network_scenario, prepare=prep_vms, **common)
         if family is AdapterFamily.PHYSICAL_LAB:
             return ConformanceSubject(
-                adapter=site.physical,
-                clock=env.clock,
-                context=env.ctx_a,
-                other_context=env.ctx_b,
                 scenario=physical_scenario,
                 start=lambda ctx: req("physical.pdu.power_on", "p.on", _device(ctx)),
                 prepare=prep_segment,
+                **common,
             )
         if family is AdapterFamily.TELEMETRY:
             return ConformanceSubject(
-                adapter=site.telemetry,
-                clock=env.clock,
-                context=env.ctx_a,
-                other_context=env.ctx_b,
                 scenario=telemetry_scenario,
                 start=req("telemetry.collection.start", "t.start", "col"),
                 prepare=prep_vms,
+                **common,
             )
         raise KeyError(family)
 

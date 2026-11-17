@@ -8,14 +8,19 @@ parametrizes over it::
 
     def make_subject() -> ConformanceSubject:
         clock = FixedClock()
-        adapter = MyAdapter(...)            # fresh adapter + fresh fake backend
+        backend = FakeBackend(...)          # fresh fake backend per subject
+        adapter = MyAdapter(backend, ...)
         return ConformanceSubject(
             adapter=adapter,
             clock=clock,
             context=make_context(clock, "res_000001"),
             other_context=make_context(clock, "res_000002"),
             scenario=(AdapterRequest(...create...), AdapterRequest(...configure...)),
+            inventory=backend.inventory,     # REQUIRED: the backend's full provider truth
             start=AdapterRequest(...start something...),   # or None
+            seed_unowned=lambda: backend.plant_site_object(...),
+            inject_timeout=lambda op: backend.faults.timeout_next(op),
+            make_unhealthy=lambda: backend.break_api(),
         )
 
     @pytest.mark.parametrize("check", sorted(CONFORMANCE_CHECKS))
@@ -25,13 +30,29 @@ parametrizes over it::
 A check raises :class:`ConformanceFailure` (an ``AssertionError``) explaining what is
 wrong; :func:`run_conformance` runs them all and returns a report instead.
 
-The subject provides two reservations' contexts at the adapter's site, a ``scenario``
-(requests that create resources, executed in order; it must be valid under either
-context), an optional ``start`` request (something that runs and must be stopped by a safe
-stop), and an optional ``prepare`` hook that creates prerequisites through *other*
-adapters (e.g. VMs for a network adapter's port bindings). ``inventory`` defaults to
-``adapter.provider_inventory``. ``clock`` must be advanceable (``FixedClock``) so the
-suite can expire a context.
+What a subject provides:
+
+* ``context`` / ``other_context`` - two reservations at the adapter's site.
+* ``scenario`` - requests that create resources, executed in order (fixed, or built per
+  context, e.g. per-reservation VLANs or devices); ``start`` - optionally, something that
+  runs and that a safe stop must halt.
+* ``inventory`` (**required**) - the *backend's* complete inventory: every object at the
+  provider, owned by any reservation or by none, as ``ProviderResource`` rows whose
+  ``reservation_id`` is the provider-side ownership tag. It must not be the adapter's own
+  filtered ``provider_inventory``: the leak, cleanup and isolation checks only see what
+  this returns, so an adapter that forgets an object kind (a folder, a resource pool, a
+  scratch disk) would otherwise hide its own leak.
+* ``prepare(ctx)`` - optional prerequisites created through *other* adapters (VMs for a
+  network adapter's port bindings). Whatever ``prepare`` creates is excluded from the
+  leak and cleanup checks.
+* ``seed_unowned()`` - plants unowned site infrastructure (``reservation_id`` None) of
+  the kinds the adapter manages, ideally running. The isolation checks require at least
+  one unowned resource to be visible and fail otherwise.
+* ``inject_timeout(operation)`` (**required** for ``retry_after_timeout``) - makes the
+  next call of that operation do its provider work and then time out.
+* ``make_unhealthy()`` - optional; breaks the backend so ``health()`` must not report
+  ``healthy``.
+* ``clock`` must be advanceable (``FixedClock``) so the suite can expire a context.
 
 Checks (each on a fresh subject):
 
@@ -39,6 +60,13 @@ Checks (each on a fresh subject):
 * ``discover`` - discover reports the manifest digest and operations.
 * ``idempotent_repeat`` - every scenario/start/lifecycle call repeated with the same key
   returns an identical receipt and changes no inventory.
+* ``idempotent_replay`` - with the receipt cache lost (fresh store, as after a worker
+  restart), re-executing every scenario/start request with the same key succeeds,
+  reports the same created resource IDs and changes nothing at the provider: the
+  *handler* is idempotent, not just the cache.
+* ``retry_after_timeout`` - each scenario/start call times out after doing its work and
+  is retried with the same key; the retry succeeds and the reservation ends with exactly
+  the resources (by kind) of a fault-free run.
 * ``idempotency_conflict`` - the same key with another payload is rejected, no change.
 * ``receipts_bound`` - receipts carry the context's reservation, tenant, correlation ID,
   key, request hash, and ordered timestamps.
@@ -47,10 +75,12 @@ Checks (each on a fresh subject):
 * ``cleanup_receipts`` - cleanup releases exactly what is still held, its receipt lists
   every released resource, and nothing of the reservation remains.
 * ``cleanup_isolated`` - cleaning one reservation leaves the other reservation's and
-  unowned resources unchanged.
-* ``safe_stop`` - stop halts everything running, removes nothing, works when idle, is
+  unowned (seeded) resources byte-for-byte unchanged.
+* ``safe_stop`` - stop halts everything running in the reservation, removes nothing,
+  leaves the other reservation's and unowned resources unchanged, works when idle, is
   idempotent.
-* ``health`` - ``health()`` and ``lifecycle.observe`` report health, progress and limits.
+* ``health`` - ``health()`` and ``lifecycle.observe`` report health, progress and limits;
+  with ``make_unhealthy`` the report is not ``healthy``.
 * ``structured_errors`` - unknown/unsupported operations, bad parameters, missing targets
   and unknown resources yield ``rejected`` receipts with contract codes, no side effects;
   every error code seen is declared.
@@ -60,6 +90,7 @@ Checks (each on a fresh subject):
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -72,6 +103,7 @@ from cyberrange.adapters.model import (
     Effect,
     ExecutionReceipt,
     HealthReport,
+    HealthStatus,
     ProviderResource,
     ReceiptStatus,
     WorkloadContext,
@@ -85,6 +117,7 @@ from cyberrange.adapters.operations import (
     STOP,
     VALIDATE_PLACEMENT,
 )
+from cyberrange.adapters.store import InMemoryReceiptStore
 from cyberrange.domain import AdapterFamily, FixedClock
 
 Scenario = tuple[AdapterRequest, ...] | Callable[[WorkloadContext], Iterable[AdapterRequest]]
@@ -104,9 +137,15 @@ class ConformanceSubject:
     context: WorkloadContext
     other_context: WorkloadContext
     scenario: Scenario
+    inventory: Callable[[], Iterable[ProviderResource]]
+    """Required: the backend's full provider-truth inventory (see module docstring)."""
     start: StartRequest = None
     prepare: Callable[[WorkloadContext], None] | None = None
-    inventory: Callable[[], Iterable[ProviderResource]] | None = None
+    seed_unowned: Callable[[], None] | None = None
+    inject_timeout: Callable[[str], None] | None = None
+    make_unhealthy: Callable[[], None] | None = None
+    prepared_ids: set[str] = field(default_factory=set, init=False)
+    """IDs of resources ``prepare`` created (excluded from leak and cleanup checks)."""
 
     def scenario_for(self, context: WorkloadContext) -> tuple[AdapterRequest, ...]:
         if callable(self.scenario):
@@ -120,14 +159,26 @@ class ConformanceSubject:
     def requests_for(self, context: WorkloadContext) -> tuple[AdapterRequest, ...]:
         return (*self.scenario_for(context), *self.start_for(context))
 
+    def run_prepare(self, context: WorkloadContext) -> None:
+        if self.prepare is None:
+            return
+        before = set(self.provider_state())
+        self.prepare(context)
+        self.prepared_ids |= set(self.provider_state()) - before
+
     def provider_state(self) -> dict[str, ProviderResource]:
-        source = self.inventory if self.inventory is not None else self.adapter.provider_inventory
-        return {r.id: r for r in source()}
+        return {r.id: r for r in self.inventory()}
 
     def owned(self, reservation_id: str) -> dict[str, ProviderResource]:
+        """Provider-truth resources of a reservation, minus what ``prepare`` created."""
         return {
-            k: v for k, v in self.provider_state().items() if v.reservation_id == reservation_id
+            k: v
+            for k, v in self.provider_state().items()
+            if v.reservation_id == reservation_id and k not in self.prepared_ids
         }
+
+    def unowned(self) -> dict[str, ProviderResource]:
+        return {k: v for k, v in self.provider_state().items() if v.reservation_id is None}
 
 
 @dataclass
@@ -167,8 +218,7 @@ def _keyed(request: AdapterRequest, suffix: str) -> AdapterRequest:
 
 def _run(subject: ConformanceSubject, context: WorkloadContext) -> list[ExecutionReceipt]:
     """prepare + scenario (+ start) under ``context``; every call must succeed."""
-    if subject.prepare is not None:
-        subject.prepare(context)
+    subject.run_prepare(context)
     receipts = []
     for request in subject.requests_for(context):
         receipt = subject.adapter.execute(context, request)
@@ -249,8 +299,7 @@ def check_discover(subject: ConformanceSubject) -> None:
 
 def check_idempotent_repeat(subject: ConformanceSubject) -> None:
     adapter, ctx = subject.adapter, subject.context
-    if subject.prepare is not None:
-        subject.prepare(ctx)
+    subject.run_prepare(ctx)
     requests = [*subject.requests_for(ctx)]
     requests += [
         _lifecycle(subject, OBSERVE, "observe"),
@@ -275,6 +324,79 @@ def check_idempotent_repeat(subject: ConformanceSubject) -> None:
             f"repeating {request.operation} with the same idempotency key changed the "
             "provider inventory",
         )
+
+
+def check_idempotent_replay(subject: ConformanceSubject) -> None:
+    adapter, ctx = subject.adapter, subject.context
+    first = _run(subject, ctx)
+    before = subject.provider_state()
+    adapter.receipt_store = InMemoryReceiptStore()  # the receipt cache is lost
+    for request, earlier in zip(subject.requests_for(ctx), first, strict=True):
+        again = adapter.execute(ctx, request)
+        _require(
+            again.ok,
+            f"re-executing {request.operation} with the same key after the receipt cache "
+            f"was lost failed: {again.status.value} {again.error_code}",
+        )
+        _require(
+            {r.id for r in again.resources_created} == {r.id for r in earlier.resources_created},
+            f"re-executing {request.operation} with the same key reported different "
+            "created resources (the handler ignores its idempotency key)",
+        )
+        _require(
+            subject.provider_state() == before,
+            f"re-executing {request.operation} with the same key changed the provider "
+            "inventory (the handler ignores its idempotency key)",
+        )
+
+
+def check_retry_after_timeout(subject: ConformanceSubject) -> None:
+    adapter, ctx, other = subject.adapter, subject.context, subject.other_context
+    _require(
+        subject.inject_timeout is not None,
+        "the subject must provide inject_timeout so retries after a timeout can be checked",
+    )
+    assert subject.inject_timeout is not None
+    _run(subject, other)
+    reference = Counter(r.kind for r in subject.owned(other.reservation_id).values())
+    subject.run_prepare(ctx)
+    for request in subject.requests_for(ctx):
+        subject.inject_timeout(request.operation)
+        lost = adapter.execute(ctx, request)
+        _require(
+            lost.status is ReceiptStatus.TIMED_OUT,
+            f"inject_timeout({request.operation!r}) did not produce a timed_out receipt "
+            f"(got {lost.status.value})",
+        )
+        _declared(adapter, lost)
+        retry = adapter.execute(ctx, request)
+        _require(
+            retry.ok,
+            f"retrying {request.operation} after a timeout failed: {retry.error_code}",
+        )
+        lost_ids = {r.id for r in lost.resources_created}
+        _require(
+            lost_ids <= {r.id for r in retry.resources_created},
+            f"the retry of {request.operation} does not report what the timed-out call created",
+        )
+    result = Counter(r.kind for r in subject.owned(ctx.reservation_id).values())
+    _require(
+        result == reference,
+        f"after timeouts and retries the reservation holds {dict(sorted(result.items()))}, "
+        f"a fault-free run holds {dict(sorted(reference.items()))} (duplicated on retry?)",
+    )
+
+
+def _seed(subject: ConformanceSubject) -> dict[str, ProviderResource]:
+    if subject.seed_unowned is not None:
+        subject.seed_unowned()
+    unowned = subject.unowned()
+    _require(
+        bool(unowned),
+        "no unowned site infrastructure is visible: provide seed_unowned so isolation from "
+        "it can be checked",
+    )
+    return unowned
 
 
 def check_idempotency_conflict(subject: ConformanceSubject) -> None:
@@ -344,9 +466,11 @@ def check_cleanup_receipts(subject: ConformanceSubject) -> None:
 
 def check_cleanup_isolated(subject: ConformanceSubject) -> None:
     adapter, ctx, other = subject.adapter, subject.context, subject.other_context
+    _seed(subject)
     _run(subject, other)
     _run(subject, ctx)
     before = subject.provider_state()
+    _require(bool(subject.owned(other.reservation_id)), "nothing was created for the other context")
     untouched = {k: v for k, v in before.items() if v.reservation_id != ctx.reservation_id}
     cleanup = adapter.execute(ctx, _lifecycle(subject, CLEANUP, "cleanup"))
     _require(cleanup.ok, f"cleanup failed: {cleanup.error_code}")
@@ -360,11 +484,16 @@ def check_cleanup_isolated(subject: ConformanceSubject) -> None:
 
 
 def check_safe_stop(subject: ConformanceSubject) -> None:
-    adapter, ctx = subject.adapter, subject.context
+    adapter, ctx, other = subject.adapter, subject.context, subject.other_context
     idle = adapter.execute(ctx, _lifecycle(subject, STOP, "stop-idle"))
     _require(idle.ok, f"stop with nothing running failed: {idle.error_code}")
+    _seed(subject)
+    _run(subject, other)
     _run(subject, ctx)
     before = subject.owned(ctx.reservation_id)
+    foreign = {
+        k: v for k, v in subject.provider_state().items() if v.reservation_id != ctx.reservation_id
+    }
     if subject.start_for(ctx):
         _require(
             any(r.running for r in before.values()),
@@ -377,6 +506,12 @@ def check_safe_stop(subject: ConformanceSubject) -> None:
     _require(set(after) == set(before), "stop changed which resources exist")
     running = sorted(k for k, v in after.items() if v.running)
     _require(not running, f"resources still running after stop: {running}")
+    state = subject.provider_state()
+    changed = sorted(k for k, v in foreign.items() if state.get(k) != v)
+    _require(
+        not changed,
+        f"stop changed resources of another reservation or site infrastructure: {changed}",
+    )
     again = adapter.execute(ctx, _lifecycle(subject, STOP, "stop-again"))
     _require(again.ok and not again.resources_affected, "a second stop was not a no-op")
 
@@ -396,6 +531,13 @@ def check_health(subject: ConformanceSubject) -> None:
     held = {r.name for r in subject.owned(ctx.reservation_id).values()}
     _require(held <= names, f"observe has no progress for {sorted(held - names)}")
     _require(not observed.resources_created, "observe created resources")
+    if subject.make_unhealthy is not None:
+        subject.make_unhealthy()
+        sick = adapter.health()
+        _require(
+            sick.status is not HealthStatus.HEALTHY,
+            "health() still reports healthy after the backend was made unhealthy",
+        )
 
 
 def check_structured_errors(subject: ConformanceSubject) -> None:
@@ -578,6 +720,8 @@ CONFORMANCE_CHECKS: dict[str, Callable[[ConformanceSubject], None]] = {
     "manifest": check_manifest,
     "discover": check_discover,
     "idempotent_repeat": check_idempotent_repeat,
+    "idempotent_replay": check_idempotent_replay,
+    "retry_after_timeout": check_retry_after_timeout,
     "idempotency_conflict": check_idempotency_conflict,
     "receipts_bound": check_receipts_bound,
     "created_resources_reported": check_created_resources_reported,

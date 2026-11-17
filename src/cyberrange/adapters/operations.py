@@ -143,7 +143,9 @@ _UNIVERSAL = (
         E.DESTROY,
         "Remove everything this adapter still holds for the context's reservation and "
         "return a cleanup receipt listing it. ``resource_ids`` restricts cleanup to those "
-        "provider resources (each must belong to the reservation).",
+        "provider resources (each must belong to the reservation). Like every call it is "
+        "idempotent: a succeeded cleanup repeated with the same key returns the old receipt "
+        "and removes nothing, so each teardown or reconcile pass needs a fresh key.",
         optional=("resource_ids",),
         targeted=False,
     ),
@@ -311,7 +313,9 @@ _NETWORK = (
         _N,
         P.RELEASE,
         E.DESTROY,
-        "Delete a segment. Refused while anything is still attached to it.",
+        "Delete a segment together with its routes, ACLs, NAT rules and mirror sessions "
+        "(listed as released). Refused while workload ports or physical interfaces are "
+        "still bound to it.",
     ),
 )
 

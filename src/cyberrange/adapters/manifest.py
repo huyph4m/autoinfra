@@ -8,8 +8,10 @@ integrity and approval data the registry verifies:
 
 * ``checksum`` must equal :meth:`CapabilityManifest.content_hash` (everything except
   ``checksum``, ``approval`` and ``signature``);
-* ``approval`` must be ``approved`` with at least one :class:`ApprovalRecord` whose
-  ``subject_hash`` is that same digest, so changing any capability voids the approval;
+* ``approval`` must be ``approved`` with at least one :class:`ApprovalRecord`; every
+  record's ``subject_hash`` is that same digest (so changing any capability voids the
+  approval) and its role is in :data:`MANIFEST_APPROVER_ROLES`, with at least one
+  ``security_approver``;
 * ``signature``, when present, is a signature over that digest.
 """
 
@@ -49,6 +51,21 @@ Tag = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.:/-]{0,79}$")
 """A lowercase capability or descriptor tag, e.g. ``vm.clone`` or ``stateless``."""
 
 MANIFEST_SCHEMA_VERSION = 1
+
+MANIFEST_APPROVER_ROLES: frozenset[Role] = frozenset(
+    {
+        Role.SECURITY_APPROVER,
+        Role.NETWORK_APPROVER,
+        Role.RANGE_OPERATOR,
+        Role.TEMPLATE_OWNER,
+        Role.TEST_OWNER,
+    }
+)
+"""Roles whose approval records count for an adapter manifest (plan §11 approvers plus the
+platform's range operators). Every record must come from one of these roles and at least
+one must be a ``security_approver``: an adapter integration is a security decision.
+``tenant_admin`` is excluded because adapters are platform-wide, not tenant-scoped, and
+trainee/trainer/evaluator/vendor_operator/auditor never approve integrations."""
 
 
 class Locality(StrEnum):
@@ -308,12 +325,16 @@ class CapabilityManifest(DomainModel):
             return "no approval record"
         digest = self.content_hash()
         for record in self.approval.records:
+            if record.approver_role not in MANIFEST_APPROVER_ROLES:
+                return f"role {record.approver_role.value} cannot approve adapter manifests"
             if record.subject_hash != digest:
                 return "an approval record is bound to different manifest content"
             if record.decided_at > now:
                 return "an approval record is dated in the future"
             if record.expires_at is not None and record.expires_at <= now:
                 return "an approval record has expired"
+        if not any(r.approver_role is Role.SECURITY_APPROVER for r in self.approval.records):
+            return "no security approver has approved the manifest"
         return None
 
     def supports(self, operation: str) -> bool:

@@ -52,8 +52,17 @@ class MockTelemetryAdapter(MockAdapter, TelemetryAdapter):
 
     def do_telemetry_collection_start(self, call: Call) -> None:
         collector = self._collector(call)
+        if collector.attributes.get("start_idempotency_key") == call.key:
+            # A retry of a start that already happened (e.g. after a lost answer).
+            self.update(call, collector, running=True)
+            return
         sessions = collector.attributes.get("sessions", 0)
-        self.update(call, collector, running=True, attributes={"sessions": sessions + 1})
+        self.update(
+            call,
+            collector,
+            running=True,
+            attributes={"sessions": sessions + 1, "start_idempotency_key": call.key},
+        )
 
     def do_telemetry_collection_pause(self, call: Call) -> None:
         self.update(call, self._collector(call), running=False)

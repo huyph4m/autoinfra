@@ -119,3 +119,19 @@ def test_context_type(env: Env) -> None:
     assert isinstance(env.ctx_a, WorkloadContext)
     assert env.ctx_a.is_valid_at(env.clock.now())
     assert not env.ctx_a.is_valid_at(env.ctx_a.expires_at)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"resource_id": "https://u:p@h"},
+        {"idempotency_key": "ghp_" + "a" * 36},
+        {"target": "https://u:p@h"},
+    ],
+)
+def test_request_identifiers_cannot_carry_secrets(field) -> None:  # type: ignore[no-untyped-def]
+    from cyberrange.adapters import AdapterRequest
+
+    data = {"operation": "compute.workload.delete", "idempotency_key": "k", **field}
+    with pytest.raises(DomainValidationError):
+        AdapterRequest.parse(data)

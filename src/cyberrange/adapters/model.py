@@ -39,10 +39,10 @@ from cyberrange.domain import (
     RunLimits,
     SafeInt,
     SecretRef,
-    Text,
     UtcDatetime,
     canonical_hash,
     check_no_secrets,
+    looks_like_secret_value,
     prefixed_id,
 )
 from cyberrange.domain import IdPrefix as _IdPrefix
@@ -60,7 +60,7 @@ ResourceName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9
 ProviderResourceId = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 """Identifier the provider gave a resource (``rsc_000001``, a vSphere ``vm-123``, ...)."""
 
-ResourceKind = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
+ProviderResourceKind = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
 """Provider-neutral resource kind: ``vm``, ``segment``, ``port_binding``, ..."""
 
 CodeName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,79}$")]
@@ -71,6 +71,18 @@ Parameters = Annotated[FrozenMap[str, JsonData], AfterValidator(check_no_secrets
 ``secret://`` strings for credentials and never a ``command``/``script`` key."""
 
 ReceiptId = prefixed_id(_IdPrefix.RECEIPT)
+
+
+def _no_secret_text(value: str) -> str:
+    if looks_like_secret_value(value):
+        raise PydanticCustomError(
+            "secret_value_forbidden", "text looks like it carries a credential"
+        )
+    return value
+
+
+ScreenedText = Annotated[str, StringConstraints(max_length=4000), AfterValidator(_no_secret_text)]
+"""Free text that the secret guard has screened (credential-looking text is rejected)."""
 
 
 class LifecyclePhase(StrEnum):
@@ -201,6 +213,15 @@ class AdapterRequest(DomainModel):
     parameters: Parameters = Field(default_factory=dict)
     timeout_seconds: PositiveInt | None = None
 
+    @model_validator(mode="after")
+    def _no_secret_identifiers(self) -> AdapterRequest:
+        for value in (self.idempotency_key, self.target, self.resource_id):
+            if value is not None and looks_like_secret_value(value):
+                raise PydanticCustomError(
+                    "secret_value_forbidden", "an identifier looks like it carries a credential"
+                )
+        return self
+
     def payload_hash(self) -> str:
         """Digest of what the request asks for (not of the key or the timeout): reusing an
         idempotency key with a different payload is a conflict."""
@@ -211,7 +232,7 @@ class ResourceRef(DomainModel):
     """A provider resource named in a receipt."""
 
     id: ProviderResourceId
-    kind: ResourceKind
+    kind: ProviderResourceKind
     name: ResourceName
     reservation_id: ReservationId
 
@@ -226,7 +247,7 @@ class ProviderResource(DomainModel):
     """
 
     id: ProviderResourceId
-    kind: ResourceKind
+    kind: ProviderResourceKind
     name: ResourceName
     provider: Name
     site: Name
@@ -260,7 +281,7 @@ class ArtifactRef(DomainModel):
 class HealthCheckResult(DomainModel):
     name: CodeName
     status: HealthStatus
-    detail: Text = ""
+    detail: ScreenedText = ""
 
 
 class HealthReport(DomainModel):
@@ -292,7 +313,7 @@ class ProgressReport(DomainModel):
     target: ResourceName
     state: CodeName
     percent: Annotated[int, Field(ge=0, le=100)]
-    detail: Text = ""
+    detail: ScreenedText = ""
 
 
 class LimitValue(DomainModel):
@@ -322,10 +343,10 @@ class ErrorInfo(DomainModel):
     """The structured error of a receipt that did not succeed."""
 
     code: CodeName
-    message: Text
+    message: ScreenedText
     retryable: bool = False
     details: Parameters = Field(default_factory=dict)
-    operator_action: Text | None = None
+    operator_action: ScreenedText | None = None
     """What a human must do, when retry and compensation cannot resolve it."""
 
 
