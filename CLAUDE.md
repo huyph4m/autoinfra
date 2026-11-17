@@ -56,13 +56,15 @@ Packages appear as their tasks merge; check `docs/tasks/BACKLOG.md` for status.
 ## Commands
 
 ```bash
-pytest                                   # all tests (no install needed; pythonpath=src)
-pytest tests/topology -k overlap         # a subset
+python -m pytest                         # all tests (no install needed; pythonpath=src)
+python -m pytest tests/topology -k overlap   # a subset
 ruff check . && ruff format --check .    # lint + format gate
 ruff check --fix . && ruff format .      # autofix
 ```
 
-All three gates (pytest, ruff check, ruff format --check) must pass before a task is done.
+All three gates must pass before a task is done. Use `python -m pytest`, not bare
+`pytest`: some environments put an isolated pytest without the project dependencies first
+on PATH.
 
 ## Engineering conventions
 
