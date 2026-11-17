@@ -1,0 +1,643 @@
+# Task backlog
+
+Derived from `docs/plan/implementation-plan.md`. Process: `docs/process.md`.
+Only the orchestrator edits this file.
+
+Every task shares this definition of done: acceptance criteria each proven by a test;
+`pytest`, `ruff check .`, `ruff format --check .` pass; changes confined to "Owns";
+conventions and safety invariants in `CLAUDE.md` respected; committed on the task branch.
+Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also owns.
+
+## Status
+
+| ID | Task | Wave | Depends | Status |
+|---|---|---|---|---|
+| T01 | Domain model, lifecycles, shared kernel | 1 | — | pending |
+| T02 | Audit trail | 2 | T01 | pending |
+| T03 | Policy, roles, safety classification | 2 | T01 | pending |
+| T04 | Topology validation, revisions, diff | 2 | T01 | pending |
+| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | pending |
+| T06 | Adapter framework and mock provider | 2 | T01 | pending |
+| T07 | Evidence store and scorecard | 2 | T01 | pending |
+| T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
+| T09 | Component catalog and topology templates | 3 | T04 | pending |
+| T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | pending |
+| T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | pending |
+| T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | pending |
+| T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | pending |
+| T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
+| T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
+| T16 | REST API | 5 | T02–T14 | pending |
+| T17 | Visual topology designer (web) | 6 | T16 | pending |
+| T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 | pending |
+
+---
+
+## T01 — Domain model, lifecycles, shared kernel
+
+**Plan:** §3 (planes, components), §4.2, §4.3 lifecycle states, §9 run lifecycle, §11 safety classification, §8.1 roles.
+**Owns:** `src/cyberrange/domain/`, `tests/domain/`
+
+The shared kernel every other package imports. Models only — no services, no I/O.
+
+Scope:
+- `common`: `CyberRangeError(code, message, details)` base plus `ValidationError`-style
+  subclasses (`NotFoundError`, `ConflictError`, `PolicyDeniedError`,
+  `InvalidTransitionError`, `InvariantViolationError`); `Clock` protocol with
+  `SystemClock` and `FixedClock` (advanceable); `IdFactory` protocol with a
+  deterministic sequential implementation and a random one, producing prefixed IDs
+  (`top_`, `rev_`, `res_`, `run_`, …); `canonical_json(obj)` and
+  `canonical_hash(obj) -> "sha256:<hex>"` that are stable across key order and work on
+  pydantic models.
+- `enums`: `Plane` (management, control, lab_data, access, evidence, external_poc);
+  `NodeType` and `NodeRole` covering VM, container, router, switch, security appliance,
+  traffic source, target workload, sensor, collector, access gateway, jump host,
+  database, endpoint, external enclave — with roles such as generator, inline DUT,
+  passive sensor, endpoint, application, database, jump host, collector;
+  `LinkType` (l2_segment, routed, inline_forwarding, tap_mirror, oob_management,
+  encrypted_site_to_site); `PortType`; `ControlClass` (ids, ips, firewall_ngfw,
+  database_firewall, edr); `SafetyClass` (standard_training, controlled_validation,
+  live_fire_poc, prohibited) with ordering; `Role` (trainee, trainer, evaluator,
+  vendor_operator, range_operator, tenant_admin, auditor);
+  `EvidenceValidity` (valid, invalid, partial, failed).
+- `topology`: `Port`, `Node`, `Link`, `Topology` (name, tenant, nodes, links, variables,
+  declared expected flows source-role → target-role with required inspection node,
+  egress policy defaulting to deny) with the attributes of plan §4.2. Structural
+  validation only (unique IDs, links reference existing node ports); semantic validation
+  is T04. Round-trips to/from YAML and JSON losslessly. No provider commands or
+  credentials can be expressed — secrets only as `SecretRef`.
+- `reservation`: `Reservation` (owner, tenant, time window, quota request, resource
+  locks, access grants, approval status, expiry policy), `ResourceLock`, `TimeWindow`
+  (with overlap test).
+- `manifest`: frozen `RunManifest` with the fields of §4.2/§6.1/§9 (pinned topology and
+  test-case revisions, adapters and versions, profiles, seed, parameters, limits, policy
+  version, approvals, schedule, correlation ID) and a content hash method.
+- `lifecycle`: `RangeState` (Draft → Validating → WaitingForApproval → Scheduled →
+  Provisioning → Configuring → ReadinessVerification → Active → Expiring → Teardown →
+  Archived, plus Degraded, Invalid, Stopped) and `RunState` (Draft → Approved → Planned →
+  Provisioning → Ready → Executing → Collecting → Scoring → Cleaning → Closed, plus
+  Degraded, Invalid, Stopped), each with an explicit transition table and a generic
+  `StateMachine` that records a transition history and raises `InvalidTransitionError`.
+  Degraded/Invalid/Stopped are reachable from any non-terminal state; terminal states
+  have no exits; from Degraded/Invalid/Stopped the only ways forward are to
+  teardown/cleaning (and Degraded may return to the state it came from).
+- `audit`: frozen `AuditEvent` (id, timestamp, actor, action, subject type/id, tenant,
+  correlation ID, outcome, details) and the `AuditSink` protocol, with a
+  `NullAuditSink` and a list-backed `RecordingAuditSink` for tests.
+
+Acceptance:
+1. `canonical_hash` is identical for semantically equal inputs with different key order and differs on any value change.
+2. A topology round-trips YAML → model → YAML → model with equal hash.
+3. Every legal transition in both lifecycles succeeds and every other pair raises `InvalidTransitionError`; tested exhaustively over the state product.
+4. `RunManifest` and `AuditEvent` are immutable; mutation raises.
+5. A topology with a dangling link endpoint or duplicate node ID is rejected.
+6. `FixedClock` and the sequential ID factory make two identical runs produce identical objects.
+7. `cyberrange.domain` re-exports the public names so other packages import from one place; `docs/domain.md` (owned by this task) lists them.
+
+**Also owns:** `docs/domain.md`
+
+---
+
+## T02 — Audit trail
+
+**Plan:** §9 lifecycle audit, §3 control-plane rule, §11 evidence and data.
+**Owns:** `src/cyberrange/audit/`, `tests/audit/`
+
+Scope: append-only, hash-chained audit log implementing `AuditSink`. Each stored record
+carries a sequence number, the previous record hash, and its own hash. `AuditStore`
+protocol with in-memory and sqlite implementations. Query by correlation ID, tenant,
+subject, actor, action, time range. `verify_chain()` detects any modification, deletion,
+or reordering. JSON Lines export (for the organisation audit platform) with a trailing
+chain digest. No update or delete API exists.
+
+Acceptance:
+1. Appended events are returned in order with a valid chain; both stores pass the same test suite.
+2. Tampering with any stored field, removing a row, or swapping two rows in sqlite makes `verify_chain()` fail and name the first bad sequence number.
+3. The sqlite store survives close and reopen with the chain intact and continues the sequence.
+4. Queries filter correctly and are tenant-scoped: a tenant-filtered query never returns another tenant's events.
+5. Export then re-import-and-verify succeeds; an edited export fails verification.
+6. Concurrent appends from multiple threads produce a gap-free, valid chain.
+
+---
+
+## T03 — Policy, roles, safety classification
+
+**Plan:** §11 (both tables), §8.1, §2 non-goals, §6.2 step 2.
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`
+
+Scope: a pure, deterministic policy engine returning explainable `PolicyDecision`
+objects (allow / deny / approval_required, with reasons, the rule IDs that fired, and the
+policy version).
+- Authorization: role + attribute checks (tenant, project, site, reservation membership,
+  time window). Default deny. Roles alone never grant access to a range — reservation
+  membership and window are required.
+- Safety classification rules per §11: required approver roles per class; prohibited is
+  always denied with no override; controlled validation needs a named target and bounded
+  duration; live-fire POC needs charter, route matrix, named stop authority, and
+  security/network approval.
+- Approval model: `ApprovalRequest`/`Approval` with approver role checks,
+  no self-approval, expiry, and binding to the hash of the thing approved (approval is
+  void if the content changes).
+- Egress policy evaluation: default deny; reject default routes, RFC1918-wide or other
+  over-broad prefixes, management-plane and cross-tenant destinations.
+- Quota policy primitives (limits per tenant/role) consumed by T05.
+- Versioned `PolicyBundle` loaded from YAML with a content hash; a default bundle ships
+  in the package.
+
+Acceptance:
+1. Table-driven tests cover every role × action in the default bundle; anything not explicitly allowed is denied.
+2. A trainee is denied any action on another tenant's or another reservation's range, and outside the access window.
+3. Each safety class enforces exactly its §11 approval rule; `prohibited` cannot be approved by any role combination.
+4. Self-approval, wrong-role approval, expired approval, and approval of since-changed content are all rejected.
+5. Egress evaluation rejects `0.0.0.0/0`, `::/0`, over-broad prefixes, and management/cross-tenant targets, and allows an exact approved prefix.
+6. Every decision carries reasons, rule IDs, and the policy bundle version/hash; identical input gives an identical decision.
+
+---
+
+## T04 — Topology validation, revisions, diff
+
+**Plan:** §4.1, §4.2, §10.1 steps 2–3, §7 placement patterns.
+**Owns:** `src/cyberrange/topology/`, `tests/topology/`
+
+Scope:
+- Semantic validator producing a full list of structured diagnostics (code, severity,
+  node/link refs, message) rather than failing on the first: typed port/link
+  compatibility; overlapping subnets; unreachable declared flows; **bypass detection** —
+  a declared source→target flow whose required inspection node is not on *every*
+  lab-data path between them; passive sensors (IDS) must attach only by tap/mirror links
+  and must not be on any forwarding path; inline DUTs must have exactly an ingress and an
+  egress forwarding attachment; missing observation point (no collector/sensor for a
+  flow); plane separation (management/OOB links never join lab-data segments; evidence
+  path is out of band); egress default-deny (external enclave nodes require an
+  encrypted site-to-site link and an explicit egress allowance); image/licence approval
+  via an injected `ApprovalLookup` protocol.
+- Immutable revision store: `submit` creates a draft revision; `approve` freezes it with
+  a content hash and monotonically increasing revision number; approved revisions can
+  never be modified or deleted; a revision with error diagnostics cannot be approved.
+  In-memory and sqlite stores. Export/import as YAML for Git review.
+- Human-readable graph diff between two revisions: nodes/links/ports/attributes added,
+  removed, changed, plus a rendered text form.
+
+Acceptance:
+1. Each validation rule has a passing topology and a minimal failing topology asserting the specific diagnostic code.
+2. A topology where one of two parallel paths skips the DUT is flagged as bypass; removing the bypass link clears it.
+3. An IDS placed inline, or attached with a non-mirror link, is rejected; a tap-attached IDS passes.
+4. Approving a revision with errors fails; an approved revision's content cannot change and its hash is stable across store reopen.
+5. Diff of a revision against itself is empty; diffs report adds/removes/changes precisely for nodes, links, and attributes.
+6. Validation is deterministic: diagnostics are in a stable sorted order.
+
+---
+
+## T05 — Inventory, IPAM, reservations, quotas
+
+**Plan:** §4.2 reservation, §4.3 steps 2–3, §9 duplicate-request behaviour, §4.5 step 2.
+**Owns:** `src/cyberrange/inventory/`, `tests/inventory/`
+
+Scope:
+- Site inventory: sites with capacity (vCPU, memory, storage), physical DUTs, generator
+  ports with speeds, licences, supported adapter families, isolation tier, maintenance
+  windows. Loaded from YAML; a sample single-site inventory ships with the package.
+- Allocators: IPAM (non-overlapping subnets from pools, per-tenant), VLAN/VXLAN IDs,
+  VRF names, DNS names. Release returns resources; double release is an error.
+- Reservation service: time-window-aware exclusive locks on DUTs, generator ports,
+  licences; capacity accounting across overlapping windows; quota checks; approval status
+  and expiry handling; **idempotency keys** (same key + same request → same reservation;
+  same key + different request → conflict). In-memory and sqlite stores; all
+  check-and-allocate operations are atomic.
+- Emits audit events via `AuditSink`.
+
+Acceptance:
+1. Two overlapping reservations for the same exclusive DUT/port: the second fails with a conflict naming the holder; non-overlapping windows both succeed.
+2. Capacity is never oversubscribed under concurrent reservation attempts (threaded test against sqlite).
+3. Repeating a request with the same idempotency key returns the same reservation and allocates nothing more; a differing payload with that key is rejected.
+4. IPAM never hands out overlapping subnets; released subnets become reusable; pool exhaustion is a clear error.
+5. Quota excess is rejected before any allocation; a failed reservation leaves no partial locks or allocations behind.
+6. Expiring or releasing a reservation frees every lock and allocation it held, and only those.
+7. Reservations and allocations survive sqlite reopen.
+
+---
+
+## T06 — Adapter framework and mock provider
+
+**Plan:** §4.4, §5.1 normalized lifecycle, §5.2 capability manifest, §3 adapter runner failure behaviour, §14 "tool adapters behave inconsistently".
+**Owns:** `src/cyberrange/adapters/`, `tests/adapters/`
+
+Scope:
+- `CapabilityManifest` model with every field group of §5.2, plus approval status and a
+  signature/checksum field verified on registration.
+- Adapter contract (abstract base / protocol) for the normalized lifecycle:
+  discover → validate placement → reserve/attach → configure → start → observe →
+  pause/stop → export artifacts → release → cleanup. Every call takes an idempotency key
+  and a reservation-bound `WorkloadContext` (scoped, short-lived credential *references*
+  only) and returns a frozen `ExecutionReceipt` (resource IDs created, status,
+  structured error code, timestamps). Adapters emit health, progress, limits.
+- Family interfaces: compute, network, physical lab, access, traffic/attack, telemetry.
+- `AdapterRegistry`: register only manifests that are approved and whose checksum
+  verifies; lookup by family/capability; version pinning.
+- Mock provider: in-memory compute and network adapters (create/clone/configure/
+  snapshot/power/delete VMs and containers; segments, routes, ACLs, NAT, port binding,
+  mirror/TAP), a mock physical-lab adapter and a mock telemetry adapter. Deterministic,
+  with **fault injection** (fail the Nth call, time out, fail on cleanup, partial create)
+  and an inspectable provider-state inventory for reconciliation tests.
+- Reusable **conformance suite** (a pytest-parametrizable set of checks any adapter must
+  pass): idempotent repeat calls, cleanup receipts for everything created, safe stop,
+  health reporting, structured errors, refusal to act outside its `WorkloadContext`.
+
+Acceptance:
+1. The mock adapters pass the conformance suite; a deliberately broken sample adapter (leaks a resource, non-idempotent start) fails it.
+2. Repeating any lifecycle call with the same idempotency key returns the same receipt and creates nothing new.
+3. After `cleanup`, the mock provider inventory holds nothing created under that context; cleanup never removes resources of another context.
+4. Each fault-injection mode produces a structured error receipt, and the provider inventory truthfully shows any partial resources.
+5. The registry rejects unapproved manifests, bad checksums, and duplicate name+version; lookups are deterministic.
+6. A `WorkloadContext` carrying a raw secret value instead of a reference is rejected.
+
+---
+
+## T07 — Evidence store and scorecard
+
+**Plan:** §9 evidence package and reliability behaviours, §6.1 scorecard, §6.2 step 6, §7 scorecard, §11 evidence and data.
+**Owns:** `src/cyberrange/evidence/`, `tests/evidence/`
+
+Scope:
+- Content-addressed, tenant-segregated artifact store (filesystem directory backend +
+  in-memory) with sha256 on write, verification on read, retention class, and
+  redaction/restriction flag. No overwrite, no delete API except policy-driven disposal
+  that leaves a tombstone record.
+- `EvidencePackage` builder: run manifest, lifecycle audit extract, traffic/endpoint
+  ground truth, DUT and target evidence, scorecard; a package manifest listing every
+  artifact hash plus a package digest; export to a directory/zip and `verify` of an
+  exported package.
+- Evidence qualification: given required evidence sources (from the test case), observed
+  artifacts, clock-drift measurements, and phase timeline, classify each phase and the
+  run as valid / invalid / partial / failed per §9 (telemetry loss or drift over
+  threshold ⇒ invalid, never pass/fail).
+- Scorecard: correlate ground-truth stimulus records with DUT observations by
+  correlation ID and time window; compute detection/decision correctness, false
+  positives, latency (alert/enforcement), throughput/loss, target availability;
+  expected-vs-observed table. Measures are only computed for qualified phases.
+  Versioned report history with reviewer-controlled release.
+
+Acceptance:
+1. Stored artifacts verify; a modified file on disk is detected on read and by package verification.
+2. Tenant A cannot read or list tenant B's artifacts.
+3. A missing required evidence source yields `partial`/`invalid` with the missing source named — never a pass or fail verdict.
+4. Clock drift beyond the threshold invalidates the affected phase only.
+5. Scorecard maths is correct on a hand-computed fixture (true/false positives, missed, latency percentiles, loss).
+6. Exported package verifies; removing or altering any artifact, or the manifest, fails verification.
+7. Disposal leaves a tombstone and never removes artifacts under a retention hold.
+
+---
+
+## T08 — Access: user VPN and site-to-site
+
+**Plan:** §8 (all), §10.2, §10.5, §9 emergency behaviours.
+**Owns:** `src/cyberrange/access/`, `tests/access/`
+
+Scope (all simulated — render configurations as text, never touch interfaces or run
+`wg`/`openvpn`; key material is produced by an injected `KeyProvider` whose test
+implementation returns obvious fakes, and private keys appear only as secret references):
+- Common access adapter interface with WireGuard and OpenVPN backends: issue an
+  individual, time-bound grant bound to identity, reservation, tenant, routes, expiry;
+  render the client config; revoke; list active sessions; emergency disconnect of all
+  sessions for a reservation with quarantine flag (evidence untouched).
+- Route policy: routes computed from the reservation (assigned jump host or lab
+  segment), never from role alone; allowlist; reject default routes, management-plane
+  prefixes, other tenants' prefixes; bandwidth limit and source-address validation
+  fields; no shared accounts (one grant per identity per reservation).
+- Site-to-site: `RouteMatrix` (exact source/destination prefixes, ports/protocols,
+  bandwidth and rate limits, DNS, MTU, NAT, ownership, window, expiry, stop authority);
+  validation rejecting default routes, broad advertisements, overlap with range or
+  other-tenant space unless a NAT design is specified, missing stop authority; per-POC
+  tenant VRF; tunnel state machine; **teardown order: withdraw routes → revoke
+  credentials → remove keys and firewall rules → verify no path remains**, producing a
+  hashed teardown record.
+- Audit events for login, session, route assignment, violation, revocation, emergency
+  disconnect, under the reservation correlation ID.
+
+Acceptance:
+1. A trainee grant contains only the assigned jump-host/lab routes; requesting management, cross-tenant, or default routes is rejected.
+2. Grants expire by clock; expired or revoked grants are not listed as active and cannot be re-rendered.
+3. A second grant for the same identity+reservation returns the existing one (idempotent); two identities never share key references.
+4. Emergency disconnect revokes every session of the reservation, sets quarantine, and emits audit events.
+5. Route-matrix validation rejects each of: default route, over-broad prefix, unhandled overlap, missing expiry, missing stop authority.
+6. Site-to-site teardown executes in the mandated order (asserted via recorded steps), fails closed if route withdrawal fails (credentials are still revoked, record marks incomplete), and the teardown record hash verifies.
+7. Rendered WireGuard and OpenVPN configs contain the allowed routes only and no private key material.
+
+---
+
+## T09 — Component catalog and topology templates
+
+**Plan:** §4.1 (palette, templates, variables), §13 MVP definition, §7 control types.
+**Owns:** `src/cyberrange/catalog/`, `tests/catalog/`
+**Depends:** T04
+
+Scope: a curated component catalog (YAML data in the package) of approved node types
+with port definitions, image/firmware versions and approval status, licence needs,
+config schema, health checks — and an `ApprovalLookup` implementation for T04.
+Template engine: a template is a parameterised topology with a declared variable schema
+(type, bounds, allowed values) exposing only approved change points (cohort size,
+duration, DUT mode, port speed, traffic scale); instantiation yields a `Topology` that
+is then validated by T04. Ship the MVP templates: trainee sandbox, inline IPS/NGFW
+(routed and transparent DUT modes), passive IDS; plus EDR and database-firewall
+templates as additional control-class patterns.
+
+Acceptance:
+1. Every shipped template, instantiated with defaults and with each boundary variable value, passes T04 validation with zero errors.
+2. Out-of-range, unknown, or wrongly typed variables are rejected; templates cannot be instantiated with variables they do not declare.
+3. Cohort-size scaling produces per-trainee isolated segments with non-overlapping addressing.
+4. The inline template places the DUT on every source→target path; the IDS template attaches the sensor by mirror only (asserted through T04 diagnostics being clean and by graph inspection).
+5. An unapproved or unknown component/image in a topology is reported through the `ApprovalLookup`.
+6. Catalog and template files are schema-validated at load; a malformed file fails with a precise error.
+
+---
+
+## T10 — Topology compiler and execution plan
+
+**Plan:** §4.3 steps 1–4 and 6, §10.1 steps 4 and 7, §3 compiler failure behaviour.
+**Owns:** `src/cyberrange/compiler/`, `tests/compiler/`
+**Depends:** T04, T05, T06
+
+Scope: compile an *approved* topology revision into a frozen, hashable
+`ExecutionPlan`.
+- Reject unapproved or invalid revisions before any side effect, preserving diagnostics
+  and the source revision ID.
+- Site selection by capacity, physical ports, throughput, isolation tier, device
+  availability, supported adapters, maintenance windows — deterministic, with an
+  explanation of why each candidate was accepted or rejected.
+- Resolve allocations through T05 (compute, IP space, VLAN/VXLAN, VRF, DNS, access
+  routes, appliance interfaces, generator ports) and bind each node/link to an adapter
+  from the T06 registry.
+- Emit plan steps as a DAG in the order of §4.3 step 4 (reserve → segments → compute →
+  appliances → access and tools → telemetry → bootstrap → readiness checks), each step
+  with adapter, normalized command, parameters, dependencies, deterministic idempotency
+  key, timeout, retry budget, and its compensating action.
+- Derive the teardown plan in reverse dependency order per §4.3 step 6 / §10.1 step 7
+  (stop stimuli → revoke access → collect evidence → detach tools → remove workloads →
+  release networks and addresses → revoke secrets → reconcile).
+- Produce the expected connectivity matrix (allowed and prohibited paths) used by
+  readiness checks.
+
+Acceptance:
+1. Compiling the same revision against the same inventory state twice yields plans with identical hashes and idempotency keys.
+2. Unapproved or invalid revisions are rejected with no allocation made (inventory state unchanged).
+3. The plan DAG is acyclic, every dependency precedes its dependent, and the stage ordering of §4.3 holds; teardown is a valid reverse order with access revoked before addresses are released.
+4. When no site satisfies the constraints, compilation fails with per-site reasons; when allocation fails midway, everything allocated for this compile is released.
+5. Every step that creates something has a compensating action; every node and link in the revision is covered by at least one step.
+6. The connectivity matrix lists declared flows as allowed and management/cross-zone paths as prohibited.
+
+---
+
+## T11 — Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera
+
+**Plan:** §5 (all), §6.3, §10.3 safeguards, §9 generator-violation behaviour.
+**Owns:** `src/cyberrange/stimulus/`, `tests/stimulus/`
+**Depends:** T06
+
+Scope: four traffic/attack-family adapters implementing the T06 contract, each split
+into adapter logic and a `Driver` protocol with a **simulated driver only** (no network
+clients, no subprocesses; emulation content is identifiers and metadata — technique IDs,
+profile names, stream definitions as declarative field specs — never payloads or
+executable commands). Each ships a capability manifest.
+- TRex: reserve ports, map logical source/sink roles, accept STL/ASTF profile
+  references, enforce rate and duration budgets; evidence: throughput, loss, latency,
+  flow counters, port health, profile version.
+- Ostinato: bind interfaces, validate declarative stream definitions, bounded crafted
+  streams; evidence: stream counters, capture references, profile version, errors.
+- Atomic Red Team: run vetted technique IDs from an allowlist on named range-owned
+  endpoints; enforce OS prerequisites, cleanup, safety tier, snapshot-before rule;
+  evidence: technique result, timestamps, cleanup state, telemetry references.
+- Caldera: controller and agents deployed only inside the range; approved adversary
+  profile and planner references; evidence: operation status, ATT&CK mapping, agent
+  evidence, stop and cleanup receipt.
+- Shared safety layer: rate/duration/volume budgets, target ownership check (targets
+  must be nodes of the reserved topology flagged range-owned), egress check, and an
+  **emergency stop** that halts the stimulus and returns a stop receipt while retaining
+  results so far.
+- Simulated drivers generate seeded, reproducible ground-truth records.
+
+Acceptance:
+1. All four adapters pass the T06 conformance suite.
+2. A request exceeding rate, duration, or volume budget is rejected before start; a running stimulus stops itself when the duration budget is reached.
+3. A target not in the reserved topology, not range-owned, or with unmet OS prerequisites is rejected.
+4. A technique ID or adversary profile outside the approved allowlist is rejected; nothing is substituted.
+5. Atomic Red Team runs record cleanup state and refuse to start without a snapshot receipt when the technique requires one.
+6. Emergency stop mid-run yields a stop receipt and preserves partial ground truth; cleanup afterwards leaves the mock inventory empty.
+7. Same seed and inputs give byte-identical ground-truth records.
+
+---
+
+## T12 — Test-case catalog and resolver
+
+**Plan:** §6 (all), §10.3 steps 1–5, §5 integration approach.
+**Owns:** `src/cyberrange/testcases/`, `tests/testcases/`
+**Depends:** T03, T04, T06
+
+Scope:
+- Models and YAML catalog for `TestCase` (objective, variants, target control class,
+  prerequisites, safety class, expected observations, assertions, cleanup),
+  `StimulusRequirement` (source/destination roles, protocol or endpoint behaviour,
+  volume, duration, required path, expected telemetry — tool-independent), and
+  `BindingRule` (predicate, preferred adapters, fallback order, policy restrictions,
+  resource/licence constraints). Immutable versioned test-case revisions.
+- Ship 12–16 curated test cases across IPS/NGFW, IDS, EDR, and database firewall
+  families, described at the level of intent and metadata (e.g. "baseline business HTTP
+  mix", "malformed-header protocol variation", "ATT&CK T1082 discovery visibility") and
+  the §6.3 initial binding rules.
+- Resolver: validate topology roles and inspection path (via T04), then filter adapters
+  by approval, capability, capacity, placement, interface mapping, licence, target OS,
+  tenant policy, and safety class (via T03); compose a multi-tool bundle when a test
+  case has several requirements; output a frozen, explainable `StimulusPlan` (selected
+  tools, roles, timing phases baseline/stimulus/recovery/cooldown, rate ceilings,
+  expected telemetry, rationale per choice, rejected candidates with reasons, fallback
+  used, approval requirement).
+- Authorized compatible override: a user may pick another adapter only from the
+  eligible set; the override is recorded.
+- **No silent fallback**: if any requirement has no eligible approved binding, the result
+  is `NEEDS_AUTHORING` naming the unmet requirement; no plan is produced.
+
+Acceptance:
+1. Resolution is deterministic: identical inputs give an identical plan hash, independent of registry insertion order.
+2. Each §6.3 binding row is exercised: the preferred engine is chosen when eligible, and the plan explains why.
+3. Removing the only eligible adapter for a requirement yields `NEEDS_AUTHORING` (no substitution); removing a preferred adapter with an approved fallback uses the fallback and records it.
+4. A topology lacking the required role or inspection path is rejected with the specific reason.
+5. An override outside the eligible set is rejected; a valid override is recorded in the plan.
+6. A test case whose safety class requires approval produces a plan flagged approval-required with the T03 decision attached; a prohibited class is refused.
+7. Every shipped test case loads, validates, and resolves against a matching shipped-style topology fixture with the mock/stub manifests.
+
+---
+
+## T13 — Durable workflow engine and range lifecycle
+
+**Plan:** §4.3 steps 5–6, §3 workflow failure behaviour, §9 reliability behaviours, §10.1 steps 5–7, §12 orphaned-resource target.
+**Owns:** `src/cyberrange/workflow/`, `tests/workflow/`
+**Depends:** T02, T05, T06, T10
+
+Scope:
+- Durable workflow engine over sqlite (and in-memory): persists every step state
+  transition before and after the side effect; executes plan DAG steps through adapters
+  with idempotency keys, per-step timeouts, bounded retries with backoff (via `Clock`),
+  and compensation in reverse order on failure. A crashed/restarted engine resumes from
+  persisted state without repeating completed side effects.
+- Range lifecycle service driving `RangeState`: provision → configure → readiness
+  verification (connectivity matrix, collector reachability, time sync, expected deny
+  paths, access restriction via mock checks) → Active with a reset checkpoint; reset;
+  expiry; teardown using the compiled reverse plan; archive. A failed readiness check
+  leaves the range inaccessible.
+- Failure handling: on unrecoverable failure either roll back fully or stop in a safe
+  state with an explicit list of operator actions — never silent leftovers.
+- Reconciliation: compare provider inventory with receipts; report orphans (in provider,
+  not in any manifest) and missing resources; **only ever delete resources recorded in
+  that reservation's receipts**.
+- Everything audited.
+
+Acceptance:
+1. A standard template provisions to Active and tears down to Archived against the mock provider, leaving provider inventory and T05 allocations empty.
+2. For a fault injected at each plan step in turn, the workflow compensates and leaves zero resources, or stops with explicit operator actions listing exactly what remains (asserted against provider inventory).
+3. Killing the engine mid-plan (simulated by discarding the object) and resuming from sqlite completes without duplicating any resource.
+4. Submitting the same provision request twice yields one workflow and one resource set.
+5. Retries stop at the budget; a step timeout triggers compensation.
+6. Reconciliation reports a planted orphan and does not delete it; teardown never touches a resource belonging to another reservation.
+7. A failed readiness check ends in a non-Active state with no access granted, evidence and audit retained.
+
+---
+
+## T14 — Run controller, run manifest, emergency stop
+
+**Plan:** §6.2 steps 5–6, §9 (lifecycle and reliability behaviours), §10.3 steps 6–7.
+**Owns:** `src/cyberrange/runs/`, `tests/runs/`
+**Depends:** T02, T03, T07, T11, T12
+
+Scope:
+- Build a signed `RunManifest` from an approved `StimulusPlan` (pinning topology and
+  test-case revisions, adapters and versions, profiles, seed, limits, policy version,
+  approvals, schedule, correlation ID); signing via an injected `Signer` protocol with an
+  HMAC test implementation keyed by a secret *reference*. A run cannot start without
+  required approvals bound to the manifest hash.
+- Run controller driving `RunState`: dry health check → baseline → stimulus → recovery →
+  cooldown/observation on a synchronized timeline with one correlation ID passed to every
+  adapter; collect ground truth and artifacts into T07; score; clean up (stop adapters,
+  revoke run identity, save evidence).
+- Safety monitors evaluated between/within phases: traffic-path violation, target health
+  threshold, telemetry loss, clock drift, configuration drift versus the manifest. Each
+  maps to the §9 behaviour: emergency stop + revoke runner identity + isolate source
+  while retaining evidence; or pause/mark phase invalid; or flag drift.
+- Operator emergency stop at any point.
+- Idempotent run requests.
+
+Acceptance:
+1. A happy-path run goes Draft → … → Closed, producing a verified evidence package and a `valid` scorecard, with the same correlation ID on every adapter call and artifact.
+2. A run without required approval, or whose manifest changed after approval, cannot start.
+3. Manifest signature verifies; any field change breaks it; two runs from the same plan and seed produce identical manifests apart from run ID and timestamps.
+4. Each safety monitor trigger produces its §9 behaviour, the run ends Stopped/Invalid/Degraded as appropriate, evidence collected so far is retained, and cleanup still runs.
+5. Telemetry loss or drift during a phase yields an invalid/partial result, never pass or fail.
+6. Emergency stop halts all running adapters, and a second stop is a no-op.
+7. A duplicate run request returns the existing run and does not start a second stimulus.
+
+---
+
+## T15 — POC charter, blueprints, bake-off
+
+**Plan:** §7 (all), §10.4, §11 live-fire class.
+**Owns:** `src/cyberrange/poc/`, `tests/poc/`
+**Depends:** T07, T09, T12, T14
+
+Scope: `PocCharter` (product baseline, topology mode, scope, permitted test cases,
+scorecard definition, data handling, duration, safety mode, stop authority) with
+approval via T03; control-class blueprints mapping IDS/IPS/NGFW/DB-firewall/EDR to
+placement pattern, primary measures, and special gate (each gate an executable check);
+mandatory baseline phase before any negative stimulus; observe-only → enforcement gate;
+bake-off: N candidates each get the **same pinned manifest inputs in separate ranges**
+(never a shared chain), then a comparison report across scorecards that refuses to
+compare runs whose pins differ or whose evidence is not valid; vendor JIT management
+access scoped to a separate management boundary (no generator, cross-tenant,
+control-plane, or unapproved target access); closeout checklist.
+
+Acceptance:
+1. A POC cannot be provisioned without an approved charter; test cases outside the charter are refused.
+2. Each control-class special gate passes on a conforming topology and fails on a violating one.
+3. Negative stimulus cannot start before a healthy baseline; enforcement cannot be enabled without the explicit gate.
+4. Two candidates receive manifests identical in every pinned field; the comparison refuses mismatched pins and non-valid evidence.
+5. A vendor operator's access request for generator, control-plane, or another tenant's resources is denied; management-zone access is time-bound.
+6. Closeout records vendor access revocation, DUT restore, secret/licence removal, and release.
+
+---
+
+## T16 — REST API
+
+**Plan:** §3 portal/API component, §4.1, §10 scenarios, §13 orchestrator acceptance gate.
+**Owns:** `src/cyberrange/api/`, `tests/api/`
+**Depends:** T02–T14
+
+Scope: FastAPI application with a composition root wiring all services (in-memory by
+default, sqlite via settings). Versioned routes under `/api/v1` for: catalog and
+templates; topologies (create, validate, diagnostics, submit, approve, revisions, diff);
+reservations; ranges (provision, state, reset, teardown, reconcile); test cases and
+resolve (plan preview with explanation); runs (create, approve, start, state, timeline,
+emergency stop); evidence (package, scorecard, export); access grants; audit query;
+health. Authentication via a pluggable identity dependency (a header-based test identity
+provider for the MVP, clearly marked non-production); every route authorises through T03
+and is tenant-scoped; errors map `CyberRangeError.code` to stable HTTP problem responses;
+idempotency via `Idempotency-Key` header on mutating routes. OpenAPI schema exported to
+`docs/openapi.json` by a test-checked script.
+
+**Also owns:** `docs/openapi.json`
+
+Acceptance:
+1. An API test walks template → topology → validate → approve → reserve → provision → resolve → run → evidence → teardown end to end.
+2. Unauthenticated requests get 401; wrong role 403; cross-tenant access to any resource is 404/403 and never leaks existence details.
+3. Invalid topologies return diagnostics; domain errors return the documented problem shape with the stable code.
+4. Repeating a mutating request with the same `Idempotency-Key` returns the same resource.
+5. Emergency stop endpoint stops a running run and is restricted to authorised roles.
+6. `docs/openapi.json` matches the app (test fails when stale).
+
+---
+
+## T17 — Visual topology designer (web)
+
+**Plan:** §4.1, §10.1 step 1, §2 principle "the canvas is not the source of truth".
+**Owns:** `src/cyberrange/web/`, `tests/web/`
+**Depends:** T16
+
+Scope: a dependency-free static single-page app (HTML/CSS/vanilla JS, SVG canvas) served
+by the API at `/designer`: component palette from the catalog API; drag-and-drop nodes;
+typed ports and typed links with client-side compatibility hints; zone/role assignment;
+template picker with variable form; live validation diagnostics from the API highlighted
+on the canvas; save as draft / submit for review; revision list and diff view;
+YAML/JSON import and export. The server-side topology is authoritative: the canvas
+stores only layout hints alongside the topology and never provider commands or
+credentials.
+
+Acceptance:
+1. Playwright tests (Chromium is preinstalled; see `CLAUDE.md` of the environment — use `--trace off`) cover: add two nodes and link them, incompatible link is refused, load a template, validation errors are shown, save and reload round-trips.
+2. Exported YAML from the canvas loads through the domain model with an identical hash to the server's stored draft.
+3. The page works with no external network requests (no CDNs).
+4. Layout hints do not change the topology content hash.
+
+---
+
+## T18 — CLI, end-to-end scenarios, runbooks
+
+**Plan:** §10 (all five scenarios), §12 runbooks and service targets, §13 acceptance gates, §14 first-30-days mock exercise.
+**Owns:** `src/cyberrange/cli.py`, `tests/e2e/`, `tests/cli/`, `docs/runbooks/`, `docs/acceptance.md`
+**Depends:** T15, T16
+
+Scope:
+- `cyberrange` CLI (argparse): validate a topology file, diff revisions, instantiate a
+  template, compile a plan (dry run), run a full mock scenario, verify an evidence
+  package, daily health check and orphan reconciliation report, serve the API.
+- End-to-end tests, one per plan §10 scenario, against the mock provider: (1) authoring →
+  provisioning → teardown with injected partial failure; (2) trainee/trainer remote
+  access including isolation and expiry; (3) test-case selection and stimulus resolution
+  through to scorecard; (4) two-candidate IPS/NGFW bake-off; (5) site-to-site POC
+  including fail-closed route withdrawal.
+- `docs/acceptance.md`: a matrix mapping each §13 acceptance gate to the tests that
+  demonstrate it (mock-level) and stating plainly what still needs real infrastructure.
+- `docs/runbooks/`: daily health check, pre-event readiness, emergency response,
+  closeout — written against the actual CLI/API commands.
+
+Acceptance:
+1. Each of the five scenario tests passes and asserts its scenario's "evidence and acceptance"/"safeguards" paragraph from the plan.
+2. After every e2e test, provider inventory, allocations, and active access grants are empty, and the audit chain verifies.
+3. CLI commands have tests for success and failure exit codes; `cyberrange scenario run` produces a verifiable evidence package on disk.
+4. `docs/acceptance.md` references only tests that exist (checked by a test).
+5. Runbook command snippets are exercised by a test that extracts and runs them in dry-run mode.
