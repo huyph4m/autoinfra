@@ -41,7 +41,9 @@ Three roles. Agent definitions live in `.claude/agents/`.
 
 ## Parallelism
 
-Tasks in the same wave have disjoint "Owns" paths and may run concurrently. A task never
+Tasks in the same wave have disjoint "Owns" paths and may run concurrently, but at most
+**two tasks are in flight at a time** (project owner's limit, to pace model usage); a
+task counts as in flight from dispatch until it is merged or blocked. A task never
 starts before all of its dependencies are merged, so workers always build on real code
 rather than guessed interfaces.
 
