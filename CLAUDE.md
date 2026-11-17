@@ -77,7 +77,11 @@ on PATH.
   dependencies in a task; raise it with the orchestrator.
 - **Import shared things from `cyberrange.domain`** — IDs, `Clock`, error base classes,
   `canonical_hash`, enums, lifecycle state machines, `AuditSink`. Never redefine them
-  locally. Packages may depend on `domain` and on packages listed in their task's
+  locally. `docs/domain.md` is the reference for that package: read it before writing
+  code. Free-form maps (config, hints, audit details, parameters) are screened for
+  secrets and commands, so name fields accordingly — `operation` not `command`, `phases`
+  not `steps`, and never a credential-like key without a `secret://` reference.
+  Packages may depend on `domain` and on packages listed in their task's
   "Depends" line, nothing else. No import cycles.
 - **Determinism**: no `datetime.now()` / `time.time()` / unseeded `random` / `uuid4()`
   in library code. Take a `Clock` and an ID factory by injection; tests use the fixed

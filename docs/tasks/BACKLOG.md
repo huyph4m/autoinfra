@@ -13,14 +13,14 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 
 | ID | Task | Wave | Depends | Status |
 |---|---|---|---|---|
-| T01 | Domain model, lifecycles, shared kernel | 1 | — | pending |
-| T02 | Audit trail | 2 | T01 | pending |
-| T03 | Policy, roles, safety classification | 2 | T01 | pending |
-| T04 | Topology validation, revisions, diff | 2 | T01 | pending |
-| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | pending |
-| T06 | Adapter framework and mock provider | 2 | T01 | pending |
-| T07 | Evidence store and scorecard | 2 | T01 | pending |
-| T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
+| T01 | Domain model, lifecycles, shared kernel | 1 | — | merged |
+| T02 | Audit trail | 2 | T01 | in_progress |
+| T03 | Policy, roles, safety classification | 2 | T01 | in_progress |
+| T04 | Topology validation, revisions, diff | 2 | T01 | in_progress |
+| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | in_progress |
+| T06 | Adapter framework and mock provider | 2 | T01 | in_progress |
+| T07 | Evidence store and scorecard | 2 | T01 | in_progress |
+| T08 | Access: user VPN and site-to-site | 2 | T01 | in_progress |
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | pending |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | pending |
