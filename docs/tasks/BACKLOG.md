@@ -16,8 +16,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T01 | Domain model, lifecycles, shared kernel | 1 | — | merged |
 | T02 | Audit trail | 2 | T01 | pending |
 | T03 | Policy, roles, safety classification | 2 | T01 | pending |
-| T04 | Topology validation, revisions, diff | 2 | T01 | in_progress |
-| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | pending |
+| T04 | Topology validation, revisions, diff | 2 | T01 | merged |
+| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | in_progress |
 | T06 | Adapter framework and mock provider | 2 | T01 | in_progress |
 | T07 | Evidence store and scorecard | 2 | T01 | pending |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
@@ -348,6 +348,13 @@ is then validated by T04. Ship the MVP templates: trainee sandbox, inline IPS/NG
 (routed and transparent DUT modes), passive IDS; plus EDR and database-firewall
 templates as additional control-class patterns.
 
+Modelling rules enforced by the merged T04 validator (see `docs/reviews/T04.md`):
+management goes on `oob_management` links (a dual-homed guest spanning both sides of a
+DUT is a bypass); each telemetry exporter links directly to its collector (no shared
+evidence segment); flows from remote users are declared from the access gateway or jump
+host; a routing VM needs role `forwarding`; an inline DUT has exactly two lab-data
+forwarding links.
+
 Acceptance:
 1. Every shipped template, instantiated with defaults and with each boundary variable value, passes T04 validation with zero errors.
 2. Out-of-range, unknown, or wrongly typed variables are rejected; templates cannot be instantiated with variables they do not declare.
@@ -385,7 +392,10 @@ Scope: compile an *approved* topology revision into a frozen, hashable
   (stop stimuli → revoke access → collect evidence → detach tools → remove workloads →
   release networks and addresses → revoke secrets → reconcile).
 - Produce the expected connectivity matrix (allowed and prohibited paths) used by
-  readiness checks.
+  readiness checks. Include as prohibited: lab-data traffic forwarded through collectors
+  or the OOB management network between hosts on opposite sides of an inspection node —
+  the T04 validator deliberately does not flag those shared out-of-band paths, so
+  readiness must prove they do not forward (T04 review nit 12).
 
 Acceptance:
 1. Compiling the same revision against the same inventory state twice yields plans with identical hashes and idempotency keys.
