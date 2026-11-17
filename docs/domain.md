@@ -57,7 +57,8 @@ name exported by the package is missing from the tables below, or vice versa.
   Free-form maps (`ConfigMap`, `OpaqueHints`, `AuditDetails`, manifest parameters) run
   `check_no_secrets`, which rejects credential-named keys whose value is not a reference
   (`secret_requires_ref`), command/script-named keys (`provider_command_forbidden`) and
-  values that look like key material or embedded credentials (`secret_value_forbidden`:
+  values that look like key material or embedded credentials, including the scheme-less
+  SSO login form `user@domain:password@host` (`secret_value_forbidden`:
   PEM blocks, WireGuard keys, `scheme://user:pass@host`, `password=`-style assignments,
   `enable secret` / `username … password` / `snmp-server community` lines (the URL check
   covers SSO usernames containing `@`, e.g. `administrator@vsphere.local:…@vc`),

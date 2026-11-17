@@ -476,3 +476,26 @@ def test_free_form_ints_are_javascript_safe() -> None:
             Box.parse({"count": 1, "data": {"n": bad}})
         with pytest.raises(DomainValidationError):
             Box.parse({"count": 1, "data": {"nested": [bad]}})
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["administrator@vsphere.local:Secret1@vc.lab", "svc@corp:pw@10.0.0.5"],
+)
+def test_schemeless_sso_login_is_secret(value: str) -> None:
+    assert looks_like_secret_value(value)
+    assert find_forbidden_content({"endpoint": value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "git@github.com:org/repo.git",
+        "alice@example.com",
+        "user@host:22",
+        "ssh://git@github.com/x",
+        "a@b.c:d",
+    ],
+)
+def test_schemeless_lookalikes_are_not_secret(value: str) -> None:
+    assert not looks_like_secret_value(value)

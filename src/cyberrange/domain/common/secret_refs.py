@@ -212,6 +212,8 @@ _SECRET_VALUE_RES = (
     # URL with userinfo carrying a password: scheme://user:password@host
     # (any userinfo before the first / ? # that contains a colon; covers SSO users with @).
     re.compile(r"://[^/\s?#]*:[^/\s?#]*@"),
+    # scheme-less SSO login: administrator@vsphere.local:password@vcenter
+    re.compile(r"(?<![\w/])[\w.+-]+@[\w-]+(?:\.[\w-]+)*:[^\s/@:]+@[\w-]+"),
     # key=value credential assignments (connection strings, env files, query strings).
     re.compile(
         r"(?i)(?:^|[\s;&?,\"'{(])(?:password|passwd|pwd|pass|secret|token|api[_-]?key|"
