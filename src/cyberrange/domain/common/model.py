@@ -12,7 +12,9 @@ from pydantic import (
     AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
+    Field,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -82,10 +84,29 @@ def _freeze_mapping(value: Mapping[Any, Any]) -> FrozenDict:
 type FrozenMap[K, V] = Annotated[dict[K, V], AfterValidator(_freeze_mapping)]
 """A ``dict[K, V]`` field stored as a (deeply) frozen mapping."""
 
+MAX_SAFE_INTEGER = 2**53 - 1
+"""Largest integer a JavaScript number holds exactly (``Number.MAX_SAFE_INTEGER``)."""
+
+SafeInt = Annotated[StrictInt, Field(ge=-MAX_SAFE_INTEGER, le=MAX_SAFE_INTEGER)]
+"""A strict int that survives a round-trip through the TypeScript designer unchanged."""
+
+
+def _reject_int(value: Any) -> Any:
+    if isinstance(value, int) and not isinstance(value, bool):
+        raise ValueError(
+            f"integer outside the JavaScript-safe range +/-{MAX_SAFE_INTEGER} "
+            "(it would not survive the TypeScript designer unchanged)"
+        )
+    return value
+
+
+FloatOnly = Annotated[StrictFloat, BeforeValidator(_reject_int)]
+"""A float that never silently absorbs an (out-of-range) int."""
+
 type JsonData = (
     StrictStr
-    | StrictInt
-    | StrictFloat
+    | SafeInt
+    | FloatOnly
     | StrictBool
     | tuple[JsonData, ...]
     | FrozenMap[str, JsonData]

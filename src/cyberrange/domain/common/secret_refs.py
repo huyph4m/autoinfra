@@ -13,10 +13,10 @@ import re
 from collections.abc import Mapping
 from typing import Annotated, Any
 
-from pydantic import StrictBool, StrictFloat, StrictInt, StrictStr, StringConstraints
+from pydantic import StrictBool, StrictStr, StringConstraints
 from pydantic_core import PydanticCustomError
 
-from cyberrange.domain.common.model import DomainModel
+from cyberrange.domain.common.model import DomainModel, FloatOnly, SafeInt
 
 SECRET_REF_PATTERN = r"^secret://[a-z0-9][a-z0-9._/-]{0,254}$"
 _SECRET_REF_RE = re.compile(SECRET_REF_PATTERN)
@@ -41,7 +41,7 @@ def is_secret_ref(value: object) -> bool:
     return isinstance(value, str) and bool(_SECRET_REF_RE.match(value))
 
 
-ConfigScalar = StrictStr | StrictInt | StrictFloat | StrictBool | None
+ConfigScalar = StrictStr | SafeInt | FloatOnly | StrictBool | None
 ConfigValue = ConfigScalar | SecretRef | tuple[ConfigScalar, ...]
 """Value allowed in configuration/variables/parameters: scalars, lists of scalars, refs."""
 
@@ -49,9 +49,7 @@ _SECRET_WORDS = frozenset(
     {
         "password",
         "passwd",
-        "pass",
         "pwd",
-        "pw",
         "secret",
         "secrets",
         "token",
@@ -66,13 +64,13 @@ _SECRET_WORDS = frozenset(
         "accesskey",
         "authtoken",
         "bearer",
-        "community",
-        "dsn",
         "connectionstring",
-        "cookie",
-        "otp",
     }
 )
+_SECRET_TAIL_WORDS = frozenset({"pass", "pw", "community", "cookie", "dsn", "otp"})
+"""Ambiguous credential words: a secret only as the last word or the whole key
+(``admin_pass``, ``snmp_community``), not as a prefix (``pass_rate``, ``community_name``)."""
+
 _SECRET_PAIRS = frozenset(
     {
         ("api", "key"),
@@ -85,8 +83,10 @@ _SECRET_PAIRS = frozenset(
         ("conn", "str"),
     }
 )
-_SECRET_EXACT_KEYS = frozenset({"enable", "key"})
-"""Whole keys that name a credential on their own (``enable`` = Cisco enable secret)."""
+_SECRET_EXACT_KEYS = frozenset({"enable"})
+"""Whole keys that name a credential on their own (``enable`` = Cisco enable secret).
+A bare ``key``/``keys`` is a generic identifier field and is not treated as a secret;
+value-shape checks still catch real key material under it."""
 
 _NON_SECRET_KEY_QUALIFIERS = frozenset(
     {
@@ -103,6 +103,24 @@ _NON_SECRET_KEY_QUALIFIERS = frozenset(
     }
 )
 """A key ending in ``key`` names a secret unless preceded by one of these words."""
+
+_STRING_SAFE_TAILS = frozenset(
+    {
+        "policy",
+        "name",
+        "names",
+        "mode",
+        "type",
+        "kind",
+        "version",
+        "index",
+        "enabled",
+        "format",
+        "algorithm",
+    }
+)
+"""A secret-named key ending in one of these describes the secret and may hold a string
+(``password_policy: strong``, ``cookie_name: sid``)."""
 
 _MEASURE_WORDS = frozenset(
     {
@@ -127,6 +145,18 @@ _MEASURE_WORDS = frozenset(
         "version",
         "generation",
         "index",
+        "rate",
+        "ratio",
+        "percent",
+        "pct",
+        "threshold",
+        "timeout",
+        "interval",
+        "bits",
+        "bytes",
+        "bucket",
+        "port",
+        "id",
     }
 )
 """A secret-named key that also contains one of these words may hold a number
@@ -141,26 +171,22 @@ _COMMAND_WORDS = frozenset(
         "cmdline",
         "script",
         "scripts",
-        "shell",
-        "exec",
         "userdata",
         "cloudinit",
         "entrypoint",
         "playbook",
         "playbooks",
-        "powershell",
-        "pwsh",
-        "bash",
-        "zsh",
-        "sh",
         "runcmd",
         "postinstall",
         "preinstall",
         "guestops",
-        "provisioner",
         "invoke",
     }
 )
+_COMMAND_TAIL_WORDS = frozenset({"exec", "shell", "bash", "zsh", "sh", "powershell", "pwsh"})
+"""Command words that carry a command only as the last word or the whole key
+(``startup_shell``, ``exec``), not as a prefix (``exec_mode``, ``bash_version``)."""
+
 _COMMAND_PAIRS = frozenset(
     {
         ("user", "data"),
@@ -184,7 +210,8 @@ _SECRET_VALUE_RES = (
     # WireGuard-style 32-byte base64 key.
     re.compile(r"^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$"),
     # URL with userinfo carrying a password: scheme://user:password@host
-    re.compile(r"://[^/\s:@]+:[^/\s@]*@"),
+    # (any userinfo before the first / ? # that contains a colon; covers SSO users with @).
+    re.compile(r"://[^/\s?#]*:[^/\s?#]*@"),
     # key=value credential assignments (connection strings, env files, query strings).
     re.compile(
         r"(?i)(?:^|[\s;&?,\"'{(])(?:password|passwd|pwd|pass|secret|token|api[_-]?key|"
@@ -222,12 +249,14 @@ def is_secret_key(key: str) -> bool:
     words = _key_words(key)
     if not words:
         return False
-    if "".join(words) in _SECRET_EXACT_KEYS:
+    if "".join(words) in _SECRET_EXACT_KEYS or words[-1] in _SECRET_TAIL_WORDS:
         return True
     if _matches(words, _SECRET_WORDS, _SECRET_PAIRS):
         return True
-    if words[-1] in {"key", "keys"} and not (
-        len(words) > 1 and words[-2] in _NON_SECRET_KEY_QUALIFIERS
+    if (
+        len(words) > 1
+        and words[-1] in {"key", "keys"}
+        and words[-2] not in _NON_SECRET_KEY_QUALIFIERS
     ):
         return True
     return words[-1] == "private"
@@ -236,7 +265,9 @@ def is_secret_key(key: str) -> bool:
 def is_command_key(key: str) -> bool:
     """True if a mapping key would carry a provider command or script."""
     words = _key_words(key)
-    if "".join(words) in _COMMAND_EXACT_KEYS:
+    if not words:
+        return False
+    if "".join(words) in _COMMAND_EXACT_KEYS or words[-1] in _COMMAND_TAIL_WORDS:
         return True
     return _matches(words, _COMMAND_WORDS, _COMMAND_PAIRS)
 
@@ -250,27 +281,36 @@ def looks_like_secret_value(value: object) -> bool:
 
 
 def _harmless_under_secret_key(key: str, value: object) -> bool:
-    """Values that cannot carry a secret: absent, references, flags, and counts/measures."""
+    """Values that cannot carry a secret: absent, references, flags, counts/measures, and
+    strings under keys that describe the secret (``password_policy``)."""
     if value is None or isinstance(value, bool) or is_secret_ref(value):
         return True
+    if isinstance(value, Mapping) and set(value) == {"ref"} and is_secret_ref(value["ref"]):
+        return True  # a SecretRef dumped to plain data
+    words = _key_words(key)
     if isinstance(value, int | float):
-        return any(w in _MEASURE_WORDS for w in _key_words(key))
+        return any(w in _MEASURE_WORDS for w in words)
+    if isinstance(value, str):
+        return bool(words) and words[-1] in _STRING_SAFE_TAILS
     return False
 
 
 def _harmless_under_command_key(value: object) -> bool:
-    """A flag or a number cannot carry a script (``commands_executed: 2``)."""
-    return value is None or isinstance(value, bool | int | float)
+    """A flag, a number or an empty collection cannot carry a script."""
+    if value is None or isinstance(value, bool | int | float):
+        return True
+    return isinstance(value, Mapping | list | tuple) and len(value) == 0
 
 
 def find_forbidden_content(data: Any, path: str = "") -> list[tuple[str, str]]:
     """Return ``(code, path)`` for every forbidden key or value, in a stable order.
 
     Codes: ``secret_requires_ref`` (credential-named key whose value is not a secret
-    reference, null, a boolean, or - for count/measure keys like ``token_count`` - a
-    number), ``secret_value_forbidden`` (value that looks like key material or an
-    embedded credential), ``provider_command_forbidden`` (command/script-named key whose
-    value is not null, a boolean or a number).
+    reference - string or ``{"ref": ...}`` mapping - null, a boolean, a number for
+    count/measure keys like ``token_count``, or a string for descriptive keys like
+    ``password_policy``), ``secret_value_forbidden`` (value that looks like key material
+    or an embedded credential), ``provider_command_forbidden`` (command/script-named key
+    whose value is not null, a boolean, a number or an empty collection).
     """
     problems: list[tuple[str, str]] = []
     if isinstance(data, Mapping):

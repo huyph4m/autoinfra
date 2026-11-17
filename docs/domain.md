@@ -29,6 +29,13 @@ name exported by the package is missing from the tables below, or vice versa.
   re-serialised by the TypeScript designer keeps its hash. (Keys are sorted by Python code
   point, which differs from RFC 8785's UTF-16 order only for characters outside the
   Basic Multilingual Plane.)
+- **Integer range.** A JavaScript number holds integers exactly only up to
+  ±(2^53−1) (`MAX_SAFE_INTEGER`); larger ints change value, and so hash, after a
+  designer round-trip. Free-form values (`ConfigValue`, `JsonData`, so `config`,
+  `variables`, hints, manifest parameters, audit details) therefore reject them, and
+  their float branch (`FloatOnly`) never silently turns an int into a rounded float.
+  Typed model fields (e.g. `RunManifest.seed`, byte budgets) are not range-limited; keep
+  values the designer edits within that range, or carry very large numbers as strings.
   `model.compute_hash()` is the same thing for a model. A model class can declare
   `hash_exclude: ClassVar[frozenset[str]]` for fields that are not content; this is
   honoured wherever the model is nested. Use `derive_key(namespace, *parts)` for
@@ -43,25 +50,40 @@ name exported by the package is missing from the tables below, or vice versa.
   when useful (`ConflictError("...", code="lock_conflict", details={"holder": ...})`).
   `err.to_dict()` is the API problem body.
 - **Secrets and commands.** Models only ever hold `SecretRef` (`secret://...`) pointers.
+  In typed fields and `ConfigMap` a reference may be written as `{"ref": "secret://..."}`
+  and parses to a `SecretRef`. In `JsonData` maps (audit details, `OpaqueHints`) write it
+  as the plain `"secret://..."` string; the guard also accepts the dumped
+  `{"ref": "secret://..."}` mapping under a credential-named key.
   Free-form maps (`ConfigMap`, `OpaqueHints`, `AuditDetails`, manifest parameters) run
   `check_no_secrets`, which rejects credential-named keys whose value is not a reference
   (`secret_requires_ref`), command/script-named keys (`provider_command_forbidden`) and
   values that look like key material or embedded credentials (`secret_value_forbidden`:
   PEM blocks, WireGuard keys, `scheme://user:pass@host`, `password=`-style assignments,
-  `enable secret` / `username … password` / `snmp-server community` lines, AWS/GitHub/
+  `enable secret` / `username … password` / `snmp-server community` lines (the URL check
+  covers SSO usernames containing `@`, e.g. `administrator@vsphere.local:…@vc`),
+  AWS/GitHub/
   Slack/JWT token shapes). Reuse `check_no_secrets` / `find_forbidden_content` for any new
   free-form field.
-  - Credential-named keys include `password`, `pass`, `pw`, `token`, `secret`, `psk`,
-    `community`, `dsn`, `connection_string`, `credentials`, `enable` / `key` as
-    whole keys, any key ending in `key` (`ssh_key`, `wg_key`; but not `public_key`,
-    `idempotency_key`, `sort_key`, ...), and keys ending in `private`. Such a key may hold
-    null, a boolean (`credentials_revoked: true`), a `SecretRef` / `secret://` string, or -
-    only when the key also has a count/measure word such as `count`, `ttl`, `days`,
-    `max`, `version` - a number (`token_count: 3`). `password: 123456` is rejected.
-  - Command-named keys include `command(s)`, `cmd`, `script`, `shell`, `exec`,
-    `entrypoint`, `playbook`, `powershell`, `bash`, `sh`, `user_data`, `cloud_init`,
-    `post_install`, `guest_ops`, and `run` / `steps` / `hooks` as whole keys. They may
-    hold only null, a boolean or a number (`commands_executed: 2`). In audit details and
+  - Credential-named keys: `password`, `passwd`, `pwd`, `token`, `secret`, `psk`,
+    `passphrase`, `credentials`, `bearer`, `connection_string`, ... anywhere in the key;
+    `pass`, `pw`, `community`, `cookie`, `dsn`, `otp` only as the last word or whole key
+    (`admin_pass`, `snmp_community` yes; `pass_rate`, `community_name` no); `enable` as
+    the whole key; a multi-word key ending in `key`/`keys` (`ssh_key`; but not
+    `public_key`, `idempotency_key`, `sort_key`, ...); keys ending in `private`. A bare
+    `key`/`keys` is a generic identifier and is not credential-named.
+  - Such a key may hold null, a boolean (`credentials_revoked: true`), a secret
+    reference, a number if the key also has a count/measure word (`count`, `rate`,
+    `ratio`, `threshold`, `timeout`, `ttl`, `days`, `bytes`, `bucket`, `port`, `id`,
+    `max`, `version`, ...: `token_count: 3`, `token_bucket_rate: 100`), or a string if the
+    key ends in a descriptive word (`policy`, `name`, `mode`, `type`, `kind`, `version`,
+    `index`, `enabled`, `format`, `algorithm`: `password_policy: strong`).
+    `password: 123456` is rejected.
+  - Command-named keys: `command(s)`, `cmd`, `script`, `entrypoint`, `playbook`,
+    `user_data`, `cloud_init`, `post_install`, `guest_ops`, ... anywhere in the key;
+    `exec`, `shell`, `bash`, `zsh`, `sh`, `powershell`, `pwsh` only as the last word or
+    whole key (`startup_shell` yes; `exec_mode`, `bash_version` no); `run` / `do` /
+    `steps` / `hook(s)` as whole keys. They may hold only null, a boolean, a number
+    (`commands_executed: 2`) or an empty collection (`hooks: []`). In audit details and
     adapter parameters name a normalized adapter command `operation`, never
     `command`/`cmd`.
   - It is a heuristic. It catches the common shapes; it is not a substitute for keeping
@@ -204,7 +226,10 @@ Exception states, in both lifecycles:
 | `FrozenDict` | Immutable `dict` subclass used for mapping fields. |
 | `FrozenMap` | Field type: `dict[K, V]` stored deeply frozen. |
 | `freeze` | Recursively turn dicts into `FrozenDict` and lists into tuples. |
-| `JsonData` | Field type: immutable JSON-like data. |
+| `JsonData` | Field type: immutable JSON-like data (ints within ±`MAX_SAFE_INTEGER`). |
+| `SafeInt` | Field type: strict int within ±(2^53−1). |
+| `FloatOnly` | Field type: strict float that rejects ints instead of rounding them. |
+| `MAX_SAFE_INTEGER` | 2^53−1, JavaScript's largest exactly representable integer. |
 | `UtcDatetime` | Field type: aware datetime normalised to UTC (naive rejected). |
 | `utc_iso` | ISO-8601 UTC text matching the canonical-JSON datetime format. |
 | `Name` | Field type: short human identifier (node/link IDs, tenants, principals). |
@@ -217,7 +242,7 @@ Exception states, in both lifecycles:
 | Name | Purpose |
 |---|---|
 | `SecretRef` | Opaque `secret://...` pointer; the only way a model refers to a secret. |
-| `ConfigScalar` | Field type: str/int/float/bool/None (strict). |
+| `ConfigScalar` | Field type: str / `SafeInt` / `FloatOnly` / bool / None (strict). |
 | `ConfigValue` | Field type: scalar, tuple of scalars, or `SecretRef`. |
 | `check_no_secrets` | Pydantic after-validator rejecting secret values and command keys. |
 | `find_forbidden_content` | `(code, path)` for every forbidden key/value, stably ordered. |

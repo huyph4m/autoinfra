@@ -40,13 +40,16 @@ from cyberrange.domain.common.ids import (
     prefixed_id,
 )
 from cyberrange.domain.common.model import (
+    MAX_SAFE_INTEGER,
     DomainModel,
+    FloatOnly,
     FrozenDict,
     FrozenMap,
     IdempotencyKey,
     JsonData,
     Name,
     PortName,
+    SafeInt,
     Text,
     UtcDatetime,
     freeze,
@@ -72,6 +75,7 @@ from cyberrange.domain.common.serialization import (
 
 __all__ = [
     "DEFAULT_EPOCH",
+    "MAX_SAFE_INTEGER",
     "ApprovalId",
     "AuditEventId",
     "Clock",
@@ -85,6 +89,7 @@ __all__ = [
     "DomainValidationError",
     "EntityId",
     "FixedClock",
+    "FloatOnly",
     "FrozenDict",
     "FrozenMap",
     "IdFactory",
@@ -104,6 +109,7 @@ __all__ = [
     "ReservationId",
     "RevisionId",
     "RunId",
+    "SafeInt",
     "SecretRef",
     "SequentialIdFactory",
     "SystemClock",

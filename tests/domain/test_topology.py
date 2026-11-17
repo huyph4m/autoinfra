@@ -349,3 +349,13 @@ def test_model_copy_with_update_is_validated(topology_data: dict[str, Any]) -> N
     dup = (*topo.nodes, topo.nodes[0])
     with pytest.raises(DomainValidationError):
         topo.model_copy(update={"nodes": dup})
+
+
+def test_config_ints_beyond_javascript_safe_range_are_rejected(
+    topology_data: dict[str, Any],
+) -> None:
+    data = copy.deepcopy(topology_data)
+    data["variables"]["traffic_scale"] = 2**53 - 1
+    Topology.parse(data)
+    data["variables"]["traffic_scale"] = 2**53
+    reject(data)

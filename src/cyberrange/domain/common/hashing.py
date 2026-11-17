@@ -44,7 +44,7 @@ _CONTENT_HASH_RE = re.compile(CONTENT_HASH_PATTERN)
 ContentHash = Annotated[str, StringConstraints(pattern=CONTENT_HASH_PATTERN)]
 """A ``sha256:<hex>`` digest string."""
 
-_MAX_SAFE_INT = 2**53 - 1
+_MAX_SAFE_INT = 2**53 - 1  # same as common.model.MAX_SAFE_INTEGER
 """Largest integer a JavaScript number holds exactly; integral floats up to it hash as ints."""
 
 _IP_TYPES = (

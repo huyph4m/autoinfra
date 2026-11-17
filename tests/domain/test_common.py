@@ -13,6 +13,7 @@ import pytest
 
 from cyberrange.domain import (
     DEFAULT_EPOCH,
+    MAX_SAFE_INTEGER,
     Clock,
     ConflictError,
     CyberRangeError,
@@ -295,9 +296,21 @@ def test_secret_ref() -> None:
 
 
 @pytest.mark.parametrize(
-    "key", ["password", "db_password", "adminPassword", "api_key", "apiKey", "AUTH_TOKEN",
-            "wg_psk", "private_key", "PrivateKey", "client_secret", "credentials"]
-)  # fmt: skip
+    "key",
+    [
+        "password",
+        "db_password",
+        "adminPassword",
+        "api_key",
+        "apiKey",
+        "AUTH_TOKEN",
+        "wg_psk",
+        "private_key",
+        "PrivateKey",
+        "client_secret",
+        "credentials",
+    ],
+)
 def test_secret_keys_detected(key: str) -> None:
     assert is_secret_key(key)
 
@@ -350,7 +363,6 @@ def test_find_forbidden_content_reports_all_paths_in_order() -> None:
         ({"connection_string": "x"}, "secret_requires_ref"),
         ({"dsn": "x"}, "secret_requires_ref"),
         ({"enable": "x"}, "secret_requires_ref"),
-        ({"key": "x"}, "secret_requires_ref"),
         ({"password": 123456}, "secret_requires_ref"),  # numbers only under measure keys
         ({"token_count": "3"}, "secret_requires_ref"),  # ... and only as numbers
         ({"credentials": {"user": "a"}}, "secret_requires_ref"),
@@ -365,6 +377,20 @@ def test_find_forbidden_content_reports_all_paths_in_order() -> None:
         ({"t": "ghp_" + "a" * 36}, "secret_value_forbidden"),
         ({"j": "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.c2ln"}, "secret_value_forbidden"),
         ({"list": ["ok", "https://u:p@h"]}, "secret_value_forbidden"),
+        (
+            {"v": "https://administrator@vsphere.local:Secret1@vc.local/sdk"},
+            "secret_value_forbidden",
+        ),
+        ({"v": "https://admin:pw@vc"}, "secret_value_forbidden"),
+        ({"v": "postgres://u:p@db/x"}, "secret_value_forbidden"),
+        ({"admin_pass": "x"}, "secret_requires_ref"),
+        ({"session_cookie": "x"}, "secret_requires_ref"),
+        ({"password_policy": 123456}, "secret_requires_ref"),
+        ({"startup_shell": "x"}, "provider_command_forbidden"),
+        ({"exec": "x"}, "provider_command_forbidden"),
+        ({"hooks": ["x"]}, "provider_command_forbidden"),
+        ({"provisioner_script": "x"}, "provider_command_forbidden"),
+        ({"ssh_key": {"ref": "not-a-ref"}}, "secret_requires_ref"),
         # command-carrying keys
         ({"entrypoint": "/bin/x"}, "provider_command_forbidden"),
         ({"post_install": "x"}, "provider_command_forbidden"),
@@ -406,7 +432,47 @@ def test_guard_rejects_common_credential_and_command_shapes(data: dict, code: st
         {"endpoint": "https://user@vc.local/sdk"},  # userinfo without a password
         {"note": "rotate the password weekly"},
         {"hash": "sha256:" + "a" * 64},
+        # round 2: URLs without a password
+        {"v": "https://user@host/x"},
+        {"v": "ssh://git@github.com/x"},
+        {"v": "http://[::1]:8080/x"},
+        {"v": "https://host:443/a@b"},
+        {"v": "https://x.com/?a=b:c@d"},
+        # round 2: vocabulary later tasks need
+        {"pass_rate": 0.95},
+        {"pass_threshold": 0.9},
+        {"pass_through": "enabled"},
+        {"pass_criteria": "all"},
+        {"token_bucket_rate": 100},
+        {"community_name": "lab"},
+        {"cookie_name": "sid"},
+        {"session_cookie_name": "sid"},
+        {"dsn_timeout": 5},
+        {"password_policy": "strong"},
+        {"password_index": 2},
+        {"pw_len": 12},
+        {"key": "node-1"},
+        {"keys": ["node-1", "node-2"]},
+        {"exec_mode": "parallel"},
+        {"bash_version": "5.1"},
+        {"shell_prompt": "$"},
+        {"provisioner": "mock"},
+        {"provisioner_name": "mock"},
+        {"hooks": []},
+        {"commands": {}},
+        {"ssh_key": {"ref": "secret://tenant-a/ssh/key"}},
     ],
 )
 def test_guard_accepts_harmless_values(data: dict) -> None:
     assert find_forbidden_content(data) == []
+
+
+def test_free_form_ints_are_javascript_safe() -> None:
+    """Ints beyond +/-(2**53 - 1) would change value (and hash) in the TypeScript designer."""
+    ok = Box(count=1, data={"n": MAX_SAFE_INTEGER, "m": -MAX_SAFE_INTEGER})
+    assert ok.data["n"] == 2**53 - 1
+    for bad in (2**53, -(2**53), 2**64):
+        with pytest.raises(DomainValidationError):
+            Box.parse({"count": 1, "data": {"n": bad}})
+        with pytest.raises(DomainValidationError):
+            Box.parse({"count": 1, "data": {"nested": [bad]}})
