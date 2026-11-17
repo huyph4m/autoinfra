@@ -1,0 +1,334 @@
+"""Errors, clocks, ID factories, loaders, immutable containers, and the secret guard."""
+
+from __future__ import annotations
+
+import copy
+import pickle
+import random
+import threading
+from datetime import UTC, datetime, timedelta
+
+import pydantic
+import pytest
+
+from cyberrange.domain import (
+    DEFAULT_EPOCH,
+    Clock,
+    ConflictError,
+    CyberRangeError,
+    DomainModel,
+    DomainValidationError,
+    FixedClock,
+    FrozenDict,
+    FrozenMap,
+    IdempotencyConflictError,
+    IdFactory,
+    IdPrefix,
+    ImmutableError,
+    InvalidTransitionError,
+    InvariantViolationError,
+    JsonData,
+    NotFoundError,
+    PolicyDeniedError,
+    RandomIdFactory,
+    RunId,
+    SecretRef,
+    SequentialIdFactory,
+    SystemClock,
+    UnauthenticatedError,
+    UtcDatetime,
+    find_forbidden_content,
+    freeze,
+    id_prefix,
+    is_command_key,
+    is_entity_id,
+    is_secret_key,
+    is_secret_ref,
+    load_json,
+    load_yaml,
+    looks_like_secret_value,
+)
+
+# --------------------------------------------------------------------------- errors
+
+
+@pytest.mark.parametrize(
+    "cls,code",
+    [
+        (CyberRangeError, "cyberrange_error"),
+        (DomainValidationError, "validation_error"),
+        (NotFoundError, "not_found"),
+        (ConflictError, "conflict"),
+        (IdempotencyConflictError, "idempotency_conflict"),
+        (PolicyDeniedError, "policy_denied"),
+        (UnauthenticatedError, "unauthenticated"),
+        (InvalidTransitionError, "invalid_transition"),
+        (InvariantViolationError, "invariant_violation"),
+        (ImmutableError, "immutable"),
+    ],
+)
+def test_error_default_codes(cls: type[CyberRangeError], code: str) -> None:
+    err = cls("boom", details={"k": "v"})
+    assert isinstance(err, CyberRangeError)
+    assert err.code == code
+    assert err.to_dict() == {"code": code, "message": "boom", "details": {"k": "v"}}
+
+
+def test_error_code_override_and_validation() -> None:
+    err = ConflictError("held", code="lock_conflict", details={"holder": "res_1"})
+    assert err.code == "lock_conflict" and isinstance(err, ConflictError)
+    assert str(err) == "held"
+    with pytest.raises(ValueError):
+        CyberRangeError("x", code="Not Snake")
+
+
+def test_immutable_error_is_also_type_error() -> None:
+    assert issubclass(ImmutableError, TypeError)
+    assert issubclass(ImmutableError, InvariantViolationError)
+
+
+# --------------------------------------------------------------------------- clocks
+
+
+def test_fixed_clock_advances_only_when_told() -> None:
+    clock = FixedClock()
+    assert clock.now() == DEFAULT_EPOCH == clock.now()
+    assert clock.advance(30) == DEFAULT_EPOCH + timedelta(seconds=30)
+    clock.advance(delta=timedelta(minutes=1))
+    assert clock.now() == DEFAULT_EPOCH + timedelta(seconds=90)
+    with pytest.raises(DomainValidationError):
+        clock.advance(-1)
+
+
+def test_fixed_clock_sleep_is_recorded_and_set_allows_drift() -> None:
+    clock = FixedClock(datetime(2026, 3, 1, tzinfo=UTC))
+    clock.sleep(1.5)
+    clock.sleep(3)
+    assert clock.sleeps == (1.5, 3.0)
+    assert clock.now() == datetime(2026, 3, 1, 0, 0, 4, 500000, tzinfo=UTC)
+    clock.set(datetime(2026, 2, 1, tzinfo=UTC))
+    assert clock.now() == datetime(2026, 2, 1, tzinfo=UTC)
+    with pytest.raises(DomainValidationError):
+        clock.sleep(-1)
+
+
+def test_clocks_reject_naive_and_are_utc() -> None:
+    with pytest.raises(DomainValidationError):
+        FixedClock(datetime(2026, 1, 1))
+    now = SystemClock().now()
+    assert now.tzinfo is UTC
+    assert isinstance(SystemClock(), Clock) and isinstance(FixedClock(), Clock)
+
+
+# --------------------------------------------------------------------------- ids
+
+
+def test_sequential_ids_are_per_prefix_and_reproducible() -> None:
+    a, b = SequentialIdFactory(), SequentialIdFactory()
+    seq_a = [a.new_id(IdPrefix.RUN), a.new_id(IdPrefix.RUN), a.new_id(IdPrefix.RESERVATION)]
+    seq_b = [b.new_id("run"), b.new_id("run"), b.new_id("res")]
+    assert seq_a == seq_b == ["run_000001", "run_000002", "res_000001"]
+    assert isinstance(a, IdFactory)
+
+
+def test_sequential_ids_are_thread_safe() -> None:
+    factory = SequentialIdFactory()
+    out: list[str] = []
+    lock = threading.Lock()
+
+    def work() -> None:
+        for _ in range(200):
+            value = factory.new_id(IdPrefix.AUDIT_EVENT)
+            with lock:
+                out.append(value)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(set(out)) == 1600
+
+
+def test_random_ids() -> None:
+    factory = RandomIdFactory()
+    values = {factory.new_id(IdPrefix.RUN) for _ in range(100)}
+    assert len(values) == 100 and all(is_entity_id(v, "run") for v in values)
+    seeded = [RandomIdFactory(random.Random(7)).new_id("run") for _ in range(2)]
+    assert seeded[0] == seeded[1]
+    assert isinstance(factory, IdFactory)
+
+
+@pytest.mark.parametrize("prefix", ["", "R", "toolongprefix", "a1", "x"])
+def test_bad_prefixes_rejected(prefix: str) -> None:
+    with pytest.raises(DomainValidationError):
+        SequentialIdFactory().new_id(prefix)
+    with pytest.raises(DomainValidationError):
+        RandomIdFactory().new_id(prefix)
+
+
+def test_id_helpers() -> None:
+    assert id_prefix("run_000001") == "run"
+    assert is_entity_id("res_abc") and not is_entity_id("res_abc", "run")
+    assert not is_entity_id("res-abc") and not is_entity_id("res_")
+    with pytest.raises(DomainValidationError):
+        id_prefix("nope")
+    assert len({p.value for p in IdPrefix}) == len(IdPrefix)
+
+
+class HasRunId(DomainModel):
+    run_id: RunId
+    at: UtcDatetime
+
+
+def test_prefixed_id_and_utc_types() -> None:
+    ok = HasRunId(run_id="run_1", at=datetime(2026, 1, 1, 2, tzinfo=UTC))
+    assert ok.at.tzinfo is UTC
+    with pytest.raises(pydantic.ValidationError):
+        HasRunId(run_id="res_1", at=DEFAULT_EPOCH)
+    with pytest.raises(pydantic.ValidationError):
+        HasRunId(run_id="run_1", at=datetime(2026, 1, 1))  # naive
+
+
+# --------------------------------------------------------------------------- loaders
+
+
+def test_yaml_loader_rejects_duplicates_and_unsafe_tags() -> None:
+    assert load_yaml("a: 1\nb: [x, y]\n") == {"a": 1, "b": ["x", "y"]}
+    with pytest.raises(DomainValidationError) as info:
+        load_yaml("a: 1\na: 2\n")
+    assert info.value.code == "yaml_duplicate_key"
+    with pytest.raises(DomainValidationError):
+        load_yaml("!!python/object/apply:os.system ['true']")
+    with pytest.raises(DomainValidationError) as info:
+        load_yaml("a: [1,\n")
+    assert info.value.code == "yaml_syntax"
+
+
+def test_json_loader_rejects_duplicates_and_non_finite() -> None:
+    assert load_json('{"a": [1, 2]}') == {"a": [1, 2]}
+    for text, code in [
+        ('{"a": 1, "a": 2}', "json_duplicate_key"),
+        ('{"a": NaN}', "json_non_finite"),
+        ("{", "json_syntax"),
+    ]:
+        with pytest.raises(DomainValidationError) as info:
+            load_json(text)
+        assert info.value.code == code
+
+
+class Box(DomainModel):
+    count: int
+    data: FrozenMap[str, JsonData] = {}  # noqa: RUF012
+
+
+def test_parse_translates_pydantic_errors_without_echoing_input() -> None:
+    with pytest.raises(DomainValidationError) as info:
+        Box.parse({"count": "s3cr3t-value", "unknown": 1})
+    err = info.value
+    assert err.code == "validation_error"
+    assert {e["loc"] for e in err.details["errors"]} == {"count", "unknown"}
+    assert "s3cr3t-value" not in str(err.to_dict())
+
+
+def test_from_yaml_and_json_round_trip() -> None:
+    box = Box(count=1, data={"a": [1, {"b": None}]})
+    assert Box.from_yaml(box.to_yaml()) == box
+    assert Box.from_json(box.to_json()) == box
+    assert box.evolve(count=2).count == 2
+    with pytest.raises(DomainValidationError):
+        box.evolve(count="x")
+
+
+# --------------------------------------------------------------------------- immutability
+
+
+def test_frozen_dict_blocks_every_mutator() -> None:
+    fd = FrozenDict({"a": 1})
+    mutators = [
+        lambda: fd.__setitem__("b", 2),
+        lambda: fd.__delitem__("a"),
+        lambda: fd.update({"b": 2}),
+        lambda: fd.pop("a"),
+        lambda: fd.popitem(),
+        lambda: fd.clear(),
+        lambda: fd.setdefault("b", 2),
+    ]
+    for mutate in mutators:
+        with pytest.raises(ImmutableError):
+            mutate()
+    with pytest.raises(ImmutableError):
+        fd |= {"b": 2}
+    assert fd == {"a": 1} and isinstance(fd, dict)
+
+
+def test_frozen_dict_copy_and_pickle() -> None:
+    fd = freeze({"a": [1, {"b": 2}]})
+    assert fd == {"a": (1, {"b": 2})}
+    assert copy.copy(fd) is fd
+    assert copy.deepcopy(fd) == fd and isinstance(copy.deepcopy(fd), FrozenDict)
+    assert pickle.loads(pickle.dumps(fd)) == fd
+
+
+def test_model_mapping_fields_are_deeply_frozen() -> None:
+    box = Box(count=1, data={"a": {"b": [1]}})
+    with pytest.raises(pydantic.ValidationError):
+        box.count = 2  # type: ignore[misc]
+    with pytest.raises(ImmutableError):
+        box.data["x"] = 1  # type: ignore[index]
+    with pytest.raises(ImmutableError):
+        box.data["a"]["c"] = 1  # type: ignore[index]
+    assert isinstance(box.data["a"]["b"], tuple)
+    assert copy.deepcopy(box) == box and pickle.loads(pickle.dumps(box)) == box
+
+
+# --------------------------------------------------------------------------- secrets
+
+
+def test_secret_ref() -> None:
+    ref = SecretRef(ref="secret://tenant-a/vpn/wg-key")
+    assert str(ref) == "secret://tenant-a/vpn/wg-key"
+    assert is_secret_ref(ref) and is_secret_ref("secret://x") and not is_secret_ref("hunter2")
+    for bad in ["hunter2", "secret://", "secret://UPPER", "vault:x"]:
+        with pytest.raises(pydantic.ValidationError):
+            SecretRef(ref=bad)
+
+
+@pytest.mark.parametrize(
+    "key", ["password", "db_password", "adminPassword", "api_key", "apiKey", "AUTH_TOKEN",
+            "wg_psk", "private_key", "PrivateKey", "client_secret", "credentials"]
+)  # fmt: skip
+def test_secret_keys_detected(key: str) -> None:
+    assert is_secret_key(key)
+
+
+@pytest.mark.parametrize("key", ["listen_port", "keyboard", "monkey", "idempotency_key", "name"])
+def test_ordinary_keys_not_flagged(key: str) -> None:
+    assert not is_secret_key(key) and not is_command_key(key)
+
+
+@pytest.mark.parametrize("key", ["command", "startup_script", "user_data", "cloudInit", "exec"])
+def test_command_keys_detected(key: str) -> None:
+    assert is_command_key(key)
+
+
+def test_secret_values_detected() -> None:
+    assert looks_like_secret_value("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA")
+    assert looks_like_secret_value("yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=")
+    assert not looks_like_secret_value("sha256:" + "a" * 64)
+    assert not looks_like_secret_value("hello world")
+
+
+def test_find_forbidden_content_reports_all_paths_in_order() -> None:
+    data = {
+        "z": {"password": "x"},
+        "a": [{"cmd": "rm"}],
+        "ok_ref": {"password": "secret://tenant/a"},
+        "null_ok": {"token": None},
+        "pem": "-----BEGIN RSA PRIVATE KEY-----",
+    }
+    assert find_forbidden_content(data) == [
+        ("provider_command_forbidden", "a[0].cmd"),
+        ("secret_value_forbidden", "pem"),
+        ("secret_requires_ref", "z.password"),
+    ]
