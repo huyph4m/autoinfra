@@ -5,6 +5,12 @@ through it as they do through the domain's ``RecordingAuditSink``, but it pins e
 into a tamper-evident chain that can be queried, verified and exported. There is no update
 or delete API — the control plane keeps immutable audit events.
 
+``verify_chain`` / :func:`verify_export` catch any field change, reordering, or mid-chain
+removal. They cannot, on their own, detect a truncated tail (or a wholesale re-chain),
+which looks like a shorter chain; for that the caller supplies an external anchor —
+the ``expected_head`` and ``expected_count`` the org audit platform recorded out of band
+from a prior export — which is then compared against the chain's actual head and length.
+
 Public surface::
 
     from cyberrange.audit import InMemoryAuditStore, SqliteAuditStore
@@ -12,9 +18,11 @@ Public surface::
     store = InMemoryAuditStore()
     record = store.append(event)                     # or store.emit(event)
     store.query(correlation_id="cor_000001", tenant="acme")
-    store.verify_chain().ok                           # tamper detection
+    store.verify_chain().ok                           # internal consistency
     text = store.export_jsonl()                       # for the org audit platform
     verify_export(text).ok
+    # detect tail truncation against a previously recorded anchor:
+    store.verify_chain(expected_head=anchored_head, expected_count=anchored_count).ok
 """
 
 from __future__ import annotations

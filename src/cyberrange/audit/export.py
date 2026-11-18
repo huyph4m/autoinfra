@@ -3,8 +3,17 @@
 The export is one JSON object per line: every :class:`AuditRecord` in sequence order,
 then a single trailing :class:`ChainDigest` line summarising the chain (count, first and
 last sequence, genesis and head hashes). The head hash transitively commits to every
-record, so it is the chain's digest: re-importing the export and verifying it reproduces
-the same head, and any edit — to a record line or the digest line — fails verification.
+record, so it is the chain's digest.
+
+What verification catches, and what it does not: re-importing an export and verifying it
+detects any edit to a record line, a reordering, and the removal of any record *except the
+tail*. Dropping the last line(s) and recomputing the trailing digest, or a wholesale
+re-chain, produces a shorter export that is internally consistent and so passes — the
+trailing digest is computed from the same lines it summarises, so it cannot witness what
+was removed. The defence is an **external anchor**: the audit platform keeps the head hash
+and count from a previous export out of band, and passes them back as ``expected_head`` /
+``expected_count`` to :func:`verify_export` (or :meth:`AuditStore.verify_chain`); a
+truncated tail then no longer matches the anchored head and verification fails.
 
 Export never emits an ``update`` or ``delete``; it is a faithful, verifiable copy.
 """
@@ -13,6 +22,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+
+import pydantic
 
 from cyberrange.audit.records import (
     GENESIS_HASH,
@@ -115,15 +126,22 @@ def parse_jsonl(text: str) -> tuple[tuple[AuditRecord, ...], ChainDigest]:
             "audit export is missing its trailing chain digest",
             code="audit_export_no_digest",
         )
-    digest = ChainDigest(
-        count=digest_obj.get("count"),
-        first_sequence=digest_obj.get("first_sequence"),
-        last_sequence=digest_obj.get("last_sequence"),
-        genesis_hash=digest_obj.get("genesis_hash"),
-        head_hash=digest_obj.get("head_hash"),
-        schema_=digest_obj.get("schema", EXPORT_SCHEMA),
-        type=_DIGEST_MARKER,
-    )
+    try:
+        digest = ChainDigest(
+            count=digest_obj.get("count"),
+            first_sequence=digest_obj.get("first_sequence"),
+            last_sequence=digest_obj.get("last_sequence"),
+            genesis_hash=digest_obj.get("genesis_hash"),
+            head_hash=digest_obj.get("head_hash"),
+            schema_=digest_obj.get("schema", EXPORT_SCHEMA),
+            type=_DIGEST_MARKER,
+        )
+    except pydantic.ValidationError as exc:
+        # Do not echo the offending values; the pydantic message would include them.
+        raise DomainValidationError(
+            "audit export chain digest line is malformed",
+            code="audit_export_malformed",
+        ) from exc
 
     records: list[AuditRecord] = []
     for line in record_lines:
@@ -136,17 +154,34 @@ def parse_jsonl(text: str) -> tuple[tuple[AuditRecord, ...], ChainDigest]:
     return tuple(records), digest
 
 
-def verify_export(text: str, *, genesis: str = GENESIS_HASH) -> ChainVerification:
-    """Parse and verify an export: chain intact, and matching the trailing digest.
+def verify_export(
+    text: str,
+    *,
+    genesis: str = GENESIS_HASH,
+    expected_head: str | None = None,
+    expected_count: int | None = None,
+) -> ChainVerification:
+    """Parse and verify an export: chain intact and matching the trailing digest.
 
-    A tampered record line, a removed or reordered line, or an edited digest line all
-    produce ``ok=False`` with the first bad sequence number. Malformed structure raises
-    :class:`DomainValidationError`.
+    A tampered record line, a mid-chain removal, a reordering, or an edited digest line all
+    produce ``ok=False`` with the first bad sequence number. A **tail** truncation
+    (dropping the last line(s) and recomputing the digest) passes unless an external anchor
+    is supplied: pass ``expected_head``/``expected_count`` (recorded out of band by a prior
+    export) and they are compared against the chain's actual head and length. Malformed
+    structure raises :class:`DomainValidationError`.
     """
     records, digest = parse_jsonl(text)
-    return verify_records(
+    against_digest = verify_records(
         records,
         genesis=genesis,
         expected_head=digest.head_hash,
         expected_count=digest.count,
+    )
+    if not against_digest.ok or (expected_head is None and expected_count is None):
+        return against_digest
+    return verify_records(
+        records,
+        genesis=genesis,
+        expected_head=expected_head,
+        expected_count=expected_count,
     )

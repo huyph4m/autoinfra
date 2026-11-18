@@ -126,3 +126,19 @@ def test_malformed_export_raises(store: AuditStore, events: Callable[..., AuditE
     with pytest.raises(DomainValidationError) as excinfo:
         parse_jsonl("\n".join(lines[:-1]) + "\n")  # no digest line
     assert excinfo.value.code == "audit_export_no_digest"
+
+
+def test_malformed_digest_line_is_a_domain_error_without_echoing_input() -> None:
+    # Digest marker present but fields missing or wrongly typed -> the documented
+    # DomainValidationError, never a raw pydantic error, and the offending value
+    # ("leak-me") is not echoed into the message.
+    bad = '{"type":"chain_digest","count":"x","head_hash":"leak-me","genesis_hash":1}\n'
+    with pytest.raises(DomainValidationError) as excinfo:
+        parse_jsonl(bad)
+    assert excinfo.value.code == "audit_export_malformed"
+    assert "leak-me" not in str(excinfo.value)
+    assert "leak-me" not in str(excinfo.value.details)
+
+    with pytest.raises(DomainValidationError) as excinfo:
+        parse_jsonl('{"type":"chain_digest"}\n')  # all required fields missing
+    assert excinfo.value.code == "audit_export_malformed"

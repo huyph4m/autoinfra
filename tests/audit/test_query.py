@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
 
 from cyberrange.audit.store import AuditStore
-from cyberrange.domain import AuditEvent
+from cyberrange.domain import AuditEvent, AuditOutcome, FixedClock, SequentialIdFactory
 
 
 def test_filters_combine_and_results_stay_in_sequence_order(
@@ -79,3 +80,60 @@ def test_empty_query_returns_everything(
     for _ in range(3):
         store.append(events())
     assert len(store.query()) == 3
+
+
+# Times within one second, deliberately mixing zero-microsecond and sub-second values:
+# the fixed-width stored timestamp must compare lexically the same way real datetimes do,
+# so both stores agree and no whole-second event is dropped.
+_SUBSECOND_TIMES = [
+    datetime(2026, 3, 1, 12, 0, 0, 0, tzinfo=UTC),  # seq 1, microseconds == 0
+    datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=UTC),  # seq 2
+    datetime(2026, 3, 1, 12, 0, 0, 500000, tzinfo=UTC),  # seq 3
+    datetime(2026, 3, 1, 12, 0, 1, 0, tzinfo=UTC),  # seq 4, next second, micro == 0
+    datetime(2026, 3, 1, 12, 0, 1, 250000, tzinfo=UTC),  # seq 5
+]
+
+
+def _append_at(store: AuditStore, when: datetime, ids: SequentialIdFactory) -> None:
+    clock = FixedClock()
+    clock.set(when)
+    store.append(
+        AuditEvent.new(
+            clock=clock,
+            ids=ids,
+            actor="a",
+            action="x.y",
+            subject_type="s",
+            subject_id=ids.new_id("res"),
+            tenant="acme",
+            correlation_id="cor_000001",
+            outcome=AuditOutcome.SUCCESS,
+            details={},
+        )
+    )
+
+
+def test_time_range_filter_handles_subsecond_and_zero_microsecond_events(
+    store: AuditStore,
+) -> None:
+    ids = SequentialIdFactory()
+    for when in _SUBSECOND_TIMES:
+        _append_at(store, when, ids)
+
+    # A bound that falls inside the first second must keep the zero-microsecond seq 1.
+    end_mid_first = datetime(2026, 3, 1, 12, 0, 0, 500000, tzinfo=UTC)
+    assert [r.sequence for r in store.query(end=end_mid_first)] == [1, 2]
+
+    # Half-open [start, end): start inclusive, end exclusive, both sub-second.
+    got = store.query(
+        start=datetime(2026, 3, 1, 12, 0, 0, 123456, tzinfo=UTC),
+        end=datetime(2026, 3, 1, 12, 0, 1, 250000, tzinfo=UTC),
+    )
+    assert [r.sequence for r in got] == [2, 3, 4]
+
+    # The whole-second boundary must include the next-second zero-microsecond seq 4.
+    assert [r.sequence for r in store.query(start=_SUBSECOND_TIMES[3])] == [4, 5]
+
+    # A bound given in another timezone is converted, not compared as text.
+    tz5 = timezone(timedelta(hours=5))
+    assert [r.sequence for r in store.query(start=_SUBSECOND_TIMES[2].astimezone(tz5))] == [3, 4, 5]

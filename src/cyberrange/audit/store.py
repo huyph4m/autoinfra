@@ -10,6 +10,16 @@ and the durable :class:`SqliteAuditStore` on stdlib ``sqlite3``. Both assign seq
 numbers and link chain hashes under a lock held across the read-head/append step, so
 concurrent appends from many threads (or, for sqlite, many processes on one file) still
 produce a gap-free chain.
+
+**Tamper detection and the external anchor.** ``verify_chain`` catches any change to a
+field, a broken link, a reordering, and the removal of any record *except the last one(s)*
+— truncating the tail, or a wholesale re-chain by someone who can rewrite every row, is
+indistinguishable from a chain that simply ends earlier. The defence is an external
+anchor: the organisation audit platform records the chain's head hash and count out of
+band (from a prior :meth:`export_jsonl`/:func:`verify_export`), and ``verify_chain`` /
+``verify_export`` take that ``expected_head`` and ``expected_count`` back and compare, so a
+truncated tail no longer matches the anchored head. Without an anchor, verification proves
+only that the chain shown is internally consistent, not that it is complete.
 """
 
 from __future__ import annotations
@@ -33,6 +43,7 @@ from cyberrange.domain import (
     InvariantViolationError,
     NotFoundError,
     ensure_utc,
+    utc_iso,
 )
 
 
@@ -109,16 +120,25 @@ class AuditStore(Protocol):
         """The last record's hash, or the genesis hash for an empty chain."""
         ...
 
-    def verify_chain(self) -> ChainVerification:
-        """Verify the whole chain; see :func:`verify_records`."""
+    def verify_chain(
+        self, *, expected_head: str | None = None, expected_count: int | None = None
+    ) -> ChainVerification:
+        """Verify the whole chain; see :func:`verify_records`.
+
+        ``expected_head``/``expected_count`` are an external anchor (a head hash and count
+        recorded out of band by a prior export): when given they are compared against the
+        chain's actual head and length, which is the only way to detect tail truncation.
+        """
         ...
 
     def export_jsonl(self) -> str:
         """Export the chain as JSON Lines with a trailing digest."""
         ...
 
-    def verify_export(self) -> ChainVerification:
-        """Export the chain and verify the export round-trips intact."""
+    def verify_export(
+        self, *, expected_head: str | None = None, expected_count: int | None = None
+    ) -> ChainVerification:
+        """Export the chain and verify the export round-trips, optionally against an anchor."""
         ...
 
 
@@ -196,14 +216,22 @@ class InMemoryAuditStore:
         with self._lock:
             return self._records[-1].record_hash if self._records else GENESIS_HASH
 
-    def verify_chain(self) -> ChainVerification:
-        return verify_records(self.records())
+    def verify_chain(
+        self, *, expected_head: str | None = None, expected_count: int | None = None
+    ) -> ChainVerification:
+        return verify_records(
+            self.records(), expected_head=expected_head, expected_count=expected_count
+        )
 
     def export_jsonl(self) -> str:
         return export_jsonl(self.records())
 
-    def verify_export(self) -> ChainVerification:
-        return verify_export(self.export_jsonl())
+    def verify_export(
+        self, *, expected_head: str | None = None, expected_count: int | None = None
+    ) -> ChainVerification:
+        return verify_export(
+            self.export_jsonl(), expected_head=expected_head, expected_count=expected_count
+        )
 
 
 _COLUMNS = (
@@ -318,7 +346,7 @@ class SqliteAuditStore:
             event.subject_id,
             event.actor,
             event.action,
-            event.to_data()["timestamp"],
+            utc_iso(event.timestamp),
             event.model_dump_json(),
         )
 
@@ -402,10 +430,10 @@ class SqliteAuditStore:
                 params.append(value)
         if start is not None:
             clauses.append("timestamp >= ?")
-            params.append(ensure_utc(start).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+            params.append(utc_iso(start))
         if end is not None:
             clauses.append("timestamp < ?")
-            params.append(ensure_utc(end).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+            params.append(utc_iso(end))
         return self._select(" AND ".join(clauses), params)
 
     def count(self) -> int:
@@ -420,7 +448,9 @@ class SqliteAuditStore:
             ).fetchone()
         return row[0] if row else GENESIS_HASH
 
-    def verify_chain(self) -> ChainVerification:
+    def verify_chain(
+        self, *, expected_head: str | None = None, expected_count: int | None = None
+    ) -> ChainVerification:
         """Verify the chain from raw rows without ever raising.
 
         Reads every row in sequence order and reports the first that fails any check:
@@ -428,6 +458,10 @@ class SqliteAuditStore:
         removed, inserted or reordered row), a broken link, or a hash mismatch. This is
         the detection path; :meth:`records` and :meth:`get` instead raise on corruption so
         ordinary reads fail closed.
+
+        Removing the tail of the chain cannot be detected from the rows alone (it looks
+        like a shorter chain); pass ``expected_head``/``expected_count`` from an external
+        anchor to catch it.
         """
         with self._lock:
             rows = self._db.execute(
@@ -447,10 +481,16 @@ class SqliteAuditStore:
                     code="audit_record_corrupt",
                     reason=str(exc),
                 )
-        return verify_records(tuple(records))
+        return verify_records(
+            tuple(records), expected_head=expected_head, expected_count=expected_count
+        )
 
     def export_jsonl(self) -> str:
         return export_jsonl(self.records())
 
-    def verify_export(self) -> ChainVerification:
-        return verify_export(self.export_jsonl())
+    def verify_export(
+        self, *, expected_head: str | None = None, expected_count: int | None = None
+    ) -> ChainVerification:
+        return verify_export(
+            self.export_jsonl(), expected_head=expected_head, expected_count=expected_count
+        )

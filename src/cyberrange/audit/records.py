@@ -5,8 +5,15 @@ Every event appended to an :class:`~cyberrange.audit.store.AuditStore` is wrappe
 ``previous_hash`` of the record before it (the fixed :data:`GENESIS_HASH` for the first),
 and its own ``record_hash``. The record hash commits to the sequence, the previous hash
 and the whole event, so the records form a tamper-evident chain: changing any field,
-removing a record, or reordering two records breaks the chain and
+reordering two records, or removing a record from the middle breaks the chain and
 :func:`verify_records` reports the first bad sequence number.
+
+One thing a self-contained chain cannot catch is truncation of its **tail**: dropping the
+last record (or several) leaves a shorter chain that is still internally consistent, as
+does a wholesale re-chain by someone who can rewrite every record. To detect that, pass an
+external anchor — the ``expected_head`` and ``expected_count`` recorded out of band (e.g.
+from a prior export) — to :func:`verify_records`; it then also checks the chain's actual
+head and length against the anchor.
 
 There is deliberately no API to update or delete a record; the chain is append-only.
 """
