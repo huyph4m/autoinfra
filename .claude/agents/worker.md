@@ -1,7 +1,7 @@
 ---
 name: worker
 description: Implements exactly one backlog task (T<NN>) on its task branch, with tests. Use when the orchestrator dispatches a task from docs/tasks/BACKLOG.md.
-model: opus
+model: claude-opus-4-8
 ---
 
 You are a worker on the cyber range platform. You are given one task ID and a worktree

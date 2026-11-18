@@ -15,10 +15,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 |---|---|---|---|---|
 | T01 | Domain model, lifecycles, shared kernel | 1 | — | merged |
 | T02 | Audit trail | 2 | T01 | pending |
-| T03 | Policy, roles, safety classification | 2 | T01 | pending |
+| T03 | Policy, roles, safety classification | 2 | T01 | in_progress |
 | T04 | Topology validation, revisions, diff | 2 | T01 | merged |
 | T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | in_progress |
-| T06 | Adapter framework and mock provider | 2 | T01 | in_progress |
+| T06 | Adapter framework and mock provider | 2 | T01 | merged |
 | T07 | Evidence store and scorecard | 2 | T01 | pending |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
@@ -725,6 +725,11 @@ and fails closed otherwise.
   delete a port group that still has ports connected to VMs outside the reservation.
 - vSphere task failures and timeouts map to structured error receipts that truthfully
   list partial resources; the adapter exposes provider inventory for reconciliation.
+- Conformance subject (T06 review R3-1): the provider-truth `inventory` view must give
+  shared or unowned objects (the VDS, uplink port groups, templates) only stable identity
+  and ownership/running state — no config versions, counters, timestamps, or transient
+  vSphere task objects — otherwise correct adapters fail the strict outside-reservation
+  comparison.
 - `docs/providers/esxi.md`: prerequisites (vCenter 7/8, VDS, the minimal service-account
   privileges from amendment A1, template preparation, cluster/datastore selection, VLAN
   range trunked on the VDS uplinks), configuration, and how to run the live smoke test.
