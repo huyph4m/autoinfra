@@ -1,0 +1,69 @@
+"""Topology compiler: approved revision -> site placement -> allocation -> execution plan.
+
+Task T10; plan §4.3 steps 1-4 and 6, §10.1 steps 4 and 7; amendment A1 (the compiler stays
+provider-neutral and emits normalized commands; container nodes on an ESXi site compile to
+a container-host VM step plus a container step).
+
+Public surface (import from ``cyberrange.compiler``):
+
+* Compiler - :class:`TopologyCompiler`, :class:`CompileResult`, :class:`CompilationError`.
+  ``TopologyCompiler.compile(revision, window=, actor=, ...)`` returns a frozen
+  :class:`ExecutionPlan` with its :class:`TeardownPlan`, :class:`ConnectivityMatrix`, the
+  reservation and the allocations. The workflow engine (T13) executes ``plan.steps`` in
+  DAG order with each step's idempotency key, timeout, retry budget and compensation, then
+  the teardown plan on closeout; the API (T16) calls ``compile`` and serves the plan.
+* Plan model - :class:`ExecutionPlan`, :class:`PlanStep`, :class:`PlanStage`;
+  :class:`TeardownPlan`, :class:`TeardownStep`, :class:`TeardownStage`;
+  :class:`SitePlacement`, :class:`SiteCandidate`, :class:`WorkloadPlacement`;
+  :class:`ConnectivityMatrix`, :class:`AllowedPath`, :class:`ProhibitedPath`.
+* Pure helpers - :func:`select_site`, :func:`required_families`, :func:`total_compute`
+  (placement); :func:`build_connectivity`, :func:`segment_specs`,
+  :func:`allocation_requests` (planning).
+"""
+
+from cyberrange.compiler.compiler import CompileResult, TopologyCompiler
+from cyberrange.compiler.errors import CompilationError
+from cyberrange.compiler.model import (
+    AllowedPath,
+    ConnectivityMatrix,
+    ExecutionPlan,
+    PlanStage,
+    PlanStep,
+    ProhibitedPath,
+    SiteCandidate,
+    SitePlacement,
+    TeardownPlan,
+    TeardownStage,
+    TeardownStep,
+    WorkloadPlacement,
+)
+from cyberrange.compiler.placement import required_families, select_site, total_compute
+from cyberrange.compiler.planner import (
+    allocation_requests,
+    build_connectivity,
+    segment_specs,
+)
+
+__all__ = [
+    "AllowedPath",
+    "CompilationError",
+    "CompileResult",
+    "ConnectivityMatrix",
+    "ExecutionPlan",
+    "PlanStage",
+    "PlanStep",
+    "ProhibitedPath",
+    "SiteCandidate",
+    "SitePlacement",
+    "TeardownPlan",
+    "TeardownStage",
+    "TeardownStep",
+    "TopologyCompiler",
+    "WorkloadPlacement",
+    "allocation_requests",
+    "build_connectivity",
+    "required_families",
+    "segment_specs",
+    "select_site",
+    "total_compute",
+]
