@@ -46,6 +46,7 @@ from cyberrange.domain import (
     ResourceLock,
     TimeWindow,
     ensure_utc,
+    find_forbidden_content,
 )
 from cyberrange.inventory import accounting
 from cyberrange.inventory.allocations import allocate_in, allocation_summary, release_all_in
@@ -73,12 +74,22 @@ def reservation_not_found(reservation_id: str) -> NotFoundError:
     )
 
 
-def _quota_of(request: ReservationRequest) -> QuotaRequest:
+def _quota_of(site: Site, request: ReservationRequest) -> QuotaRequest:
+    # A DUT is charged once however it is claimed: a direct DUT claim and an
+    # appliance-interface claim on it both occupy the same device, so count the distinct
+    # DUTs touched by either kind. Otherwise an appliance-interface claim would occupy a
+    # DUT for free, letting a tenant with no DUT quota monopolise one (finding 2).
+    duts: set[str] = set()
+    for claim in request.resources:
+        if claim.kind is ResourceKind.PHYSICAL_DUT:
+            duts.add(claim.resource_id)
+        elif claim.kind is ResourceKind.APPLIANCE_INTERFACE:
+            duts.add(site.appliance_interface(claim.resource_id).dut)
     return QuotaRequest(
         vcpu=request.compute.vcpu,
         memory_mb=request.compute.memory_mb,
         storage_gb=request.compute.storage_gb,
-        physical_duts=request.count(ResourceKind.PHYSICAL_DUT),
+        physical_duts=len(duts),
         generator_ports=request.count(ResourceKind.GENERATOR_PORT),
         licenses=request.count(ResourceKind.LICENSE),
         access_grants=len(request.access_grants),
@@ -221,8 +232,14 @@ class ReservationService:
     ) -> ReserveResult:
         now = self._clock.now()
         site = self._inventory.site(request.site)
+        if request.window.start < now:
+            raise DomainValidationError(
+                "reservation window starts in the past",
+                code="window_in_past",
+                details=_window_details(request.window),
+            )
         self._check_request(site, request, now)
-        quota = _quota_of(request)
+        quota = _quota_of(site, request)
         held_all = txn.reservations(state=ReservationState.HELD)
         held_site = tuple(r for r in held_all if r.site == site.name)
         occupancy = TimeWindow(
@@ -271,7 +288,7 @@ class ReservationService:
                 approval_deadline=None if approved else now + self._approval_timeout,
             )
         )
-        txn.put_reservation(record)
+        txn.insert_reservation(record)
         results = allocate_in(
             txn,
             site=site,
@@ -291,6 +308,12 @@ class ReservationService:
                 code="window_in_past",
                 details=_window_details(request.window),
             )
+        # Resources are held until the grace period ends, so the licence and maintenance
+        # checks both look at the occupancy window (window + grace), not just the window.
+        occupancy = TimeWindow(
+            start=request.window.start,
+            end=request.window.end + timedelta(seconds=request.expiry.grace_seconds),
+        )
         for claim in request.resources:
             if not site.has_resource(claim.kind, claim.resource_id):
                 raise NotFoundError(
@@ -304,14 +327,13 @@ class ReservationService:
                 )
             if claim.kind is ResourceKind.LICENSE:
                 lic = site.license(claim.resource_id)
-                end = request.window.end + timedelta(seconds=request.expiry.grace_seconds)
-                if lic.expires_at is not None and lic.expires_at < end:
+                if lic.expires_at is not None and lic.expires_at < occupancy.end:
                     raise PolicyDeniedError(
                         f"licence {lic.id} expires before the reservation ends",
                         code="license_expired",
                         details={"resource": lic.id, "expires_at": lic.expires_at.isoformat()},
                     )
-        maintenance = site.maintenance_overlapping(request.window)
+        maintenance = site.maintenance_overlapping(occupancy)
         if maintenance:
             raise ConflictError(
                 f"site {site.name} has maintenance during the requested window",
@@ -481,8 +503,35 @@ class ReservationService:
             close_reason=reason,
         )
         released = release_all_in(txn, record.id, self._clock)
-        txn.put_reservation(closed)
+        txn.update_reservation(closed)
         return closed, released
+
+    def _check_reason(self, reservation_id: str, *, actor: str, action: str, reason: str) -> None:
+        """Reject a secret- or command-shaped close reason before it is ever persisted.
+
+        The record stores ``reason`` verbatim, so it must pass the same domain screen as any
+        free-form field. Screening here (before the transaction) keeps a forbidden reason
+        out of storage entirely and audits the rejection; the reason itself is never echoed
+        into the error or the audit event (finding 3, safety invariant 8).
+        """
+        findings = find_forbidden_content({"reason": reason})
+        if not findings:
+            return
+        code = findings[0][0]
+        self._emit(
+            actor=actor,
+            action=action,
+            subject_id=reservation_id,
+            tenant=None,
+            correlation_id=self._ids.new_id(IdPrefix.CORRELATION),
+            outcome=AuditOutcome.FAILURE,
+            details={"reservation_id": reservation_id, "error": code},
+        )
+        raise DomainValidationError(
+            "reason contains secret-like or command-like content",
+            code=code,
+            details={"reservation_id": reservation_id},
+        )
 
     def _finish(
         self,
@@ -494,6 +543,7 @@ class ReservationService:
         reason: str,
         require: ApprovalStatus | None = None,
     ) -> ReservationRecord:
+        self._check_reason(reservation_id, actor=actor, action=action, reason=reason)
         with self._store.transaction() as txn:
             record = self._held(txn, reservation_id)
             if require is not None and record.reservation.approval_status is not require:
@@ -544,7 +594,7 @@ class ReservationService:
                 updated_at=self._clock.now(),
                 approval_deadline=None,
             )
-            txn.put_reservation(approved)
+            txn.update_reservation(approved)
         self._emit_record(approved, actor=actor, action="reservation.approve")
         return approved
 
@@ -641,7 +691,7 @@ class ReservationService:
                 extensions=record.extensions + 1,
                 updated_at=self._clock.now(),
             )
-            txn.put_reservation(extended)
+            txn.update_reservation(extended)
         self._emit_record(
             extended,
             actor=actor,

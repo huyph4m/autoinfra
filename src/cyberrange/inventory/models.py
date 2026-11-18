@@ -49,6 +49,7 @@ from cyberrange.domain import (
     Text,
     TimeWindow,
     UtcDatetime,
+    find_forbidden_content,
 )
 
 HOSTNAME_PATTERN = (
@@ -79,6 +80,17 @@ DnsZone = Annotated[str, Field(pattern=DNS_ZONE_PATTERN, max_length=200)]
 
 MAX_VLAN = 4094
 MAX_VNI = 16_777_215
+
+
+def _screen_text(value: str, field: str) -> str:
+    """Reject secret- or command-shaped content in a free-text inventory field (nit 10)."""
+    if value and find_forbidden_content({field: value}):
+        raise PydanticCustomError(
+            "forbidden_content",
+            "{field} must not contain secret- or command-like content",
+            {"field": field},
+        )
+    return value
 
 
 class ProviderKind(StrEnum):
@@ -188,6 +200,11 @@ class TemplateLocation(DomainModel):
     folder: InventoryPath
     description: Text = ""
 
+    @field_validator("description")
+    @classmethod
+    def _screen_description(cls, value: str) -> str:
+        return _screen_text(value, "description")
+
 
 class DistributedSwitch(DomainModel):
     """The existing VDS range port groups are created on (never created or removed)."""
@@ -288,6 +305,11 @@ class PhysicalDut(DomainModel):
     interfaces: tuple[PortName, ...] = ()
     max_throughput_mbps: PositiveInt | None = None
 
+    @field_validator("model")
+    @classmethod
+    def _screen_model(cls, value: str) -> str:
+        return _screen_text(value, "model")
+
     @field_validator("control_classes")
     @classmethod
     def _classes(cls, classes: tuple[ControlClass, ...]) -> tuple[ControlClass, ...]:
@@ -334,6 +356,11 @@ class MaintenanceWindow(DomainModel):
 
     window: TimeWindow
     reason: Text = ""
+
+    @field_validator("reason")
+    @classmethod
+    def _screen_reason(cls, value: str) -> str:
+        return _screen_text(value, "reason")
 
 
 class IpPool(DomainModel):
@@ -462,6 +489,11 @@ class Site(DomainModel):
     licenses: tuple[License, ...] = ()
     maintenance: tuple[MaintenanceWindow, ...] = ()
     network: SiteNetwork = SiteNetwork()
+
+    @field_validator("description")
+    @classmethod
+    def _screen_description(cls, value: str) -> str:
+        return _screen_text(value, "description")
 
     @field_validator("adapter_families")
     @classmethod

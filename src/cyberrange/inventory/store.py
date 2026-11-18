@@ -51,8 +51,12 @@ class InventoryTransaction(Protocol):
         """Matching reservations ordered by ID."""
         ...
 
-    def put_reservation(self, record: ReservationRecord) -> None:
-        """Insert or replace a reservation record."""
+    def insert_reservation(self, record: ReservationRecord) -> None:
+        """Insert a new reservation; an existing ID is a conflict (never an upsert)."""
+        ...
+
+    def update_reservation(self, record: ReservationRecord) -> None:
+        """Replace an existing reservation; its ID, tenant and site must be unchanged."""
         ...
 
     def get_allocation(self, allocation_id: str) -> Allocation | None: ...
@@ -68,8 +72,12 @@ class InventoryTransaction(Protocol):
         """Matching allocations ordered by ID."""
         ...
 
-    def put_allocation(self, allocation: Allocation) -> None:
-        """Insert or replace an allocation."""
+    def insert_allocation(self, allocation: Allocation) -> None:
+        """Insert a new allocation; an existing ID is a conflict (never an upsert)."""
+        ...
+
+    def update_allocation(self, allocation: Allocation) -> None:
+        """Replace an existing allocation; its ID, reservation, site and tenant are fixed."""
         ...
 
 
@@ -80,6 +88,14 @@ class InventoryStore(Protocol):
     def transaction(self) -> AbstractContextManager[InventoryTransaction]:
         """An atomic unit: committed when the block exits normally, rolled back otherwise."""
         ...
+
+
+def _id_collision(kind: str, entity_id: str) -> ConflictError:
+    return ConflictError(
+        f"{kind} id {entity_id} already exists",
+        code="id_collision",
+        details={"id": entity_id, "kind": kind},
+    )
 
 
 def _check_idempotency_unique(
@@ -157,9 +173,30 @@ class _MemoryTransaction:
         ]
         return tuple(sorted(found, key=lambda r: r.id))
 
-    def put_reservation(self, record: ReservationRecord) -> None:
+    def insert_reservation(self, record: ReservationRecord) -> None:
         if not isinstance(record, ReservationRecord):
             raise InvariantViolationError("expected a ReservationRecord", code="invalid_record")
+        if record.id in self.reservation_map:
+            raise _id_collision("reservation", record.id)
+        _check_idempotency_unique(self.reservation_map, record)
+        self.reservation_map[record.id] = record
+
+    def update_reservation(self, record: ReservationRecord) -> None:
+        if not isinstance(record, ReservationRecord):
+            raise InvariantViolationError("expected a ReservationRecord", code="invalid_record")
+        existing = self.reservation_map.get(record.id)
+        if existing is None:
+            raise InvariantViolationError(
+                f"reservation {record.id} does not exist",
+                code="update_missing",
+                details={"reservation_id": record.id},
+            )
+        if (existing.tenant, existing.site) != (record.tenant, record.site):
+            raise InvariantViolationError(
+                f"reservation {record.id} tenant or site changed on update",
+                code="immutable_identity",
+                details={"reservation_id": record.id},
+            )
         _check_idempotency_unique(self.reservation_map, record)
         self.reservation_map[record.id] = record
 
@@ -184,9 +221,34 @@ class _MemoryTransaction:
         ]
         return tuple(sorted(found, key=lambda a: a.id))
 
-    def put_allocation(self, allocation: Allocation) -> None:
+    def insert_allocation(self, allocation: Allocation) -> None:
         if not isinstance(allocation, Allocation):
             raise InvariantViolationError("expected an Allocation", code="invalid_record")
+        if allocation.id in self.allocation_map:
+            raise _id_collision("allocation", allocation.id)
+        _check_allocation_unique(self.allocation_map, allocation)
+        self.allocation_map[allocation.id] = allocation
+
+    def update_allocation(self, allocation: Allocation) -> None:
+        if not isinstance(allocation, Allocation):
+            raise InvariantViolationError("expected an Allocation", code="invalid_record")
+        existing = self.allocation_map.get(allocation.id)
+        if existing is None:
+            raise InvariantViolationError(
+                f"allocation {allocation.id} does not exist",
+                code="update_missing",
+                details={"allocation_id": allocation.id},
+            )
+        if (existing.reservation_id, existing.site, existing.tenant) != (
+            allocation.reservation_id,
+            allocation.site,
+            allocation.tenant,
+        ):
+            raise InvariantViolationError(
+                f"allocation {allocation.id} reservation, site or tenant changed on update",
+                code="immutable_identity",
+                details={"allocation_id": allocation.id},
+            )
         _check_allocation_unique(self.allocation_map, allocation)
         self.allocation_map[allocation.id] = allocation
 
@@ -315,15 +377,14 @@ class _SqliteTransaction:
         ).fetchall()
         return tuple(self._load_reservation(row) for row in rows)
 
-    def put_reservation(self, record: ReservationRecord) -> None:
+    def insert_reservation(self, record: ReservationRecord) -> None:
         if not isinstance(record, ReservationRecord):
             raise InvariantViolationError("expected a ReservationRecord", code="invalid_record")
+        if self.get_reservation(record.id) is not None:
+            raise _id_collision("reservation", record.id)
         try:
             self._db.execute(
-                f"INSERT INTO inventory_reservations ({_RES_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (id) DO UPDATE SET tenant = excluded.tenant, site = excluded.site, "
-                "state = excluded.state, idempotency_key = excluded.idempotency_key, "
-                "request_hash = excluded.request_hash, document = excluded.document",
+                f"INSERT INTO inventory_reservations ({_RES_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     record.id,
                     record.tenant,
@@ -335,11 +396,41 @@ class _SqliteTransaction:
                 ),
             )
         except sqlite3.IntegrityError as exc:
+            # The id was just checked absent inside this serialised transaction, so the
+            # only remaining constraint is UNIQUE (tenant, idempotency_key).
             raise ConflictError(
                 "idempotency key already used by another reservation",
                 code="idempotency_key_taken",
                 details={"reservation_id": record.id},
             ) from exc
+
+    def update_reservation(self, record: ReservationRecord) -> None:
+        if not isinstance(record, ReservationRecord):
+            raise InvariantViolationError("expected a ReservationRecord", code="invalid_record")
+        existing = self.get_reservation(record.id)
+        if existing is None:
+            raise InvariantViolationError(
+                f"reservation {record.id} does not exist",
+                code="update_missing",
+                details={"reservation_id": record.id},
+            )
+        if (existing.tenant, existing.site) != (record.tenant, record.site):
+            raise InvariantViolationError(
+                f"reservation {record.id} tenant or site changed on update",
+                code="immutable_identity",
+                details={"reservation_id": record.id},
+            )
+        self._db.execute(
+            "UPDATE inventory_reservations SET state = ?, idempotency_key = ?, "
+            "request_hash = ?, document = ? WHERE id = ?",
+            (
+                record.state.value,
+                record.reservation.idempotency_key,
+                record.request_hash,
+                record.model_dump_json(),
+                record.id,
+            ),
+        )
 
     # ------------------------------------------------------------- allocations
 
@@ -393,16 +484,15 @@ class _SqliteTransaction:
         ).fetchall()
         return tuple(self._load_allocation(row) for row in rows)
 
-    def put_allocation(self, allocation: Allocation) -> None:
+    def insert_allocation(self, allocation: Allocation) -> None:
         if not isinstance(allocation, Allocation):
             raise InvariantViolationError("expected an Allocation", code="invalid_record")
+        if self.get_allocation(allocation.id) is not None:
+            raise _id_collision("allocation", allocation.id)
         try:
             self._db.execute(
                 f"INSERT INTO inventory_allocations ({_ALLOC_COLUMNS}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (id) DO UPDATE SET reservation_id = excluded.reservation_id, "
-                "site = excluded.site, kind = excluded.kind, purpose = excluded.purpose, "
-                "value = excluded.value, live = excluded.live, document = excluded.document",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     allocation.id,
                     allocation.reservation_id,
@@ -415,11 +505,44 @@ class _SqliteTransaction:
                 ),
             )
         except sqlite3.IntegrityError as exc:
+            # The id was just checked absent inside this serialised transaction, so the
+            # remaining constraints are the live-purpose and live-value unique indexes.
+            if "inventory_allocations.purpose" in str(exc):
+                raise ConflictError(
+                    "duplicate live allocation purpose",
+                    code="allocation_purpose_taken",
+                    details={"allocation_id": allocation.id},
+                ) from exc
             raise ConflictError(
                 f"{allocation.kind.value} {allocation.value} is already allocated",
                 code="allocation_value_taken",
                 details={"allocation_id": allocation.id},
             ) from exc
+
+    def update_allocation(self, allocation: Allocation) -> None:
+        if not isinstance(allocation, Allocation):
+            raise InvariantViolationError("expected an Allocation", code="invalid_record")
+        existing = self.get_allocation(allocation.id)
+        if existing is None:
+            raise InvariantViolationError(
+                f"allocation {allocation.id} does not exist",
+                code="update_missing",
+                details={"allocation_id": allocation.id},
+            )
+        if (existing.reservation_id, existing.site, existing.tenant) != (
+            allocation.reservation_id,
+            allocation.site,
+            allocation.tenant,
+        ):
+            raise InvariantViolationError(
+                f"allocation {allocation.id} reservation, site or tenant changed on update",
+                code="immutable_identity",
+                details={"allocation_id": allocation.id},
+            )
+        self._db.execute(
+            "UPDATE inventory_allocations SET live = ?, document = ? WHERE id = ?",
+            (int(allocation.is_live), allocation.model_dump_json(), allocation.id),
+        )
 
 
 class SqliteInventoryStore:

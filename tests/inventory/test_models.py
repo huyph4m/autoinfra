@@ -78,6 +78,38 @@ def test_samples_contain_no_secret_values() -> None:
                 assert "secret://" in line
 
 
+def test_free_text_inventory_fields_are_screened_for_secrets() -> None:
+    # Nit 10: Site/TemplateLocation descriptions, DUT model and maintenance reason are
+    # free text, so they run the domain secret screen at load like any other free-form field.
+    bad_site = copy.deepcopy(SITE_A)
+    bad_site["description"] = "contact ops with password=hunter2"
+    with pytest.raises(DomainValidationError) as err:
+        _parse_site(bad_site)
+    assert "forbidden_content" in _codes(err.value)
+
+    bad_dut = copy.deepcopy(SITE_A)
+    bad_dut["duts"][0]["model"] = "ghp_0123456789abcdefABCDEF0123456789abcd"
+    with pytest.raises(DomainValidationError):
+        _parse_site(bad_dut)
+
+    bad_maint = copy.deepcopy(SITE_A)
+    bad_maint["maintenance"][0]["reason"] = "-----BEGIN OPENSSH PRIVATE KEY-----"
+    with pytest.raises(DomainValidationError):
+        _parse_site(bad_maint)
+
+    bad_tpl = copy.deepcopy(SITE_B)
+    bad_tpl["esxi"]["template_locations"][0]["description"] = (
+        "token=ghp_0123456789abcdefABCDEF0123456789abcd"
+    )
+    with pytest.raises(DomainValidationError):
+        _parse_site(bad_tpl)
+
+    # an ordinary description still loads
+    ok = copy.deepcopy(SITE_A)
+    ok["description"] = "east-coast lab, tier 2"
+    _parse_site(ok)
+
+
 def test_unknown_sample_is_rejected() -> None:
     with pytest.raises(DomainValidationError) as err:
         sample_inventory("vsphere")

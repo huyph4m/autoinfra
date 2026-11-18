@@ -144,7 +144,7 @@ def allocate_in(
                 allocated_at=clock.now(),
             )
         )
-        txn.put_allocation(allocation)
+        txn.insert_allocation(allocation)
         results.append((allocation, True))
     return tuple(results)
 
@@ -157,7 +157,7 @@ def release_all_in(
     now = clock.now()
     for allocation in txn.allocations(reservation_id=reservation_id, live_only=True):
         done = allocation.evolve(released_at=now)
-        txn.put_allocation(done)
+        txn.update_allocation(done)
         released.append(done)
     return tuple(released)
 
@@ -276,12 +276,35 @@ class AllocationService:
             )
         return tuple(a for a, _ in results)
 
-    def release(self, allocation_id: str, *, actor: str) -> Allocation:
-        """Return one allocation to its pool. A second release is ``allocation_released``."""
+    def release(
+        self, allocation_id: str, *, actor: str, expected_reservation_id: str | None = None
+    ) -> Allocation:
+        """Return one allocation to its pool. A second release is ``allocation_released``.
+
+        ``expected_reservation_id`` guards against releasing something outside the caller's
+        run: when given and it does not match the allocation's reservation, the release is
+        refused (``allocation_reservation_mismatch``) and nothing is freed. T13 compensation
+        passes it so teardown only touches resources recorded for its reservation
+        (safety invariant 3).
+        """
         with self._store.transaction() as txn:
             allocation = txn.get_allocation(allocation_id)
             if allocation is None:
                 raise allocation_not_found(allocation_id)
+            if (
+                expected_reservation_id is not None
+                and allocation.reservation_id != expected_reservation_id
+            ):
+                raise ConflictError(
+                    f"allocation {allocation_id} belongs to reservation "
+                    f"{allocation.reservation_id}, not {expected_reservation_id}",
+                    code="allocation_reservation_mismatch",
+                    details={
+                        "allocation_id": allocation_id,
+                        "reservation_id": allocation.reservation_id,
+                        "expected_reservation_id": expected_reservation_id,
+                    },
+                )
             if not allocation.is_live:
                 raise ConflictError(
                     f"allocation {allocation_id} was already released",
@@ -290,7 +313,7 @@ class AllocationService:
                 )
             record = txn.get_reservation(allocation.reservation_id)
             done = allocation.evolve(released_at=self._clock.now())
-            txn.put_allocation(done)
+            txn.update_allocation(done)
         self._emit(
             actor=actor,
             action="allocation.release",

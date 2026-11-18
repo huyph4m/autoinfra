@@ -15,13 +15,17 @@ from cyberrange.domain import (
     IdempotencyConflictError,
     NotFoundError,
     PolicyDeniedError,
+    QuotaRequest,
     ResourceKind,
 )
 from cyberrange.inventory import (
     AllocationKind,
     AllocationRequest,
+    NoApprovalRequired,
     RequireApproval,
+    ReservationService,
     ReservationState,
+    StaticQuotaLimits,
 )
 
 from .conftest import BASE, Env, StoreFactory, build_env, request, window
@@ -603,3 +607,130 @@ def test_access_grants_count_toward_quota_and_shared_accounts_are_refused(env: E
     with pytest.raises(PolicyDeniedError) as err:
         env.reservations.reserve(request(tenant="tenant-small", access_grants=[grant]), actor="s")
     assert err.value.details["dimensions"] == ["access_grants"]
+
+
+# ---------------------------------------- rework round 1: review findings and nits
+
+
+def test_appliance_interface_claims_count_toward_the_dut_quota(store_factory: StoreFactory) -> None:
+    # Finding 2: a tenant with zero DUT quota must not occupy a DUT through an interface.
+    store = store_factory()
+    env = build_env(store)
+    quotas = StaticQuotaLimits(
+        {"tenant-a": QuotaRequest(vcpu=1000, memory_mb=1000, storage_gb=1000, physical_duts=0)}
+    )
+    svc = ReservationService(
+        inventory=env.inventory,
+        store=store,
+        clock=env.clock,
+        ids=env.ids,
+        audit=env.audit,
+        quotas=quotas,
+        approvals=NoApprovalRequired(),
+    )
+    with pytest.raises(PolicyDeniedError) as err:
+        svc.reserve(request(resources=[DUT_1]), actor="x")
+    assert err.value.details["dimensions"] == ["physical_duts"]
+
+    iface = {"kind": "appliance_interface", "resource_id": "dut-1-e1"}
+    with pytest.raises(PolicyDeniedError) as err:
+        svc.reserve(request(resources=[iface]), actor="x")
+    assert err.value.details["dimensions"] == ["physical_duts"]
+    assert err.value.details["requested"]["physical_duts"] == 1
+    # nothing was locked, so the DUT is still free under a quota that allows it
+    assert svc.list() == ()
+    env.reservations.reserve(request(resources=[iface]), actor="a")
+
+
+def test_distinct_duts_touched_by_interfaces_set_the_dut_quota(store_factory: StoreFactory) -> None:
+    # The DUT is charged exactly once: a one-DUT quota still admits its interface claim.
+    store = store_factory()
+    env = build_env(store)
+    quotas = StaticQuotaLimits(
+        {"tenant-a": QuotaRequest(vcpu=1000, memory_mb=1000, storage_gb=1000, physical_duts=1)}
+    )
+    svc = ReservationService(
+        inventory=env.inventory,
+        store=store,
+        clock=env.clock,
+        ids=env.ids,
+        audit=env.audit,
+        quotas=quotas,
+        approvals=NoApprovalRequired(),
+    )
+    rec = svc.reserve(
+        request(resources=[{"kind": "appliance_interface", "resource_id": "dut-1-e1"}]),
+        actor="a",
+    ).record
+    assert rec.reservation.quota.physical_duts == 1
+
+
+@pytest.mark.parametrize("reason", ["password=hunter2", "-----BEGIN RSA PRIVATE KEY-----"])
+def test_secret_shaped_close_reason_is_rejected_and_nothing_changes(env: Env, reason: str) -> None:
+    # Finding 3: a forbidden reason must never reach storage; the failure is audited.
+    rec = env.reservations.reserve(request(allocations=[LAB_24]), actor="a").record
+    before = _snapshot(env)
+    with pytest.raises(DomainValidationError) as err:
+        env.reservations.release(rec.id, actor="a", reason=reason)
+    assert err.value.code in {"secret_value_forbidden", "provider_command_forbidden"}
+    assert "hunter2" not in str(err.value.details) and "hunter2" not in str(err.value)
+
+    reread = env.reservations.get(rec.id)
+    assert reread.is_held and reread.close_reason is None
+    assert _snapshot(env) == before
+
+    (failed,) = env.audit.find(action="reservation.release", outcome=AuditOutcome.FAILURE)
+    assert failed.details["error"] == err.value.code
+    assert "hunter2" not in str(failed.details)
+
+    # a clean reason still releases
+    released = env.reservations.release(rec.id, actor="a")
+    assert released.state is ReservationState.RELEASED
+
+
+def test_secret_shaped_reject_reason_is_refused(env: Env) -> None:
+    gated = build_env(env.store, approvals=RequireApproval(), clock=env.clock, ids=env.ids)
+    rec = gated.reservations.reserve(request(resources=[DUT_1]), actor="a").record
+    with pytest.raises(DomainValidationError):
+        gated.reservations.reject(rec.id, actor="sec", reason="enable secret 0 cisco123")
+    assert gated.reservations.get(rec.id).is_held
+    assert gated.reservations.get(rec.id).reservation.approval_status is ApprovalStatus.PENDING
+
+
+def test_maintenance_check_includes_the_grace_period(env: Env) -> None:
+    # Nit 6: a window whose grace runs into a maintenance window is rejected, like the
+    # licence check. Maintenance at [BASE+10d, BASE+11d); this window ends just before it
+    # but its one-hour grace reaches in.
+    start = 24 * 10 - 1
+    with pytest.raises(ConflictError) as err:
+        env.reservations.reserve(
+            request(window=window(start, 24 * 10), expiry={"grace_seconds": 7200}),
+            actor="a",
+        )
+    assert err.value.code == "site_maintenance"
+    # without the grace reaching in, the same window is fine
+    env.reservations.reserve(request(window=window(start, 24 * 10)), actor="a")
+
+
+def test_windows_that_start_in_the_past_are_rejected(env: Env) -> None:
+    # Nit 7: creation requires a future window (per the module docstring).
+    env.clock.set(BASE + timedelta(hours=2))
+    with pytest.raises(DomainValidationError) as err:
+        env.reservations.reserve(request(window=window(0, 6)), actor="a")  # started at BASE+0
+    assert err.value.code == "window_in_past"
+    assert env.reservations.list() == ()
+    # a window that starts now or later is accepted
+    env.reservations.reserve(request(window=window(2, 6)), actor="a")
+
+
+def test_release_guards_against_the_wrong_reservation(env: Env) -> None:
+    # Added guard (nit 4): expected_reservation_id refuses releasing another run's allocation.
+    a = env.reservations.reserve(request(allocations=[LAB_24]), actor="a")
+    (alloc,) = a.allocations
+    with pytest.raises(ConflictError) as err:
+        env.allocations.release(alloc.id, actor="a", expected_reservation_id="res_other1")
+    assert err.value.code == "allocation_reservation_mismatch"
+    assert env.allocations.get(alloc.id).is_live
+    # the correct reservation id releases it
+    done = env.allocations.release(alloc.id, actor="a", expected_reservation_id=a.record.id)
+    assert not done.is_live

@@ -117,7 +117,7 @@ def test_schema_rejects_duplicate_live_values(tmp_path: Path) -> None:
         (alloc,) = env.allocations.list(reservation_id=rid)
         clone = alloc.evolve(id="alc_clone1", purpose="other")
         with pytest.raises(ConflictError) as err, store.transaction() as txn:
-            txn.put_allocation(clone)
+            txn.insert_allocation(clone)
         assert err.value.code == "allocation_value_taken"
     finally:
         store.close()
@@ -132,7 +132,7 @@ def test_transaction_rolls_back_on_error(store_factory: StoreFactory) -> None:
         pass
 
     with pytest.raises(Boom), store.transaction() as txn:
-        txn.put_reservation(
+        txn.update_reservation(
             rec.evolve(
                 state=ReservationState.RELEASED,
                 closed_at=env.clock.now(),
@@ -160,5 +160,77 @@ def test_in_memory_store_enforces_unique_idempotency_key(store_factory: StoreFac
     rec = env.reservations.reserve(request(idempotency_key="k1"), actor="a").record
     twin = rec.evolve(reservation=rec.reservation.evolve(id="res_twin1"))
     with pytest.raises(ConflictError) as err, store.transaction() as txn:
-        txn.put_reservation(twin)
+        txn.insert_reservation(twin)
     assert err.value.code == "idempotency_key_taken"
+
+
+def test_create_with_colliding_id_is_refused_and_leaves_the_first_intact(tmp_path: Path) -> None:
+    # Finding 1: two stores on one file, each with its own SequentialIdFactory, both mint
+    # res_000001. The second create must fail cleanly rather than overwrite the first.
+    path = tmp_path / "inventory.db"
+    s1 = SqliteInventoryStore(path)
+    s2 = SqliteInventoryStore(path)
+    try:
+        e1 = build_env(s1, ids=SequentialIdFactory())
+        e2 = build_env(s2, ids=SequentialIdFactory())
+        first = e1.reservations.reserve(
+            request(
+                resources=[DUT_1],
+                allocations=[LAB_24, {"kind": "vlan", "purpose": "seg"}],
+            ),
+            actor="a",
+        ).record
+        assert first.id == "res_000001"
+
+        dut_2 = {"kind": "physical_dut", "resource_id": "dut-2"}
+        with pytest.raises(ConflictError) as err:
+            e2.reservations.reserve(
+                request(tenant="tenant-b", owner="bob", window=window(10, 12), resources=[dut_2]),
+                actor="b",
+            )
+        assert err.value.code == "id_collision"
+
+        # the first reservation, its lock and both allocations are untouched
+        reread = e1.reservations.get(first.id)
+        assert reread == first
+        assert reread.tenant == "tenant-a"
+        assert [lock.resource_id for lock in reread.reservation.locks] == ["dut-1"]
+        allocs = e1.reservations.allocations(first.id)
+        assert len(allocs) == 2 and {a.reservation_id for a in allocs} == {first.id}
+        # dut-2 was never locked by the failed create, so it is still reservable
+        e1.reservations.reserve(request(window=window(10, 12), resources=[dut_2]), actor="c")
+    finally:
+        s1.close()
+        s2.close()
+
+
+def test_insert_refuses_existing_id_and_update_requires_a_matching_row(
+    store_factory: StoreFactory,
+) -> None:
+    store = store_factory()
+    env = build_env(store)
+    rec = env.reservations.reserve(request(allocations=[LAB_24]), actor="a").record
+    (alloc,) = env.allocations.list(reservation_id=rec.id)
+
+    # re-inserting an existing id is a conflict, never an upsert
+    with pytest.raises(ConflictError) as err, store.transaction() as txn:
+        txn.insert_reservation(rec)
+    assert err.value.code == "id_collision"
+    with pytest.raises(ConflictError) as err, store.transaction() as txn:
+        txn.insert_allocation(alloc)
+    assert err.value.code == "id_collision"
+
+    # updating a row that does not exist fails closed
+    ghost = rec.evolve(reservation=rec.reservation.evolve(id="res_ghost1"))
+    with pytest.raises(InvariantViolationError) as err, store.transaction() as txn:
+        txn.update_reservation(ghost)
+    assert err.value.code == "update_missing"
+
+    # an update may not change the tenant or site of a recorded reservation
+    moved = rec.evolve(reservation=rec.reservation.evolve(tenant="tenant-b"))
+    with pytest.raises(InvariantViolationError) as err, store.transaction() as txn:
+        txn.update_reservation(moved)
+    assert err.value.code == "immutable_identity"
+
+    # nothing above changed the stored record
+    assert env.reservations.get(rec.id) == rec
