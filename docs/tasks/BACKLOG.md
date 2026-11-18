@@ -17,12 +17,12 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T02 | Audit trail | 2 | T01 | in_progress |
 | T03 | Policy, roles, safety classification | 2 | T01 | merged |
 | T04 | Topology validation, revisions, diff | 2 | T01 | merged |
-| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | in_progress |
+| T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | merged |
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
 | T07 | Evidence store and scorecard | 2 | T01 | pending |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
-| T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | pending |
+| T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | in_progress |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | pending |
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | pending |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | pending |
@@ -375,6 +375,9 @@ Scope: compile an *approved* topology revision into a frozen, hashable
 `ExecutionPlan`.
 - Reject unapproved or invalid revisions before any side effect, preserving diagnostics
   and the source revision ID.
+- The merged T05 inventory accounts capacity per site, not per vCenter cluster or
+  datastore; placement must check that each VM fits a single cluster and datastore with
+  free capacity, and pick them deterministically (T05 review nit 8).
 - Site selection by capacity, physical ports, throughput, isolation tier, device
   availability, supported adapters, maintenance windows — deterministic, with an
   explanation of why each candidate was accepted or rejected.
@@ -502,6 +505,9 @@ Scope:
   with idempotency keys, per-step timeouts, bounded retries with backoff (via `Clock`),
   and compensation in reverse order on failure. A crashed/restarted engine resumes from
   persisted state without repeating completed side effects.
+- Schedule `ReservationService.expire_due()` from the workflow (T05 only expires on
+  call), and screen every caller-supplied string (actor, reasons) before any committed
+  state change, since T05 builds audit events after commit (T05 review nits 5, 11, R2).
 - Range lifecycle service driving `RangeState`: provision → configure → readiness
   verification (connectivity matrix, collector reachability, time sync, expected deny
   paths, access restriction via mock checks) → Active with a reset checkpoint; reset;
