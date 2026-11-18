@@ -14,8 +14,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | ID | Task | Wave | Depends | Status |
 |---|---|---|---|---|
 | T01 | Domain model, lifecycles, shared kernel | 1 | — | merged |
-| T02 | Audit trail | 2 | T01 | pending |
-| T03 | Policy, roles, safety classification | 2 | T01 | in_progress |
+| T02 | Audit trail | 2 | T01 | in_progress |
+| T03 | Policy, roles, safety classification | 2 | T01 | merged |
 | T04 | Topology validation, revisions, diff | 2 | T01 | merged |
 | T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | in_progress |
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
@@ -472,6 +472,10 @@ Scope:
   used, approval requirement).
 - Authorized compatible override: a user may pick another adapter only from the
   eligible set; the override is recorded.
+- Egress: evaluate the topology's egress allowances with the merged policy engine
+  (`PolicyEngine.evaluate_egress_rules`), whose default minimum prefix (/24, /64) is
+  deliberately stricter than T04's authoring check (/8, /32); a denial must surface as an
+  explained resolver rejection, not an exception (T03 review nit 1).
 - **No silent fallback**: if any requirement has no eligible approved binding, the result
   is `NEEDS_AUTHORING` naming the unmet requirement; no plan is produced.
 
