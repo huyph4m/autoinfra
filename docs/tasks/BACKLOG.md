@@ -24,7 +24,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | pending |
-| T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | pending |
+| T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | in_progress |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | in_progress |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
@@ -32,7 +32,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
-| T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | in_progress |
+| T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 
 ---
 

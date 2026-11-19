@@ -936,7 +936,7 @@ def unsupported_operations(
 
     def check(element: str, operation: str, family: AdapterFamily) -> None:
         registered = bound.get(family)
-        if registered is None or registered.manifest.supports(operation):
+        if registered is not None and registered.manifest.supports(operation):
             return
         key = (element, operation, family)
         if key in seen:
@@ -947,7 +947,11 @@ def unsupported_operations(
                 element=element,
                 operation=operation,
                 family=family,
-                adapter=f"{registered.name}@{registered.version}",
+                adapter=(
+                    f"{registered.name}@{registered.version}"
+                    if registered is not None
+                    else "<unbound>"
+                ),
             )
         )
 
