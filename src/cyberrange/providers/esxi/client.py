@@ -8,7 +8,9 @@ snapshot / revert / remove, destroy it, create and remove the reservation's fold
 resource pool, create / remove a VLAN-tagged distributed port group with a security
 policy, create / remove a VDS port-mirroring session, read provider-truth inventory for
 reconciliation and ownership, and wait on a task. There is deliberately **no** operation
-that creates, reconfigures, or removes a distributed switch or its uplinks.
+that creates, removes, or structurally alters a distributed switch or its uplinks; the
+only reconfigure it performs on the switch is adding or removing a range-owned VSPAN
+mirror session, the one API vSphere offers for a port-mirroring session.
 
 Two implementations share the protocol:
 
@@ -151,9 +153,12 @@ class VSphereClient(Protocol):
         key: str,
         request_hash: str,
         attributes: Mapping[str, Any],
+        datastore: str | None = None,
+        cluster: str | None = None,
     ) -> ProviderResource:
-        """Clone ``template`` into the reservation's folder and resource pool, tagged with
-        the reservation and idempotency key **as part of the clone** (no untagged window).
+        """Clone ``template`` into the reservation's folder and resource pool, placed on
+        ``datastore`` (and ``cluster``) when the compiler chose them, tagged with the
+        reservation and idempotency key **as part of the clone** (no untagged window).
         Powered off."""
         ...
 
@@ -173,11 +178,17 @@ class VSphereClient(Protocol):
         attributes: Mapping[str, Any],
     ) -> ProviderResource: ...
 
-    def revert_vm(self, vm: ProviderResource, recorded: Mapping[str, Any]) -> ProviderResource: ...
+    def revert_vm(
+        self, vm: ProviderResource, snapshot: ProviderResource, recorded: Mapping[str, Any]
+    ) -> ProviderResource:
+        """Revert ``vm`` to the named ``snapshot`` (not merely the current one)."""
+        ...
 
-    def destroy(self, moid: str) -> None:
-        """Destroy an owned object by MoRef (VM, snapshot, folder, resource pool, port
-        group, NIC binding, or mirror session)."""
+    def destroy(self, resource: ProviderResource) -> None:
+        """Destroy one owned object, dispatched by ``resource.kind`` (VM powered off then
+        destroyed, snapshot removed without its children, port group or NIC binding
+        removed, mirror session's VSPAN entry removed from the VDS, folder/resource pool
+        destroyed). Refuses any shared, unowned kind (VDS, uplink port group, template)."""
         ...
 
     def set_state(self, moid: str, state: str) -> ProviderResource:
@@ -416,9 +427,17 @@ class FakeVSphereClient:
         return self._health_ok
 
     def vds_mutations(self) -> tuple[tuple[str, str], ...]:
-        """Recorded calls that would create, reconfigure or remove a VDS or its uplinks.
-        Always empty: the client exposes no such operation."""
+        """Recorded calls that would create, remove, or structurally alter the VDS itself
+        or its uplinks. Always empty: the client exposes no such operation. Adding or
+        removing a range-owned VSPAN mirror session is a scoped reconfigure of the switch
+        (the only API vSphere offers for a port-mirroring session); it is recorded under
+        ``mirror.*`` and is deliberately **not** counted here, because it never touches the
+        switch's structure or its uplinks."""
         return tuple(c for c in self.calls if "vds" in c[0] or "uplink" in c[0] or "switch" in c[0])
+
+    def mirror_sessions(self) -> tuple[tuple[str, str], ...]:
+        """Recorded scoped VSPAN session add/remove operations (range-owned)."""
+        return tuple(c for c in self.calls if c[0].startswith("mirror."))
 
     def plant_template(self, name: str) -> ProviderResource:
         """Seed an extra approved template (used as unowned site infrastructure)."""
@@ -503,6 +522,8 @@ class FakeVSphereClient:
         key: str,
         request_hash: str,
         attributes: Mapping[str, Any],
+        datastore: str | None = None,
+        cluster: str | None = None,
     ) -> ProviderResource:
         attrs = dict(attributes)
         attrs.update(
@@ -514,6 +535,10 @@ class FakeVSphereClient:
                 "references": sorted({resource_pool}),
             }
         )
+        if datastore is not None:
+            attrs["datastore"] = datastore
+        if cluster is not None:
+            attrs["cluster"] = cluster
         return self._add(
             "vm.clone",
             kind="vm",
@@ -567,28 +592,33 @@ class FakeVSphereClient:
             parent_id=vm.id,
         )
 
-    def revert_vm(self, vm: ProviderResource, recorded: Mapping[str, Any]) -> ProviderResource:
+    def revert_vm(
+        self, vm: ProviderResource, snapshot: ProviderResource, recorded: Mapping[str, Any]
+    ) -> ProviderResource:
         restored = dict(recorded)
         running = bool(restored.pop("running", vm.running))
         attrs = dict(vm.attributes)
         attrs.update(restored)
-        self.calls.append(("vm.revert", vm.id))
+        self.calls.append(("vm.revert", snapshot.id))
         return self._replace(vm.evolve(attributes=attrs, running=running))
 
     def set_state(self, moid: str, state: str) -> ProviderResource:
         resource = self._require(moid)
         return self._replace(resource.evolve(state=state))
 
-    def destroy(self, moid: str) -> None:
-        resource = self._require(moid)
-        if resource.kind not in OWNED_KINDS:
+    def destroy(self, resource: ProviderResource) -> None:
+        stored = self._require(resource.id)
+        if stored.kind not in OWNED_KINDS:
             raise InvariantViolationError(
                 "refusing to destroy shared infrastructure",
                 code="destroy_shared_object",
-                details={"moid": moid, "kind": resource.kind},
+                details={"moid": resource.id, "kind": stored.kind},
             )
-        self.calls.append((f"{resource.kind}.destroy", moid))
-        del self._store[moid]
+        # A mirror session is torn down as a scoped VSPAN remove on the VDS, recorded as a
+        # range-owned session operation (never a structural switch/uplink mutation).
+        op = "mirror.remove" if stored.kind == "mirror_session" else f"{stored.kind}.destroy"
+        self.calls.append((op, resource.id))
+        del self._store[resource.id]
 
     # -- network writes -------------------------------------------------------------
 

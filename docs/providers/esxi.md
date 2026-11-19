@@ -9,7 +9,30 @@ implement the T06 contract under provider name `esxi`:
   (the range-reset checkpoint), powers VMs on and off, and deletes them.
 - **`esxi-network`** — creates one VLAN-tagged distributed port group per topology
   segment on the inventory-named VDS, binds VM NICs to it, and sets up TAP mirrors. It
-  **never** creates, reconfigures, or removes a distributed switch or its uplinks.
+  **never creates, removes, or structurally alters the distributed switch itself or its
+  uplinks.** The one reconfigure it ever makes on the switch is adding or removing a
+  range-owned VSPAN port-mirroring session — the only API vSphere offers for a mirror —
+  which touches neither the switch's structure nor its uplinks.
+
+### Normalized operations supported, and the documented gaps
+
+The compute adapter supports `compute.vm.clone`, `compute.workload.{configure,snapshot,
+revert,power_on,power_cycle,power_off,delete}` and `compute.snapshot.delete`; the network
+adapter supports `network.{segment.create,segment.delete,port.bind,port.unbind,
+mirror.create,mirror.delete}`. Everything else in the normalized vocabulary is
+**deliberately not offered on ESXi** and is rejected fail-closed (`unsupported_operation`,
+no substitution):
+
+- `compute.vm.create` — there is no image path without a template (A1: clone from an
+  approved template).
+- `compute.container.create` — ESXi has no container primitive; a container node runs
+  inside a provisioned VM, which the compiler must model as a host VM.
+- `network.route.*`, `network.acl.*`, `network.nat.*` — these are L3-appliance concerns,
+  not distributed-port-group configuration.
+
+A compiled plan that still emits one of these for an ESXi site fails closed at execution;
+the compile-time check that would catch it earlier belongs to the compiler, not this
+provider.
 
 Standalone ESXi hosts and standard vSwitches are out of scope: on connect the client
 verifies it is talking to vCenter and that the configured VDS exists, and fails closed
@@ -34,6 +57,10 @@ without it.
   `template_locations`. Only templates found in an approved location can be cloned
   (`template_not_found` otherwise — fail closed, approved content only). Prepare each
   template powered off, with VMware Tools and the guest customization you need baked in.
+  **Template naming:** the compiler asks for a template by the image's `name:version`
+  (e.g. an image `ubuntu-22.04` version `22.04` is requested as `ubuntu-22.04:22.04`), and
+  the adapter looks the name up verbatim. Name the approved vCenter template exactly
+  `name:version`, matching the topology's `ImageRef`, or the clone is refused.
 - **A parent VM folder** (`range_folder`) and **parent resource pool**
   (`range_resource_pool`) under which each reservation's own folder
   (`cr-<reservation>`) and resource pool (`cr-<reservation>-pool`) are created.
@@ -93,6 +120,27 @@ CR_SECRET_SITES_LAB_EAST_VCENTER_SERVICE_ACCOUNT_PASSWORD=...        # never com
 `env_var_names(secret_ref)` returns the exact pair. Credentials never appear in a
 topology, plan, receipt, log line, or test; `VSphereCredentials` redacts its password in
 every `repr`/`str`.
+
+## Placement
+
+The compiler chooses a cluster and datastore from the site inventory (capacity and
+free-space accounting) and passes them to the clone as `hints` (`cluster`, `datastore`).
+The compute adapter validates them against the inventory — the cluster must exist, the
+datastore must exist and must be mounted by the chosen cluster — and refuses otherwise
+(`placement_rejected`, fail closed). The VM is then cloned onto that datastore and into the
+reservation's resource pool (under `range_resource_pool`), not the template's datastore.
+
+## Reconciliation
+
+`client.inventory()` returns provider truth for the whole site: the reservation's VMs and
+their snapshots, its folders and resource pools, its distributed port groups (by `cr-`
+prefix) and VSPAN mirror sessions, plus the shared, unowned objects (the VDS, its uplink
+port groups, the approved templates) projected to stable identity only. Ownership is read
+from the reservation custom attribute (VMs, folders, pools, port groups) or from the
+reservation packed into the snapshot / mirror-session description. Teardown dispatches by
+kind: a VM is powered off then destroyed, a snapshot removed (without its children), a port
+group destroyed, a NIC binding removed, and a mirror session removed by a scoped VSPAN
+reconfigure that touches only that session.
 
 ## Ownership and teardown
 

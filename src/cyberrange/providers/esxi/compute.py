@@ -7,6 +7,7 @@ part of the clone, so a retried create finds its own VM instead of cloning a sec
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from cyberrange.adapters import (
@@ -100,8 +101,42 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
 
     # -- handlers -------------------------------------------------------------------
 
+    def _placement(self, call: Call) -> tuple[str | None, str | None]:
+        """Validate the compiler's ``hints`` (``cluster``, ``datastore``) against the site
+        inventory and return them. Fails closed on an unknown cluster, an unknown
+        datastore, or a datastore not mounted by the chosen cluster (plan §7, amendment
+        A1: the clone is placed on the datastore chosen at placement)."""
+        hints = call.param("hints", {})
+        if not isinstance(hints, Mapping):
+            raise AdapterRejectedError("hints must be a map", code=ErrorCode.INVALID_PARAMETERS)
+        cluster = hints.get("cluster")
+        datastore = hints.get("datastore")
+        config = self.client.config
+        if cluster is not None and cluster not in {c.name for c in config.clusters}:
+            raise AdapterRejectedError(
+                "placement names a cluster that is not in the site inventory",
+                code=ErrorCode.PLACEMENT_REJECTED,
+                details={"cluster": cluster},
+            )
+        if datastore is not None:
+            store = next((d for d in config.datastores if d.name == datastore), None)
+            if store is None:
+                raise AdapterRejectedError(
+                    "placement names a datastore that is not in the site inventory",
+                    code=ErrorCode.PLACEMENT_REJECTED,
+                    details={"datastore": datastore},
+                )
+            if cluster is not None and cluster not in store.clusters:
+                raise AdapterRejectedError(
+                    "placement datastore is not mounted by the chosen cluster",
+                    code=ErrorCode.PLACEMENT_REJECTED,
+                    details={"datastore": datastore, "cluster": cluster},
+                )
+        return cluster, datastore
+
     def do_compute_vm_clone(self, call: Call) -> None:
         template = self._template(call)
+        cluster, datastore = self._placement(call)
         folder = self._ensure_folder(call)
         pool = self._ensure_pool(call)
         attrs: dict[str, Any] = {**self._sizing(call), "power": "off"}
@@ -125,6 +160,8 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
                 key=call.key,
                 request_hash=call.request.payload_hash(),
                 attributes=attrs,
+                datastore=datastore,
+                cluster=cluster,
             ),
         )
 
@@ -172,7 +209,7 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
         name = f"{vm.name}@{call.typed_param('snapshot', str)}"
         snap = self.resolve(call, ("snapshot",), name=name)
         recorded = dict(snap.attributes["recorded"])
-        self.update(call, vm, lambda: self.client.revert_vm(vm, recorded))
+        self.update(call, vm, lambda: self.client.revert_vm(vm, snap, recorded))
         call.outputs["reverted_to"] = snap.id
 
     def do_compute_snapshot_delete(self, call: Call) -> None:

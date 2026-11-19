@@ -303,7 +303,7 @@ class EsxiAdapter(Adapter):
             if inject and position == fail_at:
                 call.flags[_FAULT_USED] = True
                 raise _cleanup_failed(tuple(r.id for r in order[position:]))
-            self.client.destroy(res.id)
+            self.client.destroy(res)
             call.record_released(res)
 
     # -- universal handlers ---------------------------------------------------------

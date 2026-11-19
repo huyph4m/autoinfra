@@ -22,9 +22,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from cyberrange.adapters import AdapterFailedError, AdapterTimeoutError, ErrorCode, ProviderResource
-from cyberrange.domain import NotFoundError
+from cyberrange.domain import InvariantViolationError, NotFoundError
 from cyberrange.inventory import EsxiSiteConfig
 from cyberrange.providers.esxi.client import (
+    OWNED_KINDS,
     PROVIDER,
     AboutInfo,
     VSphereConnectionError,
@@ -36,6 +37,22 @@ from cyberrange.providers.esxi.credentials import resolve_vcenter_credentials
 FIELD_RESERVATION = "cr.reservation"
 FIELD_KEY = "cr.idempotency_key"
 FIELD_REQUEST_HASH = "cr.request_hash"
+
+_TAG_SEP = "|"
+
+
+def _encode_tag(reservation_id: str, key: str) -> str:
+    """Pack the reservation id and idempotency key into the description of an object that
+    cannot hold a custom attribute (a snapshot, a VSPAN session). Both are identifiers,
+    never secrets."""
+    return f"{reservation_id}{_TAG_SEP}{key}"
+
+
+def _decode_tag(description: str | None) -> tuple[str | None, str | None]:
+    if not description or _TAG_SEP not in description:
+        return None, None
+    reservation_id, key = description.split(_TAG_SEP, 1)
+    return (reservation_id or None), (key or None)
 
 
 def _vim() -> Any:
@@ -85,6 +102,7 @@ class PyVmomiClient:
         self._site = site
         self._env = env if env is not None else os.environ
         self._bound: _Bound | None = None
+        self._si: Any = None  # the ServiceInstance; kept only to end the session cleanly
 
     # -- identity -------------------------------------------------------------------
 
@@ -115,6 +133,7 @@ class PyVmomiClient:
         return self._bind(service_instance)
 
     def _bind(self, si: Any) -> AboutInfo:
+        self._si = si
         content = si.content
         raw = content.about
         about = AboutInfo(api_type=raw.apiType, version=raw.version, instance_uuid=raw.instanceUuid)
@@ -152,13 +171,14 @@ class PyVmomiClient:
         return self._require_bound().about
 
     def disconnect(self) -> None:
-        bound = self._bound
+        si = self._si
         self._bound = None
-        if bound is not None:
+        self._si = None
+        if si is not None:
             try:
                 from pyVim.connect import Disconnect
 
-                Disconnect(bound.content)
+                Disconnect(si)  # the ServiceInstance, not its content
             except Exception:  # best-effort teardown of the session
                 pass
 
@@ -223,6 +243,34 @@ class PyVmomiClient:
     # -- reads ----------------------------------------------------------------------
 
     def inventory(self, reservation_id: str | None = None) -> tuple[ProviderResource, ...]:
+        """Every object the adapters manage at this site (owned by any reservation or by
+        none), as provider truth for reconciliation and ownership.
+
+        Reservation objects: VMs under the range folder and their snapshots; the
+        reservation folders and resource pools; the distributed port groups on the VDS (by
+        ``cr-`` name prefix) and the VSPAN mirror sessions. Shared/unowned objects (the
+        VDS, its uplink port groups, the approved templates) are projected to stable
+        identity only, per the T06 R3-1 rule. Ownership is read the same way as the fake:
+        a reservation custom attribute, or the reservation packed into a snapshot/session
+        description.
+        """
+        rows = [
+            *self._vm_and_snapshot_rows(),
+            *self._scaffold_rows(),
+            *self._portgroup_rows(),
+            *self._mirror_rows(),
+            *self._shared_rows(),
+        ]
+        if reservation_id is not None:
+            rows = [r for r in rows if r.reservation_id == reservation_id]
+        return tuple(sorted(rows, key=lambda r: r.id))
+
+    def _row(self, **fields: Any) -> ProviderResource:
+        base = {"provider": PROVIDER, "site": self._site}
+        base.update(fields)
+        return ProviderResource.parse(base)
+
+    def _vm_and_snapshot_rows(self) -> list[ProviderResource]:
         bound = self._require_bound()
         vim = _vim()
         rows: list[ProviderResource] = []
@@ -232,26 +280,142 @@ class PyVmomiClient:
         try:
             for vm in view.view:
                 owner = self._custom_field(vm, FIELD_RESERVATION)
-                if reservation_id is not None and owner != reservation_id:
-                    continue
+                if owner is None:
+                    continue  # an untagged VM in the range folder is not ours
                 rows.append(
-                    ProviderResource.parse(
-                        {
-                            "id": vm._moId,
-                            "kind": "vm",
-                            "name": vm.name,
-                            "provider": PROVIDER,
-                            "site": self._site,
-                            "reservation_id": owner,
-                            "idempotency_key": self._custom_field(vm, FIELD_KEY),
-                            "running": vm.runtime.powerState == "poweredOn",
-                            "attributes": {"annotation": owner} if owner else {},
-                        }
+                    self._row(
+                        id=vm._moId,
+                        kind="vm",
+                        name=vm.name,
+                        reservation_id=owner,
+                        idempotency_key=self._custom_field(vm, FIELD_KEY),
+                        running=vm.runtime.powerState == "poweredOn",
+                        attributes={"annotation": owner},
                     )
                 )
+                rows.extend(self._snapshot_rows(vm, owner))
         finally:
             view.Destroy()
-        return tuple(sorted(rows, key=lambda r: r.id))
+        return rows
+
+    def _snapshot_rows(self, vm: Any, owner: str) -> list[ProviderResource]:
+        rows: list[ProviderResource] = []
+        snapshot_info = getattr(vm, "snapshot", None)
+        if snapshot_info is None:
+            return rows
+        stack = list(snapshot_info.rootSnapshotList or [])
+        while stack:
+            node = stack.pop()
+            _res, key = _decode_tag(getattr(node, "description", None))
+            rows.append(
+                self._row(
+                    id=node.snapshot._moId,
+                    kind="snapshot",
+                    name=node.name,
+                    reservation_id=owner,
+                    idempotency_key=key,
+                    parent_id=vm._moId,
+                    attributes={"references": [vm._moId]},
+                )
+            )
+            stack.extend(node.childSnapshotList or [])
+        return rows
+
+    def _scaffold_rows(self) -> list[ProviderResource]:
+        bound = self._require_bound()
+        vim = _vim()
+        rows: list[ProviderResource] = []
+        for container, kind, vim_type in (
+            (bound.range_folder, "folder", vim.Folder),
+            (bound.range_pool, "resource_pool", vim.ResourcePool),
+        ):
+            view = bound.content.viewManager.CreateContainerView(container, [vim_type], True)
+            try:
+                for obj in view.view:
+                    owner = self._custom_field(obj, FIELD_RESERVATION)
+                    if owner is None:
+                        continue  # the parent range folder/pool itself is unowned scaffolding
+                    rows.append(
+                        self._row(
+                            id=obj._moId,
+                            kind=kind,
+                            name=obj.name,
+                            reservation_id=owner,
+                            idempotency_key=self._custom_field(obj, FIELD_KEY),
+                            attributes={"annotation": owner},
+                        )
+                    )
+            finally:
+                view.Destroy()
+        return rows
+
+    def _portgroup_rows(self) -> list[ProviderResource]:
+        bound = self._require_bound()
+        rows: list[ProviderResource] = []
+        for pg in bound.dvs.portgroup or []:
+            if not pg.name.startswith("cr-"):
+                continue  # not a range-created port group
+            owner = self._custom_field(pg, FIELD_RESERVATION)
+            rows.append(
+                self._row(
+                    id=pg._moId,
+                    kind="portgroup",
+                    name=pg.name,
+                    reservation_id=owner,
+                    idempotency_key=self._custom_field(pg, FIELD_KEY),
+                    attributes={
+                        "annotation": owner,
+                        "vds": self._config.distributed_switch.name,
+                    }
+                    if owner
+                    else {"vds": self._config.distributed_switch.name},
+                )
+            )
+        return rows
+
+    def _mirror_rows(self) -> list[ProviderResource]:
+        bound = self._require_bound()
+        rows: list[ProviderResource] = []
+        for session in bound.dvs.config.vspanSession or []:
+            owner, key = _decode_tag(getattr(session, "description", None))
+            rows.append(
+                self._row(
+                    id=f"vspan-{session.key}",
+                    kind="mirror_session",
+                    name=session.name,
+                    reservation_id=owner,
+                    idempotency_key=key,
+                    attributes={"annotation": owner} if owner else {},
+                )
+            )
+        return rows
+
+    def _shared_rows(self) -> list[ProviderResource]:
+        bound = self._require_bound()
+        rows: list[ProviderResource] = [
+            self._row(id=bound.dvs._moId, kind="vds", name=bound.dvs.name)
+        ]
+        for uplink in bound.dvs.config.uplinkPortgroup or []:
+            rows.append(self._row(id=uplink._moId, kind="uplink_portgroup", name=uplink.name))
+        for location in self._config.template_locations:
+            folder = self._find_by_path(bound.content, location.folder)
+            if folder is None:
+                continue
+            rows.extend(self._template_rows_in(folder))
+        return rows
+
+    def _template_rows_in(self, folder: Any) -> list[ProviderResource]:
+        bound = self._require_bound()
+        vim = _vim()
+        rows: list[ProviderResource] = []
+        view = bound.content.viewManager.CreateContainerView(folder, [vim.VirtualMachine], True)
+        try:
+            for vm in view.view:
+                if vm.config and vm.config.template:
+                    rows.append(self._row(id=vm._moId, kind="template", name=vm.name))
+        finally:
+            view.Destroy()
+        return rows
 
     def _custom_field(self, entity: Any, key: str) -> str | None:
         content = self._require_bound().content
@@ -322,11 +486,15 @@ class PyVmomiClient:
         key: str,
         request_hash: str,
         attributes: Mapping[str, Any],
+        datastore: str | None = None,
+        cluster: str | None = None,
     ) -> ProviderResource:
         self._require_bound()
         vim = _vim()
         template_mo = self._object_by_moid(template.id, vim.VirtualMachine)
         relocate = vim.vm.RelocateSpec(pool=self._object_by_moid(resource_pool, vim.ResourcePool))
+        if datastore is not None:
+            relocate.datastore = self._find_datastore(datastore)
         config = vim.vm.ConfigSpec(annotation=reservation_id)
         cpu = attributes.get("cpu")
         if cpu is not None:
@@ -339,6 +507,16 @@ class PyVmomiClient:
         task = template_mo.CloneVM_Task(folder=folder_mo, name=name, spec=spec)
         vm = self.wait_for_task(task, None)
         self._set_tags(vm, reservation_id=reservation_id, key=key, request_hash=request_hash)
+        vm_attrs: dict[str, Any] = {
+            "annotation": reservation_id,
+            "request_hash": request_hash,
+            "resource_pool": resource_pool,
+            "references": [resource_pool],
+        }
+        if datastore is not None:
+            vm_attrs["datastore"] = datastore
+        if cluster is not None:
+            vm_attrs["cluster"] = cluster
         return ProviderResource.parse(
             {
                 "id": vm._moId,
@@ -350,13 +528,24 @@ class PyVmomiClient:
                 "tenant": tenant,
                 "idempotency_key": key,
                 "parent_id": folder,
-                "attributes": {
-                    "annotation": reservation_id,
-                    "request_hash": request_hash,
-                    "resource_pool": resource_pool,
-                    "references": [resource_pool],
-                },
+                "attributes": vm_attrs,
             }
+        )
+
+    def _find_datastore(self, name: str) -> Any:
+        vim = _vim()
+        bound = self._require_bound()
+        view = bound.content.viewManager.CreateContainerView(
+            bound.content.rootFolder, [vim.Datastore], True
+        )
+        try:
+            for datastore in view.view:
+                if datastore.name == name:
+                    return datastore
+        finally:
+            view.Destroy()
+        raise NotFoundError(
+            f"datastore {name!r} not found", code="datastore_not_found", details={"datastore": name}
         )
 
     def create_portgroup(
@@ -409,12 +598,99 @@ class PyVmomiClient:
             }
         )
 
-    def destroy(self, moid: str) -> None:
+    def destroy(self, resource: ProviderResource) -> None:
+        """Remove one owned object, dispatched by kind. Refuses any shared, unowned kind."""
         self._require_bound()
         vim = _vim()
-        obj = self._object_by_moid(moid, vim.ManagedEntity)
-        task = obj.Destroy_Task()
-        self.wait_for_task(task, None)
+        kind = resource.kind
+        if kind not in OWNED_KINDS:
+            raise InvariantViolationError(
+                "refusing to destroy shared infrastructure",
+                code="destroy_shared_object",
+                details={"moid": resource.id, "kind": kind},
+            )
+        if kind == "vm":
+            vm = self._lookup(resource.id, vim.VirtualMachine)
+            if vm.runtime.powerState == "poweredOn":
+                self.wait_for_task(vm.PowerOffVM_Task(), None)
+            self.wait_for_task(vm.Destroy_Task(), None)
+        elif kind == "snapshot":
+            snapshot = self._snapshot_mo(resource)
+            self.wait_for_task(snapshot.RemoveSnapshot_Task(removeChildren=False), None)
+        elif kind == "portgroup":
+            pg = self._lookup(resource.id, vim.dvs.DistributedVirtualPortgroup)
+            self.wait_for_task(pg.Destroy_Task(), None)
+        elif kind == "port_binding":
+            self._remove_nic(resource)
+        elif kind == "mirror_session":
+            self._remove_vspan(resource)
+        else:  # folder, resource_pool
+            vim_type = vim.Folder if kind == "folder" else vim.ResourcePool
+            obj = self._lookup(resource.id, vim_type)
+            self.wait_for_task(obj.Destroy_Task(), None)
+
+    def _snapshot_mo(self, resource: ProviderResource) -> Any:
+        """The VM snapshot managed object named ``resource.name`` under its parent VM."""
+        vim = _vim()
+        vm = self._lookup(resource.parent_id, vim.VirtualMachine)
+        snapshot = self._find_snapshot(vm, resource.name)
+        if snapshot is None:
+            raise NotFoundError("snapshot not found", code="managed_object_not_found")
+        return snapshot
+
+    def _find_snapshot(self, vm: Any, name: str) -> Any:
+        info = getattr(vm, "snapshot", None)
+        if info is None:
+            return None
+        stack = list(info.rootSnapshotList or [])
+        while stack:
+            node = stack.pop()
+            if node.name == name:
+                return node.snapshot
+            stack.extend(node.childSnapshotList or [])
+        return None
+
+    def _remove_nic(self, resource: ProviderResource) -> None:
+        """Detach the NIC a port binding added, by removing the matching device."""
+        vim = _vim()
+        vm = self._lookup(resource.parent_id, vim.VirtualMachine)
+        portgroup = resource.attributes.get("portgroup")
+        device = None
+        for dev in vm.config.hardware.device:
+            backing = getattr(dev, "backing", None)
+            port = getattr(backing, "port", None)
+            if port is not None and port.portgroupKey == portgroup:
+                device = dev
+                break
+        if device is None:
+            return  # already detached (idempotent)
+        change = vim.vm.device.VirtualDeviceSpec(
+            operation=vim.vm.device.VirtualDeviceSpec.Operation.remove, device=device
+        )
+        self.wait_for_task(vm.ReconfigVM_Task(spec=vim.vm.ConfigSpec(deviceChange=[change])), None)
+
+    def _remove_vspan(self, resource: ProviderResource) -> None:
+        """Remove only this reservation's VSPAN session from the VDS, by key, leaving the
+        switch and every other session untouched."""
+        bound = self._require_bound()
+        vim = _vim()
+        session = next(
+            (s for s in (bound.dvs.config.vspanSession or []) if s.name == resource.name), None
+        )
+        if session is None:
+            return  # already gone (idempotent)
+        spec = vim.dvs.VmwareDistributedVirtualSwitch.ConfigSpec(
+            configVersion=bound.dvs.config.configVersion,
+            vspanConfigSpec=[
+                vim.dvs.VmwareDistributedVirtualSwitch.VspanConfigSpec(
+                    operation=vim.ConfigSpecOperation.remove,
+                    vspanSession=vim.dvs.VmwareDistributedVirtualSwitch.VspanSession(
+                        key=session.key
+                    ),
+                )
+            ],
+        )
+        self.wait_for_task(bound.dvs.ReconfigureDvs_Task(spec=spec), None)
 
     def _object_by_moid(self, moid: str, kind: Any) -> Any:
         return self._lookup(moid, kind)
@@ -515,7 +791,10 @@ class PyVmomiClient:
         vm_mo = self._lookup(vm.id, vim.VirtualMachine)
         snap = self.wait_for_task(
             vm_mo.CreateSnapshot_Task(
-                name=name, description=reservation_id, memory=False, quiesce=False
+                name=name,
+                description=_encode_tag(reservation_id, key),
+                memory=False,
+                quiesce=False,
             ),
             None,
         )
@@ -538,11 +817,18 @@ class PyVmomiClient:
             }
         )
 
-    def revert_vm(self, vm: ProviderResource, recorded: Mapping[str, Any]) -> ProviderResource:
+    def revert_vm(
+        self, vm: ProviderResource, snapshot: ProviderResource, recorded: Mapping[str, Any]
+    ) -> ProviderResource:
         vim = _vim()
         vm_mo = self._lookup(vm.id, vim.VirtualMachine)
-        snapshot = vm_mo.snapshot.currentSnapshot
-        self.wait_for_task(snapshot.RevertToSnapshot_Task(), None)
+        snapshot_mo = self._find_snapshot(vm_mo, snapshot.name)
+        if snapshot_mo is None:
+            raise NotFoundError(
+                f"snapshot {snapshot.name!r} not found on the VM",
+                code="managed_object_not_found",
+            )
+        self.wait_for_task(snapshot_mo.RevertToSnapshot_Task(), None)
         return self._read_vm(vm_mo)
 
     def set_state(self, moid: str, state: str) -> ProviderResource:
@@ -612,6 +898,7 @@ class PyVmomiClient:
         vim = _vim()
         session = vim.dvs.VmwareDistributedVirtualSwitch.VspanSession(
             name=name,
+            description=_encode_tag(reservation_id, key),
             enabled=True,
             mirroredPacketLength=None,
         )
