@@ -1,0 +1,574 @@
+"""Range lifecycle service (task T13; plan §4.3 steps 5-6, §10.1 steps 5-7, §9).
+
+``RangeLifecycleService`` drives one range through :class:`~cyberrange.domain.RangeState`
+using the durable :class:`~cyberrange.workflow.WorkflowEngine` for the side effects:
+
+* **provision** - Draft -> ... -> Provisioning (run the plan) -> Configuring ->
+  ReadinessVerification (the :class:`~cyberrange.workflow.ReadinessGate`) -> Active, and
+  records a reset checkpoint. A failed plan leaves the range non-Active (Invalid), rolled
+  back or halted with operator actions by the engine. A failed readiness check leaves the
+  range Invalid - inaccessible, no access granted, evidence and audit kept (acceptance 7).
+* **reset** - Active -> Configuring, revert every workload to its checkpoint snapshot,
+  re-verify readiness, -> Active.
+* **expiry** - :meth:`expire_due` runs ``ReservationService.expire_due`` (T05 only expires
+  on call) and tears down every range whose reservation just expired: Active -> Expiring
+  -> Teardown -> Archived.
+* **teardown** - current -> Teardown, run the compiled reverse plan, revoke access, release
+  the reservation (freeing IP/VLAN/VRF/DNS), -> Archived. Access is revoked before the
+  reservation frees addresses (safety invariant 7); teardown touches only resources the
+  plan recorded for the reservation (invariant 3). A teardown that cannot finish stays in
+  Teardown with explicit operator actions - never a silent leftover.
+* **reconcile** - compare provider truth with recorded receipts and report orphans/missing
+  without deleting anything (:class:`~cyberrange.workflow.Reconciler`).
+
+Caller-supplied ``actor`` and ``reason`` strings are screened before any committed state
+change (:mod:`cyberrange.workflow.screening`), and every state change emits an audit event
+on the reservation's correlation ID.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Protocol, runtime_checkable
+
+from cyberrange.adapters import AdapterRegistry, WorkloadContext
+from cyberrange.adapters.contract import Adapter
+from cyberrange.compiler import ExecutionPlan
+from cyberrange.domain import (
+    RANGE_LIFECYCLE,
+    AdapterFamily,
+    AuditEvent,
+    AuditOutcome,
+    AuditSink,
+    Clock,
+    IdFactory,
+    IdPrefix,
+    RangeState,
+    StateMachine,
+    derive_key,
+)
+from cyberrange.inventory import AllocationService, ReservationService, ReservationState
+from cyberrange.workflow.engine import DEFAULT_CONTEXT_TTL, WorkflowEngine
+from cyberrange.workflow.errors import WorkflowNotFoundError, WorkflowStateError
+from cyberrange.workflow.model import (
+    Checkpoint,
+    RangeRecord,
+    WorkflowRecord,
+    WorkflowStatus,
+)
+from cyberrange.workflow.readiness import ReadinessGate, ReadinessResult
+from cyberrange.workflow.reconcile import Reconciler, ReconciliationReport
+from cyberrange.workflow.screening import screen_actor, screen_reason
+from cyberrange.workflow.store import WorkflowStore
+
+RESET_SNAPSHOT = "ready"
+"""The snapshot name the compiler's bootstrap step records and reset reverts to."""
+
+_PROVISION_CHAIN = (
+    RangeState.DRAFT,
+    RangeState.VALIDATING,
+    RangeState.WAITING_FOR_APPROVAL,
+    RangeState.SCHEDULED,
+    RangeState.PROVISIONING,
+    RangeState.CONFIGURING,
+    RangeState.READINESS_VERIFICATION,
+    RangeState.ACTIVE,
+)
+"""The linear states a healthy provisioning walks, in order (plan §4.3)."""
+
+
+@runtime_checkable
+class AccessRevoker(Protocol):
+    """Pluggable access revocation, invoked at teardown before addresses are released.
+
+    The MVP compiles no ``access.*`` steps (the access adapter is T08), so access
+    revocation is modelled through this hook plus whatever ``access.*`` steps a future plan
+    carries. It runs before the reservation is released, honouring "revoke access before
+    releasing addresses" (safety invariant 7)."""
+
+    def revoke(self, *, reservation_id: str, correlation_id: str, actor: str) -> Sequence[str]:
+        """Revoke every access grant for the reservation; return the revoked grant IDs."""
+        ...
+
+
+@dataclass(frozen=True)
+class ProvisionResult:
+    """What a provisioning attempt produced."""
+
+    range: RangeRecord
+    workflow: WorkflowRecord
+    readiness: ReadinessResult | None
+    state: RangeState
+
+
+@dataclass(frozen=True)
+class TeardownResult:
+    """What a teardown attempt produced."""
+
+    range: RangeRecord
+    workflow: WorkflowRecord
+    state: RangeState
+    reservation_released: bool
+    reconciliation: ReconciliationReport
+
+
+class RangeLifecycleService:
+    """Drives ranges through their lifecycle on top of the workflow engine."""
+
+    def __init__(
+        self,
+        *,
+        store: WorkflowStore,
+        engine: WorkflowEngine,
+        registry: AdapterRegistry,
+        reservations: ReservationService,
+        allocations: AllocationService,
+        clock: Clock,
+        ids: IdFactory,
+        audit: AuditSink,
+        readiness_gate: ReadinessGate | None = None,
+        access_revoker: AccessRevoker | None = None,
+        context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
+    ) -> None:
+        self._store = store
+        self._engine = engine
+        self._registry = registry
+        self._reservations = reservations
+        self._allocations = allocations
+        self._clock = clock
+        self._ids = ids
+        self._audit = audit
+        self._gate = readiness_gate if readiness_gate is not None else ReadinessGate()
+        self._access = access_revoker
+        self._ttl = context_ttl
+
+    # -- provision ------------------------------------------------------------------
+
+    def provision(
+        self, plan: ExecutionPlan, *, actor: str, idempotency_key: str | None = None
+    ) -> ProvisionResult:
+        """Provision a range from a compiled plan and verify readiness.
+
+        Re-entrant: a second call for the same reservation returns the existing workflow,
+        creates no new resources, and advances the range only as far as it has not already
+        gone (safety invariant 4; acceptance 4). A range that already failed stays failed."""
+        actor = screen_actor(actor)
+        record = self._range_for(plan)
+        machine = self._restore(record.id)
+        workflow = self._engine.create_provision(
+            plan, actor=actor, range_id=record.id, idempotency_key=idempotency_key
+        )
+        record = self._bind_workflow(record, provision=workflow.id)
+        if machine.state not in _PROVISION_CHAIN:  # already failed (Invalid); stay there
+            return ProvisionResult(record, workflow, None, machine.state)
+
+        machine = self._advance(machine, record, RangeState.PROVISIONING, actor=actor)
+        workflow = self._engine.run(workflow.id)
+
+        if workflow.status is not WorkflowStatus.SUCCEEDED:
+            state = self._to(
+                machine,
+                record,
+                RangeState.INVALID,
+                actor=actor,
+                reason=f"provisioning {workflow.status.value}",
+            ).state
+            if workflow.status is WorkflowStatus.COMPENSATED:
+                self._release_reservation(record, actor=actor, reason="provisioning rolled back")
+            return ProvisionResult(record, workflow, None, state)
+
+        machine = self._advance(machine, record, RangeState.READINESS_VERIFICATION, actor=actor)
+        readiness = self._verify_readiness(plan, record)
+        if not readiness.passed:
+            failed = ", ".join(c.name for c in readiness.failures)
+            state = self._to(
+                machine,
+                record,
+                RangeState.INVALID,
+                actor=actor,
+                reason=f"readiness failed: {failed}",
+            ).state
+            self._emit(record, "range.readiness", AuditOutcome.FAILURE, {"failed_checks": failed})
+            return ProvisionResult(record, workflow, readiness, state)
+
+        if record.checkpoint is None:
+            record = self._record_checkpoint(plan, record)
+        state = self._advance(machine, record, RangeState.ACTIVE, actor=actor).state
+        self._emit(
+            record, "range.readiness", AuditOutcome.SUCCESS, {"checks": len(readiness.checks)}
+        )
+        return ProvisionResult(record, workflow, readiness, state)
+
+    # -- reset ----------------------------------------------------------------------
+
+    def reset(self, range_id: str, *, actor: str) -> RangeRecord:
+        """Revert every workload to the reset checkpoint and re-verify readiness."""
+        actor = screen_actor(actor)
+        record = self._require_range(range_id)
+        machine = self._restore(range_id)
+        if machine.state is not RangeState.ACTIVE:
+            raise WorkflowStateError(
+                f"range {range_id} is {machine.state.value}, not active; cannot reset",
+                code="range_not_active",
+                details={"range_id": range_id, "state": machine.state.value},
+            )
+        if record.checkpoint is None:
+            raise WorkflowStateError(
+                f"range {range_id} has no reset checkpoint", code="no_checkpoint"
+            )
+        plan = self._plan_of(record)
+        adapters = self._resolve(plan)
+        compute = adapters[AdapterFamily.COMPUTE]
+        machine = self._to(
+            machine, record, RangeState.CONFIGURING, actor=actor, reason="reset to checkpoint"
+        )
+        context = self._context(record, compute)
+        seq = len(machine.history)
+        for workload in record.checkpoint.workloads:
+            key = derive_key("reset", record.reservation_id, str(seq), workload)
+            compute.revert(context, key, workload, snapshot=record.checkpoint.snapshot)
+        machine = self._to(
+            machine,
+            record,
+            RangeState.READINESS_VERIFICATION,
+            actor=actor,
+            reason="verifying readiness after reset",
+        )
+        readiness = self._verify_readiness(plan, record)
+        if not readiness.passed:
+            self._to(
+                machine,
+                record,
+                RangeState.INVALID,
+                actor=actor,
+                reason="readiness failed after reset",
+            )
+            return self._require_range(range_id)
+        self._to(machine, record, RangeState.ACTIVE, actor=actor, reason="ready after reset")
+        return self._require_range(range_id)
+
+    # -- expiry ---------------------------------------------------------------------
+
+    def expire_due(
+        self, *, actor: str = "system", reason: str = "reservation expired"
+    ) -> tuple[TeardownResult, ...]:
+        """Expire due reservations (T05) and tear down every range they belonged to."""
+        actor = screen_actor(actor)
+        reason = screen_reason(reason)
+        expired = {r.id for r in self._reservations.expire_due(actor=actor)}
+        results: list[TeardownResult] = []
+        for record in self._store.list_ranges():
+            if record.reservation_id not in expired:
+                continue
+            machine = self._restore(record.id)
+            if machine.state in RANGE_LIFECYCLE.terminal or machine.state is RangeState.TEARDOWN:
+                continue
+            if machine.state is RangeState.ACTIVE:
+                machine = self._to(
+                    machine, record, RangeState.EXPIRING, actor=actor, reason="window ended"
+                )
+            results.append(self._teardown(record, machine, actor=actor, reason=reason))
+        return tuple(results)
+
+    # -- teardown -------------------------------------------------------------------
+
+    def teardown(self, range_id: str, *, actor: str, reason: str = "closeout") -> TeardownResult:
+        """Tear a range down with the compiled reverse plan and release its reservation."""
+        actor = screen_actor(actor)
+        reason = screen_reason(reason)
+        record = self._require_range(range_id)
+        machine = self._restore(range_id)
+        return self._teardown(record, machine, actor=actor, reason=reason)
+
+    def _teardown(
+        self, record: RangeRecord, machine: StateMachine[RangeState], *, actor: str, reason: str
+    ) -> TeardownResult:
+        if machine.state is not RangeState.TEARDOWN:
+            machine = self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
+        plan = self._plan_of(record)
+        workflow = self._engine.create_teardown(plan, actor=actor, range_id=record.id)
+        record = self._bind_workflow(record, teardown=workflow.id)
+        workflow = self._engine.run(workflow.id)
+
+        # Revoke access before the reservation frees addresses (safety invariant 7).
+        self._revoke_access(record, actor=actor)
+
+        released = False
+        if workflow.status is WorkflowStatus.SUCCEEDED:
+            released = self._release_reservation(record, actor=actor, reason=reason)
+            self._to(machine, record, RangeState.ARCHIVED, actor=actor, reason="torn down")
+        else:
+            self._emit(
+                record,
+                "range.teardown",
+                AuditOutcome.FAILURE,
+                {
+                    "workflow": workflow.id,
+                    "status": workflow.status.value,
+                    "residual_resource_ids": list(workflow.residual_resource_ids),
+                    "operator_actions": [a.detail for a in workflow.operator_actions],
+                },
+            )
+        reconciliation = self.reconcile(record.id)
+        return TeardownResult(
+            range=self._require_range(record.id),
+            workflow=workflow,
+            state=self._restore(record.id).state,
+            reservation_released=released,
+            reconciliation=reconciliation,
+        )
+
+    # -- reconcile ------------------------------------------------------------------
+
+    def reconcile(self, range_id: str) -> ReconciliationReport:
+        """Reconcile provider truth for a range against its recorded receipts (report only)."""
+        record = self._require_range(range_id)
+        plan = self._plan_of(record)
+        reconciler = Reconciler(site=record.site, adapters=self._resolve(plan))
+        report = reconciler.reconcile_reservation(record.reservation_id, self._recorded(record))
+        self._emit(
+            record,
+            "range.reconcile",
+            AuditOutcome.SUCCESS if report.clean else AuditOutcome.FAILURE,
+            {
+                "orphans": [f.resource_id for f in report.orphans],
+                "missing": [f.resource_id for f in report.missing],
+                "matched": len(report.matched),
+            },
+        )
+        return report
+
+    def reconcile_site(self, site: str) -> ReconciliationReport:
+        """Reconcile a whole site: orphans are resources owned by reservations the control
+        plane no longer tracks, or owned but unrecorded. Never deletes anything."""
+        ranges = [r for r in self._store.list_ranges() if r.site == site]
+        if not ranges:
+            raise WorkflowStateError(
+                f"no ranges known at site {site!r}", code="unknown_site", details={"site": site}
+            )
+        adapters = self._resolve(self._plan_of(ranges[0]))
+        active: set[str] = set()
+        recorded: dict[str, list[str]] = {}
+        for record in ranges:
+            held = self._reservations.get(record.reservation_id)
+            if held.state is ReservationState.HELD:
+                active.add(record.reservation_id)
+            recorded[record.reservation_id] = list(self._recorded(record))
+        reconciler = Reconciler(site=site, adapters=adapters)
+        return reconciler.reconcile_site(
+            active_reservation_ids=active, recorded_by_reservation=recorded
+        )
+
+    # -- reads ----------------------------------------------------------------------
+
+    def range_state(self, range_id: str) -> RangeState:
+        return self._restore(range_id).state
+
+    def get_range(self, range_id: str) -> RangeRecord:
+        return self._require_range(range_id)
+
+    # -- internals ------------------------------------------------------------------
+
+    def _range_for(self, plan: ExecutionPlan) -> RangeRecord:
+        """The range for a plan's reservation, creating it on first provision."""
+        for record in self._store.list_ranges():
+            if record.reservation_id == plan.reservation_id:
+                return record
+        now = self._clock.now()
+        record = RangeRecord(
+            id=self._ids.new_id(IdPrefix.RANGE),
+            tenant=plan.tenant,
+            site=plan.site,
+            plan_id=plan.id,
+            reservation_id=plan.reservation_id,
+            correlation_id=plan.correlation_id,
+            created_at=now,
+            updated_at=now,
+        )
+        self._store.create_range(record)
+        self._emit(record, "range.create", AuditOutcome.SUCCESS, {"plan_id": plan.id})
+        return record
+
+    def _verify_readiness(self, plan: ExecutionPlan, record: RangeRecord) -> ReadinessResult:
+        return self._gate.evaluate(
+            adapters=self._resolve(plan),
+            connectivity=plan.connectivity,
+            reservation_id=record.reservation_id,
+        )
+
+    def _record_checkpoint(self, plan: ExecutionPlan, record: RangeRecord) -> RangeRecord:
+        adapters = self._resolve(plan)
+        workloads = (
+            sorted(
+                r.name
+                for r in adapters[AdapterFamily.COMPUTE].provider_inventory(record.reservation_id)
+                if r.kind in {"vm", "container"}
+            )
+            if AdapterFamily.COMPUTE in adapters
+            else []
+        )
+        checkpoint = Checkpoint(
+            id=self._ids.new_id(IdPrefix.CHECKPOINT),
+            snapshot=RESET_SNAPSHOT,
+            workloads=tuple(workloads),
+            created_at=self._clock.now(),
+        )
+        record = record.evolve(checkpoint=checkpoint, updated_at=self._clock.now())
+        self._store.update_range(record)
+        return record
+
+    def _revoke_access(self, record: RangeRecord, *, actor: str) -> None:
+        if self._access is None:
+            return
+        revoked = self._access.revoke(
+            reservation_id=record.reservation_id,
+            correlation_id=record.correlation_id,
+            actor=actor,
+        )
+        self._emit(record, "range.access.revoke", AuditOutcome.SUCCESS, {"revoked": list(revoked)})
+
+    def _release_reservation(self, record: RangeRecord, *, actor: str, reason: str) -> bool:
+        reservation = self._reservations.get(record.reservation_id)
+        if reservation.state is not ReservationState.HELD:
+            return False
+        self._reservations.release(record.reservation_id, actor=actor, reason=reason)
+        return True
+
+    def _recorded(self, record: RangeRecord) -> tuple[str, ...]:
+        """Resource IDs the control plane recorded for this reservation (its manifest):
+        everything created across its workflows, minus anything released."""
+        created: dict[str, None] = {}
+        released: set[str] = set()
+        for workflow in self._store.list_workflows():
+            if workflow.reservation_id != record.reservation_id:
+                continue
+            for step in self._store.steps(workflow.id):
+                for rid in step.created:
+                    created.setdefault(rid, None)
+                released.update(step.released)
+        return tuple(rid for rid in created if rid not in released)
+
+    def _plan_of(self, record: RangeRecord) -> ExecutionPlan:
+        if record.provision_workflow_id is not None:
+            return self._store.load_plan(record.provision_workflow_id)
+        if record.teardown_workflow_id is not None:
+            return self._store.load_plan(record.teardown_workflow_id)
+        raise WorkflowNotFoundError(
+            f"range {record.id} has no workflow to recover its plan from",
+            code="no_plan",
+            details={"range_id": record.id},
+        )
+
+    def _resolve(self, plan: ExecutionPlan) -> dict[AdapterFamily, Adapter]:
+        return {
+            pin.family: self._registry.resolve(pin, site=plan.site).require_adapter()
+            for pin in plan.adapters
+        }
+
+    def _context(self, record: RangeRecord, adapter: Adapter) -> WorkloadContext:
+        now = self._clock.now()
+        refs = sorted(adapter.manifest.policy.secret_references)
+        return WorkloadContext(
+            reservation_id=record.reservation_id,
+            tenant=record.tenant,
+            correlation_id=record.correlation_id,
+            site=record.site,
+            actor="range-lifecycle",
+            families=(adapter.family,),
+            issued_at=now,
+            expires_at=now + self._ttl,
+            credentials={ref: f"secret://{record.site}/workflow/{ref}" for ref in refs},
+            range_id=record.id,
+        )
+
+    def _bind_workflow(
+        self, record: RangeRecord, *, provision: str | None = None, teardown: str | None = None
+    ) -> RangeRecord:
+        changes: dict[str, Any] = {"updated_at": self._clock.now()}
+        if provision is not None:
+            changes["provision_workflow_id"] = provision
+        if teardown is not None:
+            changes["teardown_workflow_id"] = teardown
+        record = record.evolve(**changes)
+        self._store.update_range(record)
+        return record
+
+    def _restore(self, range_id: str) -> StateMachine[RangeState]:
+        return StateMachine.restore(
+            RANGE_LIFECYCLE,
+            self._clock,
+            subject_id=range_id,
+            history=self._store.transitions(range_id),
+        )
+
+    def _advance(
+        self,
+        machine: StateMachine[RangeState],
+        record: RangeRecord,
+        target: RangeState,
+        *,
+        actor: str,
+    ) -> StateMachine[RangeState]:
+        """Walk the provisioning chain forward to ``target``, skipping states already
+        reached (so a re-entrant provision transitions each state at most once)."""
+        chain = _PROVISION_CHAIN
+        current = chain.index(machine.state)
+        for state in chain[current + 1 : chain.index(target) + 1]:
+            machine = self._to(machine, record, state, actor=actor, reason=f"-> {state.value}")
+        return machine
+
+    def _to(
+        self,
+        machine: StateMachine[RangeState],
+        record: RangeRecord,
+        state: RangeState,
+        *,
+        actor: str,
+        reason: str,
+    ) -> StateMachine[RangeState]:
+        transition = machine.transition(state, actor=actor, reason=reason)
+        self._store.append_transition(transition)
+        self._emit(
+            record,
+            f"range.{state.value}",
+            AuditOutcome.SUCCESS,
+            {"from": transition.from_state, "reason": reason},
+        )
+        return machine
+
+    def _require_range(self, range_id: str) -> RangeRecord:
+        record = self._store.get_range(range_id)
+        if record is None:
+            raise WorkflowNotFoundError(
+                f"no range {range_id!r}", code="range_not_found", details={"range_id": range_id}
+            )
+        return record
+
+    def _emit(
+        self, record: RangeRecord, action: str, outcome: AuditOutcome, details: Mapping[str, Any]
+    ) -> None:
+        self._audit.emit(
+            AuditEvent.new(
+                clock=self._clock,
+                ids=self._ids,
+                actor="range-lifecycle",
+                action=action,
+                subject_type="range",
+                subject_id=record.id,
+                tenant=record.tenant,
+                correlation_id=record.correlation_id,
+                outcome=outcome,
+                details={"reservation_id": record.reservation_id, **dict(details)},
+            )
+        )
+
+
+__all__ = [
+    "RESET_SNAPSHOT",
+    "AccessRevoker",
+    "ProvisionResult",
+    "RangeLifecycleService",
+    "TeardownResult",
+]
