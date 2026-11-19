@@ -13,18 +13,20 @@ IDs in a workflow's cleanup receipts - the "manifest"). It reports:
 * **matched** - resources present and recorded.
 
 Reconciliation is **report-only**. It never deletes, so a planted orphan is reported and
-left in place (acceptance 6). Removing leftovers is teardown's job, and teardown only ever
-acts on resources recorded for *its* reservation (safety invariant 3); the adapter refuses
-anything outside the reservation, so neither teardown nor reconciliation can touch another
-reservation's resource.
+left in place (acceptance 6). Removing leftovers is teardown's job, and teardown acts only
+on resources *owned by* its reservation: the compiled reverse plan removes the recorded
+ones, and the final per-family ``lifecycle.cleanup`` sweep additionally removes any
+reservation-owned leftover the receipts did not record (a lost-receipt resource), which is
+what plan §12 wants ("no unresolved resource after successful teardown"). The adapter
+refuses anything outside the reservation, so neither teardown nor reconciliation can touch
+another reservation's resource (safety invariant 3).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from cyberrange.adapters import ProviderResource
-from cyberrange.adapters.contract import Adapter
+from cyberrange.adapters import Adapter, ProviderResource
 from cyberrange.domain import AdapterFamily, DomainModel, Name, Text
 
 

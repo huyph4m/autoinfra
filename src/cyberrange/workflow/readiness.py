@@ -21,8 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 
-from cyberrange.adapters import HealthStatus, ProviderResource
-from cyberrange.adapters.contract import Adapter
+from cyberrange.adapters import Adapter, HealthStatus, ProviderResource
 from cyberrange.compiler import ConnectivityMatrix
 from cyberrange.domain import AdapterFamily, DomainModel, Name, Text
 
@@ -117,6 +116,11 @@ class ReadinessGate:
 
     @staticmethod
     def _adapter_health(ctx: ReadinessContext) -> ReadinessCheck:
+        if not ctx.adapters:
+            # A range with no bound adapters is not something to call ready (fail closed).
+            return ReadinessCheck(
+                name="adapter_health", passed=False, detail="no adapters bound to this range"
+            )
         unhealthy = sorted(
             family.value
             for family in sorted(ctx.adapters)

@@ -72,3 +72,27 @@ def test_single_timeout_recovers_on_retry_without_duplicating(world: World) -> N
     segments = [r for r in world.provider().inventory(plan.reservation_id) if r.kind == "segment"]
     assert len(segments) == 1, "the retried create did not duplicate the segment"
     assert workflow.kind is WorkflowKind.PROVISION
+
+
+def test_non_retryable_failure_is_attempted_once(world: World) -> None:
+    """A non-retryable receipt (a rejection) is not retried: one attempt, then compensate."""
+    plan = world.compile(approved(pair_topology())).plan
+    seg = next(s for s in plan.steps if s.operation == SEGMENT_OP)
+    # Pre-create a conflicting resource of the same name so the create is REJECTED
+    # (resource_conflict, retryable=False) rather than a retryable provider error.
+    world.provider().add(
+        kind="segment",
+        name=seg.target,
+        reservation_id=plan.reservation_id,
+        idempotency_key="pre-existing",
+    )
+
+    result = world.lifecycle.provision(plan, actor="operator")
+
+    assert result.state is RangeState.INVALID
+    record = _step_record(world, result.workflow.id, SEGMENT_OP)
+    assert record.status is StepStatus.FAILED
+    assert record.attempts == 1, "a non-retryable failure is attempted exactly once"
+    assert record.error_code == "resource_conflict"
+    assert _calls(world, SEGMENT_OP) == 1
+    assert world.clock.sleeps == (), "no back-off for a non-retryable failure"

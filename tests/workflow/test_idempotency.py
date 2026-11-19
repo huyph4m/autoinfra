@@ -3,7 +3,9 @@ resource set (safety invariant 4)."""
 
 from __future__ import annotations
 
-from cyberrange.domain import RangeState
+import pytest
+
+from cyberrange.domain import IdempotencyConflictError, RangeState
 from cyberrange.workflow import WorkflowKind, WorkflowStatus
 
 from .topologies import approved, inline_topology
@@ -51,3 +53,30 @@ def test_every_step_runs_exactly_once_on_the_provider(world: World) -> None:
         if resource.idempotency_key is not None:
             by_key[resource.idempotency_key] = by_key.get(resource.idempotency_key, 0) + 1
     assert by_key and all(count == 1 for count in by_key.values())
+
+
+def test_same_idempotency_key_returns_the_existing_workflow(world: World) -> None:
+    plan = world.compile(approved(inline_topology())).plan
+    a = world.engine.create_provision(plan, actor="operator", idempotency_key="key-1")
+    b = world.engine.create_provision(plan, actor="operator", idempotency_key="key-1")
+    assert a.id == b.id and a.idempotency_key == "key-1"
+
+
+def test_conflicting_idempotency_key_for_one_reservation_is_rejected(world: World) -> None:
+    plan = world.compile(approved(inline_topology())).plan
+    world.engine.create_provision(plan, actor="operator", idempotency_key="key-1")
+    with pytest.raises(IdempotencyConflictError):
+        world.engine.create_provision(plan, actor="operator", idempotency_key="key-2")
+
+
+def test_resubmit_with_a_different_plan_is_rejected(world: World) -> None:
+    plan = world.compile(approved(inline_topology())).plan
+    world.engine.create_provision(plan, actor="operator")
+    # Same reservation, different plan content (a bumped revision number changes the hash).
+    other = plan.evolve(
+        source_revision=plan.source_revision.evolve(number=plan.source_revision.number + 1)
+    )
+    assert other.reservation_id == plan.reservation_id
+    assert other.compute_hash() != plan.compute_hash()
+    with pytest.raises(IdempotencyConflictError):
+        world.engine.create_provision(other, actor="operator")

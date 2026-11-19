@@ -36,6 +36,7 @@ from datetime import timedelta
 from typing import Any
 
 from cyberrange.adapters import (
+    Adapter,
     AdapterRegistry,
     AdapterRequest,
     ExecutionReceipt,
@@ -43,7 +44,6 @@ from cyberrange.adapters import (
     WorkloadContext,
     get_operation,
 )
-from cyberrange.adapters.contract import Adapter
 from cyberrange.compiler import ExecutionPlan, PlanStep
 from cyberrange.domain import (
     AdapterFamily,
@@ -51,6 +51,7 @@ from cyberrange.domain import (
     AuditOutcome,
     AuditSink,
     Clock,
+    IdempotencyConflictError,
     IdFactory,
     IdPrefix,
     derive_key,
@@ -104,9 +105,11 @@ class WorkflowEngine:
     ) -> WorkflowRecord:
         """Create (or return the existing) provisioning workflow for ``plan``.
 
-        A second call for the same reservation returns the existing workflow and creates no
-        new steps, so re-submitting a provision never allocates a second resource set
-        (safety invariant 4; acceptance 4)."""
+        Dedup is per ``(reservation, kind)`` and atomic, so a second call for the same
+        reservation - even concurrently - returns the existing workflow and creates no new
+        steps, never allocating a second resource set (safety invariant 4; acceptance 4).
+        A re-submit carrying a different plan, or a conflicting ``idempotency_key``, for an
+        existing reservation raises :class:`IdempotencyConflictError`."""
         return self._create(plan, WorkflowKind.PROVISION, actor, range_id, idempotency_key)
 
     def create_teardown(
@@ -124,9 +127,7 @@ class WorkflowEngine:
         idempotency_key: str | None,
     ) -> WorkflowRecord:
         actor = screen_actor(actor)
-        existing = self._store.find_workflow(reservation_id=plan.reservation_id, kind=kind)
-        if existing is not None:
-            return existing
+        plan_hash = plan.compute_hash()
         now = self._clock.now()
         steps = self._plan_steps(plan, kind)
         workflow = WorkflowRecord(
@@ -138,6 +139,7 @@ class WorkflowEngine:
             actor=actor,
             reservation_id=plan.reservation_id,
             correlation_id=plan.correlation_id,
+            plan_hash=plan_hash,
             range_id=range_id,
             idempotency_key=idempotency_key,
             status=WorkflowStatus.RUNNING,
@@ -160,11 +162,42 @@ class WorkflowEngine:
             )
             for step in steps
         )
-        self._store.create_workflow(workflow, plan, step_records)
+        # Atomic find-or-insert: two concurrent submissions for one reservation yield one
+        # workflow (safety invariant 4; re-submit "returns the existing operation").
+        stored, created = self._store.get_or_create_workflow(workflow, plan, step_records)
+        if not created:
+            self._check_idempotent(stored, plan_hash, idempotency_key)
+            return stored
         self._emit(
-            workflow, f"workflow.{kind.value}", AuditOutcome.SUCCESS, {"step_count": len(steps)}
+            stored, f"workflow.{kind.value}", AuditOutcome.SUCCESS, {"step_count": len(steps)}
         )
-        return workflow
+        return stored
+
+    @staticmethod
+    def _check_idempotent(
+        existing: WorkflowRecord, plan_hash: str, idempotency_key: str | None
+    ) -> None:
+        """A re-submit must describe the same operation: the same plan, and (if a client
+        idempotency key is given) not a key that conflicts with the stored one."""
+        if idempotency_key is not None and existing.idempotency_key not in (
+            None,
+            idempotency_key,
+        ):
+            raise IdempotencyConflictError(
+                "a workflow for this reservation already exists under a different idempotency key",
+                details={
+                    "reservation_id": existing.reservation_id,
+                    "workflow_id": existing.id,
+                },
+            )
+        if existing.plan_hash != plan_hash:
+            raise IdempotencyConflictError(
+                "a workflow for this reservation already exists for a different plan",
+                details={
+                    "reservation_id": existing.reservation_id,
+                    "workflow_id": existing.id,
+                },
+            )
 
     @staticmethod
     def _plan_steps(plan: ExecutionPlan, kind: WorkflowKind) -> Sequence[PlanStep]:
@@ -348,8 +381,14 @@ class WorkflowEngine:
         assert record is not None
         context = self._context(workflow, adapter)
         attempts = record.attempts
+        # A step found already ``running`` is a crashed-and-resumed in-flight attempt, not a
+        # new one: re-running it with the same key does not consume a retry slot (repeated
+        # crashes at one step must not exhaust the budget). A fresh attempt always counts.
+        resuming = record.status is StepStatus.RUNNING
         while True:
-            attempts += 1
+            if not resuming:
+                attempts += 1
+            resuming = False
             now = self._clock.now()
             record = record.evolve(
                 status=StepStatus.RUNNING,

@@ -15,9 +15,11 @@ using the durable :class:`~cyberrange.workflow.WorkflowEngine` for the side effe
   -> Teardown -> Archived.
 * **teardown** - current -> Teardown, run the compiled reverse plan, revoke access, release
   the reservation (freeing IP/VLAN/VRF/DNS), -> Archived. Access is revoked before the
-  reservation frees addresses (safety invariant 7); teardown touches only resources the
-  plan recorded for the reservation (invariant 3). A teardown that cannot finish stays in
-  Teardown with explicit operator actions - never a silent leftover.
+  reservation frees addresses (safety invariant 7); teardown acts only on resources owned
+  by the reservation - never another reservation's (invariant 3) - and its final cleanup
+  sweep also removes any reservation-owned leftover the receipts missed. A teardown that
+  cannot finish stays in Teardown with explicit operator actions - never a silent leftover;
+  tearing down an already-Archived range is an idempotent no-op.
 * **reconcile** - compare provider truth with recorded receipts and report orphans/missing
   without deleting anything (:class:`~cyberrange.workflow.Reconciler`).
 
@@ -33,8 +35,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Protocol, runtime_checkable
 
-from cyberrange.adapters import AdapterRegistry, WorkloadContext
-from cyberrange.adapters.contract import Adapter
+from cyberrange.adapters import Adapter, AdapterRegistry, WorkloadContext
 from cyberrange.compiler import ExecutionPlan
 from cyberrange.domain import (
     RANGE_LIFECYCLE,
@@ -285,6 +286,9 @@ class RangeLifecycleService:
     def _teardown(
         self, record: RangeRecord, machine: StateMachine[RangeState], *, actor: str, reason: str
     ) -> TeardownResult:
+        if machine.state in RANGE_LIFECYCLE.terminal:
+            # Already torn down: an idempotent no-op returning the existing outcome.
+            return self._existing_teardown_result(record)
         if machine.state is not RangeState.TEARDOWN:
             machine = self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
         plan = self._plan_of(record)
@@ -318,6 +322,25 @@ class RangeLifecycleService:
             state=self._restore(record.id).state,
             reservation_released=released,
             reconciliation=reconciliation,
+        )
+
+    def _existing_teardown_result(self, record: RangeRecord) -> TeardownResult:
+        """Reconstruct the outcome of a teardown that already ran (idempotent re-request)."""
+        if record.teardown_workflow_id is None:
+            raise WorkflowStateError(
+                f"range {record.id} is terminal but has no teardown workflow",
+                code="no_teardown_workflow",
+                details={"range_id": record.id},
+            )
+        workflow = self._store.get_workflow(record.teardown_workflow_id)
+        assert workflow is not None
+        reservation = self._reservations.get(record.reservation_id)
+        return TeardownResult(
+            range=record,
+            workflow=workflow,
+            state=self._restore(record.id).state,
+            reservation_released=reservation.state is not ReservationState.HELD,
+            reconciliation=self.reconcile(record.id),
         )
 
     # -- reconcile ------------------------------------------------------------------

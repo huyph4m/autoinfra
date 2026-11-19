@@ -27,6 +27,7 @@ from pydantic import NonNegativeInt, PositiveInt
 from cyberrange.adapters import Effect
 from cyberrange.domain import (
     AdapterFamily,
+    ContentHash,
     CorrelationId,
     DomainModel,
     EntityId,
@@ -158,6 +159,9 @@ class WorkflowRecord(DomainModel):
     actor: Name
     reservation_id: ReservationId
     correlation_id: CorrelationId
+    plan_hash: ContentHash
+    """Content hash of the plan this workflow executes; the idempotency identity of a
+    re-submit (a re-submit carrying a different plan for the same reservation conflicts)."""
     range_id: RangeId | None = None
     idempotency_key: IdempotencyKey | None = None
     status: WorkflowStatus = WorkflowStatus.RUNNING

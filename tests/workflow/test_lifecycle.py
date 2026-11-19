@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 
+from cyberrange.adapters.mock import FaultMode
 from cyberrange.domain import DomainValidationError, RangeState
 from cyberrange.inventory import ReservationState
 
@@ -100,3 +101,34 @@ def test_secret_shaped_teardown_reason_is_rejected(world: World) -> None:
     # The range was not torn down.
     assert world.lifecycle.range_state(provisioned.range.id) is RangeState.ACTIVE
     assert world.provider().inventory(plan.reservation_id) != ()
+
+
+def test_teardown_of_an_archived_range_is_an_idempotent_no_op(world: World) -> None:
+    plan = world.compile(approved(pair_topology())).plan
+    provisioned = world.lifecycle.provision(plan, actor="operator")
+    first = world.lifecycle.teardown(provisioned.range.id, actor="operator")
+    assert first.state is RangeState.ARCHIVED
+
+    again = world.lifecycle.teardown(provisioned.range.id, actor="operator")
+    assert again.state is RangeState.ARCHIVED
+    assert again.workflow.id == first.workflow.id
+    assert world.provider().inventory(plan.reservation_id) == ()
+
+
+def test_stopped_teardown_keeps_the_range_in_teardown_with_the_reservation_held(
+    world: World,
+) -> None:
+    plan = world.compile(approved(pair_topology())).plan
+    provisioned = world.lifecycle.provision(plan, actor="operator")
+    world.provider().faults.inject(
+        FaultMode.FAIL,
+        operation="compute.workload.delete",
+        times=99,
+        reservation_id=plan.reservation_id,
+    )
+    result = world.lifecycle.teardown(provisioned.range.id, actor="operator")
+
+    assert result.state is RangeState.TEARDOWN
+    assert result.reservation_released is False
+    assert world.reservations.get(plan.reservation_id).state is ReservationState.HELD
+    assert result.workflow.operator_actions and result.workflow.residual_resource_ids

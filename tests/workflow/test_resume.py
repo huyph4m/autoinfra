@@ -102,3 +102,30 @@ def test_range_lifecycle_resumes_to_active(tmp_path: Path) -> None:
     assert result.state is RangeState.ACTIVE
     assert world.lifecycle.range_state(result.range.id) is RangeState.ACTIVE
     resumed.close()
+
+
+def test_resuming_a_running_step_does_not_consume_a_retry_slot(tmp_path: Path) -> None:
+    """A step persisted `running` and re-run after a crash is the same attempt, not a new
+    one, so repeated crashes at one point do not exhaust the retry budget."""
+    from cyberrange.workflow.model import StepStatus
+
+    wf_path = tmp_path / "wf.db"
+    store = SqliteWorkflowStore(wf_path)
+    world = build_world(store, InMemoryInventoryStore())
+    plan = world.compile(approved(inline_topology())).plan
+    workflow = world.engine.create_provision(plan, actor="operator")
+
+    # Drive one step to `running` without recording its outcome, then "crash".
+    target = plan.steps[0]
+    record = store.get_step(workflow.id, target.id)
+    store.update_step(record.evolve(status=StepStatus.RUNNING, attempts=1))
+    store.close()
+
+    resumed = SqliteWorkflowStore(wf_path)
+    world.rebuild_engine(resumed)
+    final = world.engine.run(workflow.id)
+    assert final.status is WorkflowStatus.SUCCEEDED
+    after = resumed.get_step(workflow.id, target.id)
+    # Re-running the in-flight attempt did not push attempts past 1.
+    assert after.attempts == 1
+    resumed.close()

@@ -79,3 +79,16 @@ def test_healthy_range_passes_every_readiness_check(world: World) -> None:
         "access_restriction",
     }
     assert all(c.passed for c in result.readiness.checks)
+
+
+def test_readiness_fails_closed_with_no_adapters(world: World) -> None:
+    """A degenerate evaluation with no bound adapters does not pass vacuously."""
+    plan = world.compile(approved(inline_topology())).plan
+    gate = ReadinessGate()
+    result = gate.evaluate(
+        adapters={},
+        connectivity=plan.connectivity.evolve(allowed=(), prohibited=()),
+        reservation_id=plan.reservation_id,
+    )
+    assert not result.passed
+    assert "adapter_health" in {c.name for c in result.failures}
