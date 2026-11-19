@@ -77,6 +77,21 @@ class SegmentSpec:
     requested_vlan: int | None
 
 
+@dataclass(frozen=True)
+class UnsupportedOperation:
+    """One (element, operation) a bound adapter's manifest does not declare.
+
+    ``element`` names the topology node or link the step realises (or the step's target
+    when a step has no single element, e.g. a route); ``operation`` is the normalized
+    command that would be asked of the ``family`` adapter ``adapter`` (``name@version``).
+    """
+
+    element: str
+    operation: str
+    family: AdapterFamily
+    adapter: str
+
+
 def _prefix_length(subnet: Any) -> int:
     return subnet.prefixlen if subnet is not None else 24
 
@@ -217,13 +232,20 @@ class _Builder:
 
     # -- provisioning ---------------------------------------------------------------
 
-    def build_steps(self) -> list[_Raw]:
+    def emit_raws(self) -> list[_Raw]:
+        """Every planned command, in build order, *without* the coverage check. Used both
+        by :meth:`build_steps` and by the pre-reservation operation-support check, which
+        only needs the operations each step names, not whether every element is covered."""
         self._segments()
         self._compute()
         self._bindings_and_routes()
         self._telemetry()
         self._bootstrap()
         self._readiness()
+        return self.raws
+
+    def build_steps(self) -> list[_Raw]:
+        self.emit_raws()
         self._check_coverage()
         return self.raws
 
@@ -877,6 +899,69 @@ def build_program(
     used = {raw.family for raw in raws}
     adapters = tuple(sorted((bound[f].pin() for f in used), key=lambda p: (p.family.value, p.name)))
     return steps, teardown, connectivity, adapters
+
+
+def _element_of(raw: _Raw) -> str:
+    """The topology element a raw realises: the node(s)/link(s) it covers, else its
+    target, else its logical reference."""
+    covered = sorted(raw.covers_nodes | raw.covers_links)
+    if covered:
+        return ",".join(covered)
+    return raw.target or raw.ref
+
+
+def unsupported_operations(
+    topology: Topology,
+    site: Site,
+    placement: SitePlacement,
+    bound: Mapping[AdapterFamily, RegisteredAdapter],
+) -> list[UnsupportedOperation]:
+    """Every provisioning step, compensation and teardown step whose operation the bound
+    adapter's manifest does not declare (sorted, deterministic).
+
+    This is pure and side-effect-free: it builds the same raws :func:`build_program` would
+    (allocations do not affect which operations are emitted, only their parameters, so an
+    empty allocation list is passed) and checks each operation against
+    ``bound[family].manifest``. An empty result means every operation the plan, its
+    compensations and its teardown would ask of each adapter is supported — so the plan
+    can be executed without hitting an ``unsupported_operation`` rejection mid-provision,
+    after a reservation and earlier steps have already run.
+    """
+    builder = _Builder(topology, site, placement, bound, ())
+    raws = builder.emit_raws()
+    traws = _teardown_raws(raws, bound)
+
+    offenders: list[UnsupportedOperation] = []
+    seen: set[tuple[str, str, AdapterFamily]] = set()
+
+    def check(element: str, operation: str, family: AdapterFamily) -> None:
+        registered = bound.get(family)
+        if registered is None or registered.manifest.supports(operation):
+            return
+        key = (element, operation, family)
+        if key in seen:
+            return
+        seen.add(key)
+        offenders.append(
+            UnsupportedOperation(
+                element=element,
+                operation=operation,
+                family=family,
+                adapter=f"{registered.name}@{registered.version}",
+            )
+        )
+
+    for raw in raws:
+        element = _element_of(raw)
+        check(element, raw.operation, raw.family)
+        compensation = OPERATIONS[raw.operation].compensation
+        if compensation is not None:
+            check(element, compensation, raw.family)
+    for traw in traws:
+        check(traw.target or traw.ref, traw.operation, traw.family)
+
+    offenders.sort(key=lambda o: (o.element, o.operation, o.family.value, o.adapter))
+    return offenders
 
 
 # -- connectivity matrix ------------------------------------------------------------

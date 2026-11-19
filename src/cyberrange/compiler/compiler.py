@@ -177,6 +177,7 @@ class TopologyCompiler:
 
         try:
             bound = self._bind_adapters(topology, site)
+            self._require_supported_operations(revision, topology, site, site_placement, bound)
         except CyberRangeError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise
@@ -372,6 +373,45 @@ class TopologyCompiler:
                     )
                 bound[family] = found[0]
         return bound
+
+    # -- operation support ----------------------------------------------------------
+
+    def _require_supported_operations(
+        self,
+        revision: TopologyRevision,
+        topology: Any,
+        site: Any,
+        placement: Any,
+        bound: dict[AdapterFamily, RegisteredAdapter],
+    ) -> None:
+        """Reject, before any reservation or allocation, a plan that would ask a bound
+        adapter for an operation its manifest does not declare (plan §3 "reject invalid
+        plans before side effects"; safety invariants 1-2: fail closed, no silent
+        fallback). Without this a container node or routed link on an ESXi site would
+        reserve resources and run earlier steps, then fail at execution with
+        ``unsupported_operation`` after side effects. Every provisioning step, compensation
+        and teardown step is covered."""
+        offenders = planner.unsupported_operations(topology, site, placement, bound)
+        if not offenders:
+            return
+        raise CompilationError(
+            f"the plan for site {site.name} needs operations its bound adapters do not "
+            "support; no substitution is made (fail closed)",
+            code="unsupported_operation",
+            source_revision_id=revision.id,
+            details={
+                "site": site.name,
+                "unsupported": [
+                    {
+                        "element": o.element,
+                        "operation": o.operation,
+                        "family": o.family.value,
+                        "adapter": o.adapter,
+                    }
+                    for o in offenders
+                ],
+            },
+        )
 
     # -- reservation ----------------------------------------------------------------
 
