@@ -1,0 +1,366 @@
+"""Shared machinery of the ESXi adapters: ownership guard, idempotent create, teardown.
+
+Both ESXi adapters derive from :class:`EsxiAdapter`. It gives them provider-truth
+inventory and health from the :class:`VSphereClient`, the fault hook the fake client
+drives (identical modes to the T06 mock), an idempotent create that finds its own
+half-finished work by idempotency key, a destroy that proves ownership before every
+removal and lists partial results truthfully, and the universal safe-stop and cleanup
+handlers. Nothing here ever touches the distributed switch or an object outside the call's
+reservation.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from typing import ClassVar
+
+from cyberrange.adapters import (
+    Adapter,
+    AdapterFailedError,
+    AdapterRejectedError,
+    AdapterTimeoutError,
+    Call,
+    CapabilityManifest,
+    ErrorCode,
+    HealthCheckResult,
+    HealthStatus,
+    ProviderResource,
+    ReceiptStore,
+)
+from cyberrange.adapters.contract import Handler
+from cyberrange.adapters.mock import FaultMode
+from cyberrange.domain import AuditSink, Clock, IdFactory
+from cyberrange.providers.esxi.client import VSphereClient
+
+_FAULT = "fault"
+_FAULT_USED = "fault_used"
+
+
+class EsxiAdapter(Adapter):
+    """Base of the ESXi adapters. ``KINDS`` lists the provider resource kinds this adapter
+    owns, in cleanup order (dependents first)."""
+
+    KINDS: ClassVar[tuple[str, ...]] = ()
+
+    def __init__(
+        self,
+        *,
+        client: VSphereClient,
+        manifest: CapabilityManifest,
+        clock: Clock,
+        ids: IdFactory,
+        audit: AuditSink,
+        receipts: ReceiptStore | None = None,
+    ) -> None:
+        super().__init__(
+            manifest=manifest,
+            site=client.site,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            receipts=receipts,
+        )
+        self.client = client
+
+    # -- contract hooks -------------------------------------------------------------
+
+    def provider_inventory(self, reservation_id: str | None = None) -> tuple[ProviderResource, ...]:
+        return tuple(r for r in self.client.inventory(reservation_id) if r.kind in self.KINDS)
+
+    def check_health(self) -> tuple[HealthCheckResult, ...]:
+        status = HealthStatus.HEALTHY if self._client_healthy() else HealthStatus.UNHEALTHY
+        return tuple(
+            HealthCheckResult(name=check, status=status)
+            for check in self.manifest.runtime.health_checks
+        )
+
+    def _client_healthy(self) -> bool:
+        healthy = getattr(self.client, "healthy", True)
+        return bool(healthy)
+
+    def _invoke(self, call: Call, handler: Handler) -> None:
+        """Run a handler, applying any injected provider fault (fake client only), exactly
+        as the T06 mock does: fail before acting, time out after acting, leave a partial
+        create, or fail partway through a teardown."""
+        fault = self._next_fault(call)
+        if fault is FaultMode.FAIL:
+            raise AdapterFailedError(
+                "vCenter task failed", code=ErrorCode.PROVIDER_ERROR, retryable=True
+            )
+        call.flags[_FAULT] = fault
+        handler(call)
+        if fault is FaultMode.TIMEOUT:
+            raise AdapterTimeoutError(
+                "vCenter did not report task completion in time: read provider inventory "
+                "for this reservation, then retry with the same idempotency key",
+                operator_action="reconcile this reservation's provider inventory, then retry "
+                "with the same idempotency key",
+            )
+        if fault is FaultMode.PARTIAL_CREATE and not call.flags.get(_FAULT_USED):
+            raise _partial(None)
+        if fault is FaultMode.FAIL_ON_CLEANUP and not call.flags.get(_FAULT_USED):
+            raise _cleanup_failed(())
+
+    def _next_fault(self, call: Call) -> FaultMode | None:
+        faults = getattr(self.client, "faults", None)
+        if faults is None:
+            return None
+        return faults.next_fault(call.spec.name, call.spec.effect, call.reservation_id)
+
+    # -- lookups --------------------------------------------------------------------
+
+    def _by_key(self, call: Call, key: str, kinds: Iterable[str]) -> ProviderResource | None:
+        wanted = set(kinds)
+        for resource in self.client.inventory(call.reservation_id):
+            if resource.kind in wanted and resource.idempotency_key == key:
+                return resource
+        return None
+
+    def _by_name(self, call: Call, name: str, kinds: Iterable[str]) -> ProviderResource | None:
+        wanted = set(kinds)
+        for resource in self.client.inventory(call.reservation_id):
+            if resource.kind in wanted and resource.name == name:
+                return resource
+        return None
+
+    def resolve(
+        self, call: Call, kinds: Iterable[str], name: str | None = None
+    ) -> ProviderResource:
+        """An owned resource by name (default: the request target), or the ownership-checked
+        ``resource_id``. Never reaches another reservation's object."""
+        wanted = tuple(kinds)
+        if name is None and call.resource is not None:
+            if call.resource.kind not in wanted:
+                raise AdapterRejectedError(
+                    "resource is not of a kind this operation acts on",
+                    code=ErrorCode.INVALID_PARAMETERS,
+                    details={"resource_id": call.resource.id, "kind": call.resource.kind},
+                )
+            return call.resource
+        lookup = name if name is not None else call.target
+        found = self._by_name(call, lookup, wanted)
+        if found is None:
+            raise AdapterRejectedError(
+                f"no {'/'.join(wanted)} named {lookup!r} in this reservation",
+                code=ErrorCode.RESOURCE_NOT_FOUND,
+                details={"name": lookup},
+            )
+        return found
+
+    def find(self, call: Call, kinds: Iterable[str]) -> ProviderResource | None:
+        if call.resource is not None:
+            return call.resource
+        return self._by_name(call, call.target, tuple(kinds))
+
+    # -- idempotent create ----------------------------------------------------------
+
+    def create(
+        self,
+        call: Call,
+        *,
+        kind: str,
+        name: str,
+        make: Callable[[], ProviderResource],
+        unique_among: Iterable[str] | None = None,
+        shared: bool = False,
+    ) -> ProviderResource:
+        """Idempotently create one tagged object. A retry with the same key finds the
+        object (completing it if a fault left it ``partial``) instead of cloning again.
+
+        ``shared`` objects (the reservation's folder and resource pool) are created once
+        per reservation: a later call that needs one finds the existing object by name and
+        records it, so every call that depends on it reports it for reconciliation.
+        """
+        request_hash = call.request.payload_hash()
+        existing = self._by_key(call, call.key, (kind,))
+        if existing is not None:
+            if existing.attributes.get("request_hash") != request_hash:
+                raise AdapterRejectedError(
+                    "idempotency key reused with a different request",
+                    code=ErrorCode.IDEMPOTENCY_CONFLICT,
+                )
+            if existing.state == "partial":
+                existing = self.client.set_state(existing.id, "present")
+            call.record_created(existing)
+            return existing
+        by_name = self._by_name(call, name, tuple(unique_among or (kind,)))
+        if by_name is not None:
+            if shared:
+                call.record_created(by_name)
+                return by_name
+            raise AdapterRejectedError(
+                f"{name!r} already exists in this reservation",
+                code=ErrorCode.RESOURCE_CONFLICT,
+                details={"name": name},
+            )
+        resource = make()
+        call.record_created(resource)
+        if call.flags.get(_FAULT) is FaultMode.PARTIAL_CREATE and not call.flags.get(_FAULT_USED):
+            call.flags[_FAULT_USED] = True
+            resource = self.client.set_state(resource.id, "partial")
+            raise _partial(resource.id)
+        return resource
+
+    def update(
+        self, call: Call, resource: ProviderResource, apply: Callable[[], ProviderResource]
+    ) -> ProviderResource:
+        """Change an owned object and record it as affected."""
+        self._prove_ownership(resource, call)
+        updated = apply()
+        call.record_affected(updated)
+        return updated
+
+    # -- ownership guard ------------------------------------------------------------
+
+    def _prove_ownership(self, resource: ProviderResource, call: Call) -> None:
+        """Fail closed unless ``resource`` demonstrably belongs to the call's reservation:
+        the right reservation tag, and the kind-specific proof (a VM in the reservation's
+        folder carrying its annotation; a port group / mirror session with the
+        reservation's name prefix and annotation)."""
+        reservation = call.reservation_id
+        if resource.reservation_id != reservation:
+            raise AdapterRejectedError(
+                "object does not belong to this reservation",
+                code=ErrorCode.OUTSIDE_CONTEXT,
+                details={"resource_id": resource.id},
+            )
+        annotation = resource.attributes.get("annotation")
+        if resource.kind in {"vm", "portgroup", "mirror_session"} and annotation != reservation:
+            raise AdapterRejectedError(
+                "object is not annotated for this reservation",
+                code=ErrorCode.OUTSIDE_CONTEXT,
+                details={"resource_id": resource.id},
+            )
+        if resource.kind in {"portgroup", "mirror_session"} and not resource.name.startswith(
+            f"cr-{reservation}-"
+        ):
+            raise AdapterRejectedError(
+                "object does not carry this reservation's name prefix",
+                code=ErrorCode.OUTSIDE_CONTEXT,
+                details={"resource_id": resource.id, "name": resource.name},
+            )
+
+    # -- teardown -------------------------------------------------------------------
+
+    def _dependents(self, resource: ProviderResource) -> list[ProviderResource]:
+        """``resource`` and everything that must go before it (children and referrers),
+        deepest first, then ``resource`` itself."""
+        index = {r.id: r for r in self.client.inventory()}
+        order: list[ProviderResource] = []
+        seen: set[str] = set()
+
+        def visit(res: ProviderResource) -> None:
+            if res.id in seen:
+                return
+            seen.add(res.id)
+            deps = {
+                r.id: r
+                for r in index.values()
+                if r.parent_id == res.id or res.id in r.attributes.get("references", ())
+            }
+            for dep_id in sorted(deps):
+                visit(deps[dep_id])
+            order.append(res)
+
+        visit(resource)
+        return order
+
+    def _foreign_connections(self, resource: ProviderResource, call: Call) -> list[str]:
+        """IDs of objects attached to a port group that belong to another reservation: a
+        port group with any of these must not be removed (amendment A1)."""
+        if resource.kind != "portgroup":
+            return []
+        return sorted(
+            r.id
+            for r in self.client.inventory()
+            if resource.id in r.attributes.get("references", ())
+            and r.reservation_id != call.reservation_id
+        )
+
+    def destroy(self, call: Call, resources: Iterable[ProviderResource]) -> None:
+        """Remove objects and everything depending on them. Refuses, removing nothing, if
+        any is outside the reservation or if a port group still has an attachment from
+        another reservation."""
+        order: list[ProviderResource] = []
+        for res in resources:
+            for item in self._dependents(res):
+                if item not in order:
+                    order.append(item)
+        for item in order:
+            self._prove_ownership(item, call)
+            foreign = self._foreign_connections(item, call)
+            if foreign:
+                raise AdapterRejectedError(
+                    "refusing to remove a port group still attached to another reservation",
+                    code=ErrorCode.RESOURCE_IN_USE,
+                    details={"resource_id": item.id, "foreign_attachments": foreign},
+                )
+        inject = call.flags.get(_FAULT) is FaultMode.FAIL_ON_CLEANUP and not call.flags.get(
+            _FAULT_USED
+        )
+        fail_at = min(1, len(order) - 1)
+        for position, res in enumerate(order):
+            if inject and position == fail_at:
+                call.flags[_FAULT_USED] = True
+                raise _cleanup_failed(tuple(r.id for r in order[position:]))
+            self.client.destroy(res)
+            call.record_released(res)
+
+    # -- universal handlers ---------------------------------------------------------
+
+    def do_lifecycle_stop(self, call: Call) -> None:
+        """Safe stop: power every running VM of the reservation off; remove nothing."""
+        for res in self.provider_inventory(call.reservation_id):
+            if res.running:
+                self.update(
+                    call,
+                    res,
+                    lambda res=res: self.client.set_power(res.id, running=False, power="off"),
+                )
+        call.outputs["stopped"] = [r.id for r in call.affected]
+
+    def do_lifecycle_cleanup(self, call: Call) -> None:
+        owned = self.provider_inventory(call.reservation_id)
+        selected = call.param("resource_ids", None)
+        if selected is not None:
+            if not isinstance(selected, tuple) or not all(isinstance(i, str) for i in selected):
+                raise AdapterRejectedError(
+                    "resource_ids must be a list of resource IDs",
+                    code=ErrorCode.INVALID_PARAMETERS,
+                )
+            owned_ids = {r.id for r in owned}
+            for moid in sorted(selected):
+                if moid not in owned_ids:
+                    present = self.client.inventory()
+                    known = any(r.id == moid for r in present)
+                    raise AdapterRejectedError(
+                        "cleanup may only name objects of this reservation held by this adapter",
+                        code=ErrorCode.OUTSIDE_CONTEXT if known else ErrorCode.RESOURCE_NOT_FOUND,
+                        details={"resource_id": moid},
+                    )
+            owned = tuple(r for r in owned if r.id in set(selected))
+        rank = {kind: i for i, kind in enumerate(self.KINDS)}
+        ordered = sorted(owned, key=lambda r: (rank[r.kind], r.id))
+        self.destroy(call, ordered)
+        call.outputs["released"] = len(call.released)
+
+
+def _partial(resource_id: str | None) -> AdapterFailedError:
+    return AdapterFailedError(
+        "the clone finished but the NIC attach did not: the VM exists but is incomplete",
+        code=ErrorCode.PARTIAL_CREATE,
+        retryable=True,
+        details={"resource_id": resource_id},
+        operator_action="retry with the same idempotency key to complete it, or clean up",
+    )
+
+
+def _cleanup_failed(remaining: tuple[str, ...]) -> AdapterFailedError:
+    return AdapterFailedError(
+        "a vCenter task failed partway through teardown",
+        code=ErrorCode.CLEANUP_FAILED,
+        retryable=True,
+        details={"remaining": list(remaining)},
+        operator_action="retry cleanup with a fresh idempotency key; if it keeps failing, "
+        "remove the listed objects by hand",
+    )
