@@ -23,9 +23,9 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
-| T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | pending |
+| T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | in_progress |
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | in_progress |
-| T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | in_progress |
+| T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
 | T16 | REST API | 5 | T02–T14 | pending |
