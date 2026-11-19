@@ -32,6 +32,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | in_progress |
+| T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | pending |
 
 ---
 
@@ -771,3 +772,27 @@ Acceptance:
 6. Snapshot then revert restores the recorded VM state in the fake; reset uses it.
 7. Connecting to a non-vCenter endpoint, a missing VDS, or requesting a VLAN outside the allocated range fails closed with a structured error.
 8. `import cyberrange.providers.esxi` works without `pyVmomi` installed (tested by blocking the import); `PyVmomiClient` is unit-tested against stubbed `pyVmomi` objects for call shape, and no test or log output contains a credential value.
+
+---
+
+## T20 — Compiler operation-support check for provider sites
+
+**Plan:** §3 compiler failure behaviour ("reject invalid plans before side effects"), §4.3 step 1; amendment A1. Raised by the T19 review (`docs/reviews/T19.md`, integration analysis).
+**Owns:** `src/cyberrange/compiler/`, `tests/compiler/`
+**Depends:** T10, T19
+
+The compiler binds adapters per family but never checks that the bound adapter's manifest
+declares the operation each step needs. On an ESXi site, a container node
+(`compute.container.create`) or a routed link (`network.route.add/remove`) therefore
+compiles and reserves resources, then fails at execution time with
+`unsupported_operation` — fail-closed, but after side effects.
+
+Scope: at bind time, verify every emitted step's (and compensation's and teardown step's)
+operation is declared by the bound adapter's manifest; otherwise reject the compile before
+any reservation with `unsupported_operation`, naming each node/link, the operation, the
+site, and the adapter. Keep the rejection explainable for the API and the designer.
+
+Acceptance:
+1. Compiling a topology with a container node or routed link against an ESXi site with the T19 adapters registered fails with `unsupported_operation` before any reservation or allocation (inventory unchanged), naming the elements.
+2. The same topology compiles against a mock site whose adapters declare those operations.
+3. Every step, compensation, and teardown step in a successful plan is declared by its bound adapter's manifest (property test over the shipped templates once T09 lands, and over existing compiler fixtures now).
