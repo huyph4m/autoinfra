@@ -22,10 +22,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T07 | Evidence store and scorecard | 2 | T01 | merged |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
-| T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | in_progress |
+| T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | pending |
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | pending |
-| T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | pending |
+| T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | in_progress |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
 | T16 | REST API | 5 | T02–T14 | pending |
@@ -320,6 +320,11 @@ implementation returns obvious fakes, and private keys appear only as secret ref
   hashed teardown record.
 - Audit events for login, session, route assignment, violation, revocation, emergency
   disconnect, under the reservation correlation ID.
+- Provide an access-family adapter (T06 contract, `access.*` vocabulary, passing the
+  conformance suite) so the merged compiler can realise `external_enclave` nodes and
+  `encrypted_site_to_site` links, which it currently rejects as `unsupported_element`
+  (T10 review). Wiring the compiler to it is a follow-up change to `compiler/`, owned by
+  the orchestrator or a dedicated task.
 
 Acceptance:
 1. A trainee grant contains only the assigned jump-host/lab routes; requesting management, cross-tenant, or default routes is rejected.
@@ -508,6 +513,11 @@ Scope:
 - Schedule `ReservationService.expire_due()` from the workflow (T05 only expires on
   call), and screen every caller-supplied string (actor, reasons) before any committed
   state change, since T05 builds audit events after commit (T05 review nits 5, 11, R2).
+- The merged T10 plan: execute `plan.steps` in stored (topological) order, resolving each
+  `PlanStep.adapter` pin via the registry; step IDs are revision-derived, so key durable
+  state by (plan or reservation ID, step ID); teardown relies on provider cascade plus the
+  final per-family `lifecycle.cleanup`; release the plan's reservation after teardown to
+  free IP/VLAN/VRF/DNS (see the compiler module docstring and `docs/reviews/T10.md`).
 - Range lifecycle service driving `RangeState`: provision → configure → readiness
   verification (connectivity matrix, collector reachability, time sync, expected deny
   paths, access restriction via mock checks) → Active with a reset checkpoint; reset;
