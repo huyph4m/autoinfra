@@ -19,7 +19,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T04 | Topology validation, revisions, diff | 2 | T01 | merged |
 | T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | merged |
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
-| T07 | Evidence store and scorecard | 2 | T01 | in_progress |
+| T07 | Evidence store and scorecard | 2 | T01 | merged |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
 | T09 | Component catalog and topology templates | 3 | T04 | pending |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | in_progress |
@@ -31,7 +31,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T16 | REST API | 5 | T02–T14 | pending |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
-| T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | pending |
+| T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | in_progress |
 
 ---
 
@@ -552,6 +552,10 @@ Scope:
   maps to the §9 behaviour: emergency stop + revoke runner identity + isolate source
   while retaining evidence; or pause/mark phase invalid; or flag drift.
 - Operator emergency stop at any point.
+- Calling T07 `qualify()`: pass the complete phase timeline and every required evidence
+  source from the test case — it trusts both, so an empty `required` or a source scoped to
+  a missing phase qualifies as valid with nothing enforced (T07 review nit). Reject
+  observations whose `observed_at` precedes `sent_at` before scoring.
 - Idempotent run requests.
 
 Acceptance:
@@ -670,6 +674,10 @@ Acceptance:
 **Depends:** T15, T16
 
 Scope:
+- Known T07 gaps to close here or in a follow-up before `verify` ships:
+  `verify_package_zip` raises on a truncated/corrupt archive instead of reporting
+  `ok=False`, and `ReportHistory.release()` on an already-released report supersedes it
+  (see `docs/reviews/T07.md`).
 - `cyberrange` CLI (argparse): validate a topology file, diff revisions, instantiate a
   template, compile a plan (dry run), run a full mock scenario, verify an evidence
   package, daily health check and orphan reconciliation report, serve the API.
