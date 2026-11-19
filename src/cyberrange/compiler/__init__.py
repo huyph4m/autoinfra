@@ -18,7 +18,12 @@ Public surface (import from ``cyberrange.compiler``):
   :class:`ConnectivityMatrix`, :class:`AllowedPath`, :class:`ProhibitedPath`.
 * Pure helpers - :func:`select_site`, :func:`required_families`, :func:`total_compute`
   (placement); :func:`build_connectivity`, :func:`segment_specs`,
-  :func:`allocation_requests` (planning).
+  :func:`allocation_requests`, :func:`unsupported_operations` (planning).
+
+``compile`` rejects, before any reservation, a plan that would ask a bound adapter for an
+operation its manifest does not declare (``unsupported_operation``, fail-closed): a
+container node or routed link on an ESXi site is caught at compile time, not at execution
+after side effects. :func:`unsupported_operations` is the pure check behind that.
 """
 
 from cyberrange.compiler.compiler import CompileResult, TopologyCompiler
@@ -39,9 +44,11 @@ from cyberrange.compiler.model import (
 )
 from cyberrange.compiler.placement import required_families, select_site, total_compute
 from cyberrange.compiler.planner import (
+    UnsupportedOperation,
     allocation_requests,
     build_connectivity,
     segment_specs,
+    unsupported_operations,
 )
 
 __all__ = [
@@ -59,6 +66,7 @@ __all__ = [
     "TeardownStage",
     "TeardownStep",
     "TopologyCompiler",
+    "UnsupportedOperation",
     "WorkloadPlacement",
     "allocation_requests",
     "build_connectivity",
@@ -66,4 +74,5 @@ __all__ = [
     "segment_specs",
     "select_site",
     "total_compute",
+    "unsupported_operations",
 ]
