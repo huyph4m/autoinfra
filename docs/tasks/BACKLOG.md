@@ -31,8 +31,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T16 | REST API | 5 | T02–T14 | pending |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
-| T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | in_progress |
-| T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | pending |
+| T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
+| T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | in_progress |
 
 ---
 
