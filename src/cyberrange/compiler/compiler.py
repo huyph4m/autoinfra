@@ -10,14 +10,38 @@ dependency-aware plan.
 
 Allocation rollback (plan §10.1 "a failed provisioning must roll back safely"): the
 reservation and its compute/device locks are created first; network allocations, adapter
-binding and plan building follow. If anything after the reservation fails, the compiler
+binding and plan building follow. If *anything* after the reservation fails - a domain
+error, a planner bug, or a ``pydantic.ValidationError`` from the plan models - the compiler
 releases the reservation, which frees its locks and every allocation it holds (T05), so a
-failed compile leaves the inventory exactly as it was (safety invariants 3 and 4).
+failed compile leaves the inventory exactly as it was (safety invariants 3 and 4). If the
+release *itself* fails, the compiler does not pretend it rolled back: it raises
+``rollback_failed`` naming the residual reservation and the operator action, and audits it
+(plan §10.1 "list explicit operator actions").
+
+Notes for consumers (T13, T16):
+
+* **Step IDs vs idempotency keys.** A :class:`PlanStep` id is derived from the revision
+  content and the step's logical reference, so two concurrent ranges of the *same* revision
+  produce the same step IDs - IDs are plan-scoped, not globally unique. The step's
+  *idempotency key* is reservation-scoped (it binds the reservation ID), so adapter-side
+  dedup never collides across ranges (safety invariant 4). A durable store that keys by bare
+  step ID across plans must also include the plan or reservation ID.
+* **Teardown relies on provider parent-cascade plus a final reconcile.** The teardown plan
+  emits no explicit ``network.port.unbind`` / ``physical.interface.unmap`` /
+  ``telemetry.source.remove`` steps: deleting a workload, releasing a device or detaching a
+  collector cascades its child bindings/maps/sources (as the mock's ``destroy`` and vCenter's
+  VM-delete do), and a per-family ``lifecycle.cleanup`` sweep runs last. ``network.segment.delete``
+  still depends on every workload/device removal that was bound to it, so by the time it runs
+  no referrer remains (T06's "segment delete refused while ports bound").
+* **Access gateways and jump hosts are realised as plain compute VMs.** The MVP realises only
+  the four mock families (compute, network, physical-lab, telemetry; amendment A1). An
+  ``access_gateway``/``jump_host``/``traffic_source`` node is cloned as a VM; the per-range VPN
+  routes and stimulus engines are applied at run time by the access (T08) and traffic/attack
+  (T11) adapters, not by the compiler.
 """
 
 from __future__ import annotations
 
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -210,14 +234,46 @@ class TopologyCompiler:
                 connectivity=connectivity,
                 compiled_at=self._clock.now(),
             )
-        except CyberRangeError as exc:
-            self._rollback(reservation, actor)
+        except Exception as exc:
+            # Anything after the reservation is made - a domain error, a planner bug, or a
+            # pydantic ValidationError from the plan models - must release the reservation
+            # and all its allocations and fail closed (plan §10.1; invariants 3-4). A
+            # non-domain exception has no stable code, so use its class name.
+            correlation = reservation.reservation.correlation_id
+            cause = exc.code if isinstance(exc, CyberRangeError) else type(exc).__name__
+            release_error = self._rollback(reservation, actor)
+            if release_error is not None:
+                # The release itself failed: resources may still be held. Report the
+                # residual reservation and the operator action; never claim it was released.
+                self._emit(
+                    actor,
+                    correlation,
+                    AuditOutcome.FAILURE,
+                    revision,
+                    "rollback_failed",
+                    reservation_id=reservation_id,
+                )
+                raise CompilationError(
+                    f"compile failed and reservation {reservation_id} could not be released; "
+                    "its locks and allocations may still be held",
+                    code="rollback_failed",
+                    source_revision_id=revision.id,
+                    details={
+                        "reservation_id": reservation_id,
+                        "cause": cause,
+                        "release_error": release_error,
+                        "operator_action": (
+                            f"manually release reservation {reservation_id} and verify its "
+                            "locks and allocations are freed"
+                        ),
+                    },
+                ) from exc
             self._emit(
                 actor,
-                reservation.reservation.correlation_id,
+                correlation,
                 AuditOutcome.FAILURE,
                 revision,
-                exc.code,
+                cause,
                 reservation_id=reservation_id,
             )
             if isinstance(exc, CompilationError):
@@ -226,7 +282,7 @@ class TopologyCompiler:
                 "resource allocation or plan assembly failed; the reservation was released",
                 code="allocation_failed",
                 source_revision_id=revision.id,
-                details={"reservation_id": reservation_id, "cause": exc.code},
+                details={"reservation_id": reservation_id, "cause": cause},
             ) from exc
 
         self._emit(
@@ -356,12 +412,19 @@ class TopologyCompiler:
             correlation_id=None,
         )
 
-    def _rollback(self, reservation: ReservationRecord, actor: str) -> None:
+    def _rollback(self, reservation: ReservationRecord, actor: str) -> str | None:
+        """Release the reservation and every allocation it holds. Returns ``None`` on a
+        clean release, or a short failure code if the release itself failed (the
+        reservation then still holds its resources and the caller must fail closed)."""
         if not reservation.is_held:
-            return
-        # Best-effort release; the reservation holds the locks and allocations to free.
-        with suppress(CyberRangeError):
+            return None
+        try:
             self._reservations.release(reservation.id, actor=actor, reason="compile rolled back")
+            return None
+        except CyberRangeError as exc:
+            return exc.code
+        except Exception:
+            return "release_error"
 
     # -- misc -----------------------------------------------------------------------
 

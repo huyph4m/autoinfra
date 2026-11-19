@@ -43,6 +43,52 @@ def test_connectivity_matrix_is_deterministic() -> None:
     assert a.compute_hash() == b.compute_hash()
 
 
+def test_declared_cross_plane_flow_is_not_also_prohibited() -> None:
+    # An access gateway (access plane) with a declared flow to a lab-data endpoint: the
+    # sanctioned pair must appear as allowed and NOT as cross_zone-prohibited (nit 3).
+    from cyberrange.domain import (
+        ImageRef,
+        Link,
+        Node,
+        PlacementConstraints,
+        Port,
+        PortType,
+        Topology,
+    )
+
+    nodes = (
+        Node(
+            id="gw",
+            type="access_gateway",
+            role="access_gateway",
+            plane="access",
+            image=ImageRef(name="gw", version="1"),
+            placement=PlacementConstraints(vcpu=1, memory_mb=512, storage_gb=5),
+            ports=(Port(id="a", type=PortType.ACCESS), Port(id="d", type=PortType.DATA)),
+        ),
+        Node(
+            id="tgt",
+            type="endpoint",
+            role="endpoint",
+            plane="lab_data",
+            image=ImageRef(name="t", version="1"),
+            placement=PlacementConstraints(vcpu=1, memory_mb=512, storage_gb=5),
+            ports=(Port(id="p0", type=PortType.DATA),),
+        ),
+    )
+    links = (Link(id="l", type="l2_segment", endpoints=("gw:d", "tgt:p0")),)
+    flows = ({"id": "f1", "source_role": "access_gateway", "target_role": "endpoint"},)
+    topology = Topology(
+        name="xp", tenant="tenant-a", nodes=nodes, links=links, expected_flows=flows
+    )
+    matrix = build_connectivity(topology)
+    allowed = {(p.source, p.target) for p in matrix.allowed}
+    prohibited = {(p.source, p.target, p.reason) for p in matrix.prohibited}
+    assert ("gw", "tgt") in allowed
+    assert ("gw", "tgt", "cross_zone") not in prohibited
+    assert ("tgt", "gw", "cross_zone") not in prohibited
+
+
 def test_no_inspection_node_means_no_opposite_side_entries() -> None:
     from .topologies import two_segment_topology
 

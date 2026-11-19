@@ -906,10 +906,16 @@ def build_connectivity(topology: Topology) -> ConnectivityMatrix:
 
     prohibited: list[ProhibitedPath] = []
     nodes = list(topology.nodes)
+    # A declared flow sanctions its own endpoints even across planes (e.g. an access
+    # gateway reaching a lab-data target), so those pairs must not also be prohibited -
+    # the readiness gate (T13) would get contradictory directives. Exclude them, in both
+    # directions, from the cross-zone set.
+    sanctioned = {(p.source, p.target) for p in allowed}
+    sanctioned |= {(t, s) for s, t in sanctioned}
     # Cross-zone: any two nodes in different security planes must not forward traffic.
     for i, a in enumerate(nodes):
         for b in nodes[i + 1 :]:
-            if a.plane is not b.plane:
+            if a.plane is not b.plane and (a.id, b.id) not in sanctioned:
                 prohibited.append(ProhibitedPath(source=a.id, target=b.id, reason="cross_zone"))
 
     # Shared out-of-band paths between hosts on opposite sides of an inspection node
