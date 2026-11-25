@@ -4,8 +4,8 @@ Three roles. Agent definitions live in `.claude/agents/`.
 
 | Role | Model | Does | Does not |
 |---|---|---|---|
-| Worker | Opus 4.8 (`claude-opus-4-8`) | Implements one task on its task branch, with tests, and commits | Touch paths outside the task's "Owns" list; merge; edit the backlog |
-| Reviewer | Opus 4.8 (`claude-opus-4-8`) | Independently verifies the task branch against its spec and `CLAUDE.md`; writes a verdict | Edit code; approve with failing gates |
+| Worker | Sonnet 5.5 (`claude-sonnet-5-5`) | Implements one task on its task branch, with tests, and commits | Touch paths outside the task's "Owns" list; merge; edit the backlog |
+| Reviewer | Sonnet 5.5 (`claude-sonnet-5-5`) | Independently verifies the task branch against its spec and `CLAUDE.md`; writes a verdict | Edit code; approve with failing gates |
 | Orchestrator | Fable 5.2 | Creates worktrees, dispatches workers and reviewers, does the final review, merges, updates the backlog | Skip the reviewer; merge a `CHANGES_REQUESTED` branch |
 
 ## Flow for one task
