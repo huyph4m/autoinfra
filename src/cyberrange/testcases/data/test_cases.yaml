@@ -1,0 +1,471 @@
+# Curated MVP test-case catalog (plan §6.1, §13 MVP). Intent and metadata only: a test
+# case says what must happen (roles, protocol/behaviour, path, budgets, expected
+# telemetry), never which tool does it or how. Families: IPS/NGFW, IDS, EDR, database
+# firewall. Each resolves against a matching shipped-style topology fixture.
+
+test_cases:
+  # --- IPS / NGFW ----------------------------------------------------------------
+  - id: tcs_ipsBaselineHttp
+    title: IPS baseline business HTTP mix
+    objective: >-
+      Establish that a business-like HTTP traffic mix crosses the inline IPS without false
+      positives and is visible to the sensor.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: standard_training
+    prerequisites:
+      - An inline IPS DUT on every generator-to-sink lab-data path.
+      - A collector observing the inspected segment.
+    requirements:
+      - id: req_baseline_http
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80, 443]
+        require_inspection: true
+        capabilities: [stateful]
+        profile: business_http_mix
+        rate_pps: 50000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+        description: Stateful HTTP/HTTPS business mix at a moderate rate.
+    variants:
+      - id: default
+        title: Default moderate rate
+      - id: peak
+        title: Peak rate
+        rate_pps: 80000
+    expected_observations:
+      - id: obs_no_block
+        telemetry: ips_alert
+        description: No block decisions for the benign baseline mix.
+    assertions:
+      - id: asrt_availability
+        statement: Target availability stays at 100% during baseline.
+    cleanup:
+      - Stop generators and flush flow state.
+    tags: [baseline, http, ips]
+
+  - id: tcs_ipsMalformedHeader
+    title: IPS malformed-header protocol variation
+    objective: >-
+      Validate IPS detection of a malformed-header protocol variation crafted at packet
+      level on the inspected path.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: standard_training
+    requirements:
+      - id: req_malformed_header
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80]
+        require_inspection: true
+        capabilities: [packet_craft, protocol_variation]
+        profile: malformed_http_header
+        rate_pps: 2000
+        duration_seconds: 90
+        expected_telemetry: [ips_alert]
+        description: Precisely crafted malformed HTTP header stream.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_detect
+        telemetry: ips_alert
+        description: The malformed header is detected.
+    cleanup:
+      - Stop the crafted-stream engine.
+    tags: [ips, protocol_variation]
+
+  - id: tcs_ipsPcapReplay
+    title: IPS known-bad PCAP replay
+    objective: Replay a vetted known-bad capture and confirm the IPS detects it.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: standard_training
+    requirements:
+      - id: req_pcap_replay
+        input_kind: pcap
+        source_role: generator
+        destination_role: traffic_sink
+        require_inspection: true
+        capabilities: [replay]
+        profile: known_bad_session_pcap
+        rate_pps: 20000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+        description: Deterministic replay of an approved known-bad PCAP reference.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_detect
+        telemetry: ips_alert
+        description: The known-bad session is detected.
+    cleanup:
+      - Stop replay and flush state.
+    tags: [ips, replay]
+
+  - id: tcs_ngfwAppidMix
+    title: NGFW application-identification mix
+    objective: Confirm NGFW application identification across a mixed application profile.
+    scenario_family: ips_ngfw
+    control_class: firewall_ngfw
+    safety_class: standard_training
+    requirements:
+      - id: req_appid_mix
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [443, 8080]
+        require_inspection: true
+        capabilities: [stateful]
+        profile: mixed_application_mix
+        rate_pps: 80000
+        duration_seconds: 150
+        expected_telemetry: [flow, ips_alert]
+        description: Mixed application traffic for app-id classification.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop generators.
+    tags: [appid, ngfw]
+
+  - id: tcs_ngfwEnforcementBlock
+    title: NGFW enforcement block validation
+    objective: >-
+      In enforcement mode, confirm the NGFW blocks a disallowed flow while permitting the
+      baseline mix.
+    scenario_family: ips_ngfw
+    control_class: firewall_ngfw
+    safety_class: controlled_validation
+    prerequisites:
+      - A named range-owned sink and a bounded duration (controlled validation).
+    requirements:
+      - id: req_enforce_block
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [23]
+        require_inspection: true
+        capabilities: [stateful]
+        profile: disallowed_service_probe
+        rate_pps: 10000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+        description: A disallowed service probe expected to be blocked in enforcement mode.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_block
+        telemetry: ips_alert
+        description: The disallowed flow is blocked.
+    cleanup:
+      - Stop generators and revert any enforcement counters.
+    tags: [enforcement, ngfw]
+
+  # --- IDS -----------------------------------------------------------------------
+  - id: tcs_idsBaselineVisibility
+    title: IDS baseline visibility
+    objective: Confirm the passive IDS has full visibility of the baseline traffic.
+    scenario_family: ids
+    control_class: ids
+    safety_class: standard_training
+    prerequisites:
+      - A passive IDS attached by tap/mirror observing the segment.
+    requirements:
+      - id: req_ids_baseline
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80, 443]
+        require_inspection: true
+        capabilities: [stateful]
+        profile: business_http_mix
+        rate_pps: 30000
+        duration_seconds: 120
+        expected_telemetry: [flow, ids_alert]
+        description: Baseline mix the IDS must fully observe.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_visibility
+        telemetry: ids_alert
+        description: The IDS reports flows for the baseline.
+    cleanup:
+      - Stop generators.
+    tags: [baseline, ids]
+
+  - id: tcs_idsScanDetection
+    title: IDS scan detection
+    objective: Validate IDS detection of a crafted port-scan-like pattern.
+    scenario_family: ids
+    control_class: ids
+    safety_class: standard_training
+    requirements:
+      - id: req_ids_scan
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        require_inspection: true
+        capabilities: [packet_craft, protocol_variation]
+        profile: port_scan_pattern
+        rate_pps: 5000
+        duration_seconds: 90
+        expected_telemetry: [ids_alert]
+        description: A crafted scan-like stream.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_scan
+        telemetry: ids_alert
+        description: The scan pattern raises an alert.
+    cleanup:
+      - Stop the crafted-stream engine.
+    tags: [ids, scan]
+
+  - id: tcs_idsPcapReplayC2
+    title: IDS malware C2 PCAP replay
+    objective: Replay an approved malware command-and-control capture past the IDS.
+    scenario_family: ids
+    control_class: ids
+    safety_class: standard_training
+    requirements:
+      - id: req_ids_pcap
+        input_kind: pcap
+        source_role: generator
+        destination_role: traffic_sink
+        require_inspection: true
+        capabilities: [replay]
+        profile: malware_c2_pcap
+        rate_pps: 15000
+        duration_seconds: 120
+        expected_telemetry: [ids_alert]
+        description: Deterministic replay of an approved C2 PCAP reference.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop replay.
+    tags: [c2, ids, replay]
+
+  # --- EDR -----------------------------------------------------------------------
+  - id: tcs_edrDiscoveryT1082
+    title: EDR system-information discovery (T1082)
+    objective: >-
+      Confirm the EDR has visibility of an ATT&CK T1082 system-information discovery on a
+      range-owned endpoint.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    prerequisites:
+      - A range-owned endpoint with a pre-stimulus snapshot.
+    requirements:
+      - id: req_discovery
+        input_kind: endpoint_action
+        destination_role: endpoint
+        capabilities: [endpoint_behavior]
+        technique_ids: [T1082]
+        target_os: [linux, windows]
+        snapshot_required: true
+        duration_seconds: 300
+        expected_telemetry: [edr_alert, endpoint]
+        description: Non-destructive system-information discovery.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_edr
+        telemetry: edr_alert
+        description: The EDR records the discovery technique.
+    cleanup:
+      - Revert the endpoint to its pre-stimulus snapshot.
+    tags: [discovery, edr, t1082]
+
+  - id: tcs_edrCredentialAccessT1003
+    title: EDR credential-access visibility (T1003)
+    objective: Validate EDR visibility of an ATT&CK T1003 credential-access technique.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    requirements:
+      - id: req_cred_access
+        input_kind: endpoint_action
+        destination_role: endpoint
+        capabilities: [endpoint_behavior]
+        technique_ids: [T1003]
+        target_os: [windows]
+        snapshot_required: true
+        duration_seconds: 300
+        expected_telemetry: [edr_alert]
+        description: Non-destructive credential-access visibility check.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Revert the endpoint to its pre-stimulus snapshot.
+    tags: [credential_access, edr, t1003]
+
+  - id: tcs_edrPersistenceT1547
+    title: EDR persistence visibility (T1547)
+    objective: Validate EDR visibility of an ATT&CK T1547 autostart persistence technique.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    requirements:
+      - id: req_persistence
+        input_kind: endpoint_action
+        destination_role: endpoint
+        capabilities: [endpoint_behavior]
+        technique_ids: [T1547]
+        target_os: [windows]
+        snapshot_required: true
+        duration_seconds: 300
+        expected_telemetry: [edr_alert, endpoint]
+        description: Non-destructive autostart persistence visibility check.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Revert the endpoint to its pre-stimulus snapshot.
+    tags: [edr, persistence, t1547]
+
+  - id: tcs_edrMultistepAdversary
+    title: EDR multi-step adversary emulation
+    objective: >-
+      Validate EDR detection across a coordinated, time-sequenced adversary profile on
+      range-owned endpoints.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    prerequisites:
+      - Controller and agents deployed only inside the range.
+    requirements:
+      - id: req_adversary
+        input_kind: adversary_profile
+        destination_role: endpoint
+        capabilities: [adversary_emulation, multi_step]
+        adversary_profile: discovery_then_collection
+        planner: batch
+        target_os: [linux, windows]
+        duration_seconds: 600
+        expected_telemetry: [edr_alert, endpoint]
+        description: A multi-step discovery-then-collection adversary profile.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_chain
+        telemetry: edr_alert
+        description: The adversary chain is detected across steps.
+    cleanup:
+      - Stop the operation, remove agents and revert snapshots.
+    tags: [adversary, edr, multistep]
+
+  # --- Database firewall ---------------------------------------------------------
+  - id: tcs_dbfwBaselineSql
+    title: Database firewall baseline SQL mix
+    objective: Confirm a benign SQL business mix crosses the database firewall and is visible.
+    scenario_family: database_firewall
+    control_class: database_firewall
+    safety_class: standard_training
+    prerequisites:
+      - A database firewall between the client and a range-owned database.
+    requirements:
+      - id: req_sql_baseline
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: database
+        protocol: tcp
+        ports: [1433, 3306]
+        require_inspection: true
+        capabilities: [stateful]
+        profile: sql_business_mix
+        rate_pps: 20000
+        duration_seconds: 120
+        expected_telemetry: [dbfw_alert, flow]
+        description: Benign SQL business query mix.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_no_block
+        telemetry: dbfw_alert
+        description: No block decisions for the benign baseline.
+    cleanup:
+      - Stop generators.
+    tags: [baseline, database_firewall, sql]
+
+  - id: tcs_dbfwInjectionVariation
+    title: Database firewall injection-pattern variation
+    objective: Validate database-firewall detection of a crafted SQL-injection-pattern variation.
+    scenario_family: database_firewall
+    control_class: database_firewall
+    safety_class: controlled_validation
+    prerequisites:
+      - A named range-owned database and a bounded duration.
+    requirements:
+      - id: req_sql_injection
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: database
+        protocol: tcp
+        ports: [1433]
+        require_inspection: true
+        capabilities: [packet_craft, protocol_variation]
+        profile: sql_injection_pattern
+        rate_pps: 3000
+        duration_seconds: 120
+        expected_telemetry: [dbfw_alert]
+        description: A crafted SQL-injection-pattern stream against a range-owned database.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_detect
+        telemetry: dbfw_alert
+        description: The injection pattern is detected.
+    cleanup:
+      - Stop the crafted-stream engine.
+    tags: [database_firewall, injection]
+
+  - id: tcs_dbfwExfilVolume
+    title: Database firewall high-volume exfil pattern
+    objective: >-
+      Validate database-firewall visibility of a high-volume SQL result-set exfiltration
+      pattern.
+    scenario_family: database_firewall
+    control_class: database_firewall
+    safety_class: standard_training
+    requirements:
+      - id: req_sql_exfil
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: database
+        protocol: tcp
+        ports: [3306]
+        require_inspection: true
+        capabilities: [high_rate, stateful]
+        profile: sql_result_exfil
+        rate_pps: 60000
+        duration_seconds: 150
+        volume_bytes: 1073741824
+        expected_telemetry: [dbfw_alert, flow]
+        description: High-volume SQL result exfil pattern.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop generators.
+    tags: [database_firewall, exfil]
