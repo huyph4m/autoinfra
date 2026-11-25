@@ -21,10 +21,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
 | T07 | Evidence store and scorecard | 2 | T01 | merged |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
-| T09 | Component catalog and topology templates | 3 | T04 | pending |
+| T09 | Component catalog and topology templates | 3 | T04 | in_progress |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | in_progress |
-| T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | in_progress |
+| T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | merged |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
@@ -563,6 +563,9 @@ Scope:
   maps to the §9 behaviour: emergency stop + revoke runner identity + isolate source
   while retaining evidence; or pause/mark phase invalid; or flag drift.
 - Operator emergency stop at any point.
+- T12 resolves against stand-in manifests in `testcases/fixtures.py`; once T11 is merged,
+  resolve against the real T11 manifests and align or retire the stand-ins. Ship or build
+  at least one multi-requirement test case so a bundled run is exercised (T12 review).
 - Calling T07 `qualify()`: pass the complete phase timeline and every required evidence
   source from the test case — it trusts both, so an empty `required` or a source scoped to
   a missing phase qualifies as valid with nothing enforced (T07 review nit). Reject
