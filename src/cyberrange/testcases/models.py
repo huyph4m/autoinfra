@@ -28,6 +28,7 @@ from cyberrange.domain import (
     IdPrefix,
     Name,
     NodeRole,
+    NotFoundError,
     SafetyClass,
     Text,
     TransportProtocol,
@@ -189,7 +190,11 @@ class TestCase(DomainModel):
         for variant in self.variants:
             if variant.id == variant_id:
                 return variant
-        raise KeyError(variant_id)
+        raise NotFoundError(
+            f"test case {self.id} has no variant {variant_id}",
+            code="variant_not_found",
+            details={"test_case": self.id, "variant": variant_id},
+        )
 
     @property
     def required_roles(self) -> tuple[NodeRole, ...]:

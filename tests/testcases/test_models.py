@@ -19,6 +19,7 @@ from cyberrange.domain import (
     ControlClass,
     DomainValidationError,
     NodeRole,
+    NotFoundError,
     SafetyClass,
     TransportProtocol,
 )
@@ -130,8 +131,9 @@ def test_test_case_variant_lookup() -> None:
     )
     assert tc.default_variant.id == "default"
     assert tc.variant("peak").rate_pps == 80000
-    with pytest.raises(KeyError):
+    with pytest.raises(NotFoundError) as info:
         tc.variant("missing")
+    assert info.value.code == "variant_not_found"
 
 
 def test_test_case_accepts_every_safety_class_including_prohibited() -> None:

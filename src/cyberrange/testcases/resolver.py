@@ -24,6 +24,7 @@ revision into an explainable :class:`Resolution`. It:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import Field
 
@@ -39,13 +40,15 @@ from cyberrange.domain import (
     FrozenMap,
     IdFactory,
     IdPrefix,
+    InvariantViolationError,
     Name,
     NodeRole,
+    NodeType,
     NullAuditSink,
-    PolicyDeniedError,
     RevisionRef,
     RunLimits,
     RunPhase,
+    SafetyClass,
     Topology,
     UtcDatetime,
 )
@@ -56,6 +59,7 @@ from cyberrange.testcases.models import (
     EnforcementMode,
     StimulusRequirement,
     TestCase,
+    TestCaseVariant,
 )
 from cyberrange.testcases.plan import (
     PhaseWindow,
@@ -68,12 +72,28 @@ from cyberrange.testcases.plan import (
     UnmetRequirement,
 )
 from cyberrange.testcases.revisions import TestCaseRevision
-from cyberrange.topology import ApprovalLookup, RevisionStatus, TopologyGraph, TopologyRevision
+from cyberrange.topology import (
+    ApprovalLookup,
+    RevisionStatus,
+    Severity,
+    StaticApprovalLookup,
+    TopologyGraph,
+    TopologyRevision,
+    validate_topology,
+)
 
 BASELINE_SECONDS = 60
 RECOVERY_SECONDS = 60
 COOLDOWN_SECONDS = 60
 DEFAULT_STIMULUS_SECONDS = 120
+
+
+class _OverrideRejected(Exception):
+    """Internal: an override was refused; converted to a REJECTED resolution in resolve()."""
+
+    def __init__(self, rejection: Rejection) -> None:
+        super().__init__(rejection.reason)
+        self.rejection = rejection
 
 
 class ResolveRequest(DomainModel):
@@ -115,7 +135,8 @@ class StimulusResolver:
         self._policy = policy
         self._clock = clock
         self._ids = ids
-        self._approvals = approvals
+        # Fail closed: with no lookup supplied nothing is approved, so validation rejects.
+        self._approvals: ApprovalLookup = approvals or StaticApprovalLookup()
         self._audit = audit or NullAuditSink()
 
     # -- entry point -------------------------------------------------------------------
@@ -131,9 +152,20 @@ class StimulusResolver:
         at = request.at or self._clock.now()
 
         rejections = self._topology_rejections(test_case, topology_rev, request)
+        rejections.extend(self._override_key_rejections(test_case, request))
         if rejections:
             return self._audited(
                 Resolution(status=ResolutionStatus.REJECTED, rejections=tuple(rejections)),
+                test_case,
+                topology_rev.tenant,
+                correlation,
+            )
+
+        if test_case.safety_class is SafetyClass.PROHIBITED:
+            # Refuse prohibited content as prohibited before any binding is attempted.
+            denial = self._prohibited_denial(revision, request, at)
+            return self._audited(
+                Resolution(status=ResolutionStatus.REJECTED, rejections=(denial,)),
                 test_case,
                 topology_rev.tenant,
                 correlation,
@@ -143,7 +175,15 @@ class StimulusResolver:
         bindings: list[RequirementBinding] = []
         unmet: list[UnmetRequirement] = []
         for req in test_case.requirements:
-            binding, gap = self._bind(req, test_case, variant, topology, graph, request)
+            try:
+                binding, gap = self._bind(req, test_case, variant, topology, graph, request)
+            except _OverrideRejected as refused:
+                return self._audited(
+                    Resolution(status=ResolutionStatus.REJECTED, rejections=(refused.rejection,)),
+                    test_case,
+                    topology_rev.tenant,
+                    correlation,
+                )
             if binding is not None:
                 bindings.append(binding)
             else:
@@ -157,10 +197,17 @@ class StimulusResolver:
                 correlation,
             )
 
-        plan = self._build_plan(
-            revision, variant_id, topology_rev, test_case, variant, bindings, correlation, request
+        plan, denial = self._build_plan(
+            revision,
+            variant_id,
+            topology_rev,
+            test_case,
+            variant,
+            bindings,
+            correlation,
+            request,
+            at,
         )
-        plan, denial = self._apply_safety(plan, test_case, at)
         if denial is not None:
             return self._audited(
                 Resolution(status=ResolutionStatus.REJECTED, rejections=(denial,)),
@@ -168,11 +215,55 @@ class StimulusResolver:
                 topology_rev.tenant,
                 correlation,
             )
+        assert plan is not None
         return self._audited(
             Resolution(status=ResolutionStatus.RESOLVED, plan=plan),
             test_case,
             topology_rev.tenant,
             correlation,
+        )
+
+    def _override_key_rejections(
+        self, test_case: TestCase, request: ResolveRequest
+    ) -> list[Rejection]:
+        known = {r.id for r in test_case.requirements}
+        return [
+            Rejection(
+                code="unknown_requirement_override",
+                reason=(
+                    f"override key {key} is not a requirement of {test_case.id}; "
+                    "overrides apply only to declared requirements"
+                ),
+                subject=key,
+                details={"requirements": tuple(sorted(known))},
+            )
+            for key in sorted(set(request.overrides) - known)
+        ]
+
+    def _prohibited_denial(
+        self, revision: TestCaseRevision, request: ResolveRequest, at: datetime
+    ) -> Rejection:
+        test_case = revision.test_case
+        context = SafetyContext(
+            subject_type="test_case",
+            subject_id=test_case.id,
+            subject_hash=revision.content_hash,
+            tenant=request.topology_revision.tenant,
+            safety_class=test_case.safety_class,
+            requested_by=request.requested_by,
+        )
+        decision = self._policy.evaluate_safety(context, (), at=at)
+        if not decision.denied:  # pragma: no cover - policy denies prohibited with no override
+            raise InvariantViolationError(
+                "policy did not deny a prohibited test case",
+                code="prohibited_not_denied",
+                details={"test_case": test_case.id},
+            )
+        return Rejection(
+            code="safety_denied",
+            reason=f"{test_case.safety_class.value}: {decision.reasons[0]}",
+            subject=test_case.id,
+            decision=decision,
         )
 
     # -- topology checks ---------------------------------------------------------------
@@ -191,21 +282,16 @@ class StimulusResolver:
             )
             return rejections
         topology = revision.topology
-        if self._approvals is not None:
-            from cyberrange.topology import Severity, validate_topology
-
-            report = validate_topology(topology, self._approvals)
-            errors = tuple(
-                sorted({d.code for d in report.diagnostics if d.severity is Severity.ERROR})
-            )
-            if errors:
-                rejections.append(
-                    Rejection(
-                        code="topology_invalid",
-                        reason=f"the topology has validation errors: {', '.join(errors)}",
-                        diagnostics=errors,
-                    )
+        report = validate_topology(topology, self._approvals)
+        errors = tuple(sorted({d.code for d in report.diagnostics if d.severity is Severity.ERROR}))
+        if errors:
+            rejections.append(
+                Rejection(
+                    code="topology_invalid",
+                    reason=f"the topology has validation errors: {', '.join(errors)}",
+                    diagnostics=errors,
                 )
+            )
         for req in test_case.requirements:
             rejections.extend(self._requirement_topology_problems(req, topology))
         egress_context = request.egress_context or EgressContext(
@@ -282,7 +368,7 @@ class StimulusResolver:
         self,
         req: StimulusRequirement,
         test_case: TestCase,
-        variant: object,
+        variant: TestCaseVariant,
         topology: Topology,
         graph: TopologyGraph,
         request: ResolveRequest,
@@ -294,6 +380,8 @@ class StimulusResolver:
                 input_kind=req.input_kind,
                 reason=f"no binding rule matches requirement {req.id} ({req.input_kind.value})",
             )
+        rate = self._effective_rate(req, variant)
+        duration = self._effective_duration(req, variant)
         eligible: list[tuple[RegisteredAdapter, bool]] = []
         rejected: list[RejectedCandidate] = []
         for name in rule.candidates:
@@ -307,7 +395,9 @@ class StimulusResolver:
                     )
                 )
                 continue
-            problem = self._eligibility_problem(entry.manifest, req, rule, test_case)
+            problem = self._eligibility_problem(
+                entry.manifest, req, rule, test_case, rate, duration
+            )
             if problem is not None:
                 code, reason = problem
                 rejected.append(
@@ -356,7 +446,10 @@ class StimulusResolver:
         req: StimulusRequirement,
         rule: BindingRule,
         test_case: TestCase,
+        rate_pps: int | None,
+        duration_seconds: int | None,
     ) -> tuple[str, str] | None:
+        """Eligibility against the *effective* rate/duration (variant override, else req)."""
         if req.input_kind not in manifest.inputs.accepts:
             return (
                 "input_kind_unsupported",
@@ -392,16 +485,16 @@ class StimulusResolver:
                     "os_unsupported",
                     f"adapter does not support target OS: {', '.join(missing_os)}",
                 )
-        rate_problem = self._rate_problem(manifest, req)
+        rate_problem = self._rate_problem(manifest, rate_pps)
         if rate_problem is not None:
             return rate_problem
         duration_bounds = manifest.inputs.duration_seconds
-        if req.duration_seconds is not None and duration_bounds is not None:
+        if duration_seconds is not None and duration_bounds is not None:
             low, high = duration_bounds
-            if not low <= req.duration_seconds <= high:
+            if not low <= duration_seconds <= high:
                 return (
                     "duration_unsupported",
-                    f"duration {req.duration_seconds}s is outside the adapter's [{low}, {high}]s",
+                    f"duration {duration_seconds}s is outside the adapter's [{low}, {high}]s",
                 )
         allowed_rank = test_case.safety_class.rank
         if rule.max_safety_class is not None:
@@ -415,24 +508,22 @@ class StimulusResolver:
         return None
 
     @staticmethod
-    def _rate_problem(
-        manifest: CapabilityManifest, req: StimulusRequirement
-    ) -> tuple[str, str] | None:
-        if req.rate_pps is None:
+    def _rate_problem(manifest: CapabilityManifest, rate_pps: int | None) -> tuple[str, str] | None:
+        if rate_pps is None:
             return None
         bounds = manifest.inputs.rate_pps
         if bounds is not None:
             low, high = bounds
-            if not low <= req.rate_pps <= high:
+            if not low <= rate_pps <= high:
                 return (
                     "rate_unsupported",
-                    f"rate {req.rate_pps} pps is outside the adapter's [{low}, {high}] pps",
+                    f"rate {rate_pps} pps is outside the adapter's [{low}, {high}] pps",
                 )
         capacity = manifest.tool.capacity.get("rate_pps")
-        if capacity is not None and req.rate_pps > capacity:
+        if capacity is not None and rate_pps > capacity:
             return (
                 "capacity_exceeded",
-                f"rate {req.rate_pps} pps exceeds the adapter capacity of {capacity} pps",
+                f"rate {rate_pps} pps exceeds the adapter capacity of {capacity} pps",
             )
         return None
 
@@ -447,14 +538,19 @@ class StimulusResolver:
             for entry, is_preferred in eligible:
                 if entry.name == override_name:
                     return entry, is_preferred
-            raise PolicyDeniedError(
-                f"override {override_name} for requirement {req.id} is not in the eligible set",
-                code="override_not_eligible",
-                details={
-                    "requirement": req.id,
-                    "requested": override_name,
-                    "eligible": [e.name for e, _ in eligible],
-                },
+            raise _OverrideRejected(
+                Rejection(
+                    code="override_not_eligible",
+                    reason=(
+                        f"override {override_name} for requirement {req.id} is not in the "
+                        "eligible set"
+                    ),
+                    subject=req.id,
+                    details={
+                        "requested": override_name,
+                        "eligible": tuple(sorted(e.name for e, _ in eligible)),
+                    },
+                )
             )
         if not eligible:
             return None
@@ -468,7 +564,7 @@ class StimulusResolver:
         is_preferred: bool,
         override_name: str | None,
         topology: Topology,
-        variant: object,
+        variant: TestCaseVariant,
         rejected: tuple[RejectedCandidate, ...],
     ) -> RequirementBinding:
         source_nodes = self._role_nodes(topology, req.source_role)
@@ -529,12 +625,12 @@ class StimulusResolver:
         return tuple(sorted(n.id for n in topology.nodes_with_role(role)))
 
     @staticmethod
-    def _effective_rate(req: StimulusRequirement, variant: object) -> int | None:
+    def _effective_rate(req: StimulusRequirement, variant: TestCaseVariant) -> int | None:
         override = getattr(variant, "rate_pps", None)
         return override if override is not None else req.rate_pps
 
     @staticmethod
-    def _effective_duration(req: StimulusRequirement, variant: object) -> int | None:
+    def _effective_duration(req: StimulusRequirement, variant: TestCaseVariant) -> int | None:
         override = getattr(variant, "duration_seconds", None)
         return override if override is not None else req.duration_seconds
 
@@ -546,12 +642,15 @@ class StimulusResolver:
         variant_id: str,
         topology_rev: TopologyRevision,
         test_case: TestCase,
-        variant: object,
+        variant: TestCaseVariant,
         bindings: list[RequirementBinding],
         correlation: str,
         request: ResolveRequest,
-    ) -> StimulusPlan:
+        at: datetime,
+    ) -> tuple[StimulusPlan | None, Rejection | None]:
+        """Build the plan once, with its real safety decision; or return the denial."""
         assert topology_rev.number is not None
+        topology = topology_rev.topology
         stimulus_seconds = self._stimulus_seconds(bindings, variant)
         phases = (
             PhaseWindow(phase=RunPhase.BASELINE, duration_seconds=BASELINE_SECONDS),
@@ -562,6 +661,7 @@ class StimulusResolver:
         total = sum(p.duration_seconds for p in phases)
         rates = [b.rate_ceiling_pps for b in bindings if b.rate_ceiling_pps is not None]
         volumes = [b.volume_bytes for b in bindings if b.volume_bytes is not None]
+        durations = [b.duration_seconds for b in bindings if b.duration_seconds is not None]
         limits = RunLimits(
             max_duration_seconds=total,
             max_rate_pps=max(rates) if rates else None,
@@ -573,78 +673,78 @@ class StimulusResolver:
         )
         telemetry = tuple(sorted({t for b in bindings for t in b.expected_telemetry}))
         egress_context = request.egress_context or EgressContext(
-            tenant=topology_rev.tenant, approved=topology_rev.topology.egress.allow
+            tenant=topology_rev.tenant, approved=topology.egress.allow
         )
-        egress_decision = self._policy.evaluate_egress_rules(
-            topology_rev.topology.egress.allow, egress_context
-        )
-        plan = StimulusPlan(
-            id=self._ids.new_id(IdPrefix.STIMULUS_PLAN),
-            test_case=revision.ref(variant_id),
-            topology_revision=RevisionRef(
+        egress_decision = self._policy.evaluate_egress_rules(topology.egress.allow, egress_context)
+        plan_id = self._ids.new_id(IdPrefix.STIMULUS_PLAN)
+        fields: dict[str, Any] = {
+            "id": plan_id,
+            "test_case": revision.ref(variant_id),
+            "topology_revision": RevisionRef(
                 id=topology_rev.id,
                 number=topology_rev.number,
                 content_hash=topology_rev.content_hash,
             ),
-            tenant=topology_rev.tenant,
-            scenario_family=test_case.scenario_family,
-            control_class=test_case.control_class,
-            safety_class=test_case.safety_class,
-            enforcement_mode=request.enforcement_mode,
-            bindings=tuple(bindings),
-            adapters=tuple(pins),
-            phases=phases,
-            limits=limits,
-            expected_telemetry=telemetry,
-            safety_decision=egress_decision,  # placeholder; overwritten below (hash-excluded)
-            egress_decision=egress_decision,
-            resolved_by=request.requested_by,
-            resolved_at=self._clock.now(),
-            correlation_id=correlation,
-        )
-        return plan
-
-    @staticmethod
-    def _stimulus_seconds(bindings: list[RequirementBinding], variant: object) -> int:
-        override = getattr(variant, "duration_seconds", None)
-        if override is not None:
-            return int(override)
-        durations = [b.duration_seconds for b in bindings if b.duration_seconds is not None]
-        return max(durations) if durations else DEFAULT_STIMULUS_SECONDS
-
-    def _apply_safety(
-        self, plan: StimulusPlan, test_case: TestCase, at: datetime
-    ) -> tuple[StimulusPlan, Rejection | None]:
-        subject_hash = plan.compute_hash()
-        targets = tuple(sorted({n for b in plan.bindings for n in b.destination_nodes}))
-        durations = [b.duration_seconds for b in plan.bindings if b.duration_seconds is not None]
-        rates = [b.rate_ceiling_pps for b in plan.bindings if b.rate_ceiling_pps is not None]
+            "tenant": topology_rev.tenant,
+            "scenario_family": test_case.scenario_family,
+            "control_class": test_case.control_class,
+            "safety_class": test_case.safety_class,
+            "enforcement_mode": request.enforcement_mode,
+            "bindings": tuple(bindings),
+            "adapters": tuple(pins),
+            "phases": phases,
+            "limits": limits,
+            "expected_telemetry": telemetry,
+            "egress_decision": egress_decision,
+            "resolved_by": request.requested_by,
+            "resolved_at": self._clock.now(),
+            "correlation_id": correlation,
+        }
+        # The plan hash excludes the derived decisions, so it can be computed before them
+        # (an approval binds to this hash); model_construct is used for that hash only.
+        subject_hash = StimulusPlan.model_construct(
+            **fields, safety_decision=None, approval_requirement=None
+        ).compute_hash()
         context = SafetyContext(
             subject_type="stimulus_plan",
-            subject_id=plan.id,
+            subject_id=plan_id,
             subject_hash=subject_hash,
-            tenant=plan.tenant,
+            tenant=topology_rev.tenant,
             safety_class=test_case.safety_class,
-            requested_by=plan.resolved_by,
-            targets=targets,
+            requested_by=request.requested_by,
+            targets=tuple(sorted({n for b in bindings for n in b.destination_nodes})),
             duration_seconds=max(durations) if durations else None,
             rate_pps=max(rates) if rates else None,
-            range_isolated=True,
+            range_isolated=self._range_isolated(topology),
         )
         decision = self._policy.evaluate_safety(context, (), at=at)
         if decision.denied:
-            plan = plan.evolve(safety_decision=decision)
-            return plan, Rejection(
+            return None, Rejection(
                 code="safety_denied",
                 reason=f"{test_case.safety_class.value}: {decision.reasons[0]}",
                 subject=test_case.id,
                 decision=decision,
             )
-        plan = plan.evolve(
+        plan = StimulusPlan(
+            **fields,
             safety_decision=decision,
             approval_requirement=decision if decision.needs_approval else None,
         )
         return plan, None
+
+    @staticmethod
+    def _range_isolated(topology: Topology) -> bool:
+        """Isolated only with no egress allowances and no external enclave (fail closed)."""
+        has_enclave = any(n.type is NodeType.EXTERNAL_ENCLAVE for n in topology.nodes)
+        return not topology.egress.allow and not has_enclave
+
+    @staticmethod
+    def _stimulus_seconds(bindings: list[RequirementBinding], variant: TestCaseVariant) -> int:
+        override = getattr(variant, "duration_seconds", None)
+        if override is not None:
+            return int(override)
+        durations = [b.duration_seconds for b in bindings if b.duration_seconds is not None]
+        return max(durations) if durations else DEFAULT_STIMULUS_SECONDS
 
     # -- audit -------------------------------------------------------------------------
 

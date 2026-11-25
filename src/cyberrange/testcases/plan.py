@@ -28,6 +28,7 @@ from cyberrange.domain import (
     CorrelationId,
     CyberRangeError,
     DomainModel,
+    FrozenMap,
     IdPrefix,
     Name,
     NodeRole,
@@ -191,6 +192,8 @@ class Rejection(DomainModel):
     subject: Name | None = None
     decision: PolicyDecision | None = None
     diagnostics: tuple[Code, ...] = ()
+    details: FrozenMap[str, str | tuple[str, ...]] = Field(default_factory=dict)
+    """Machine-readable context, e.g. the eligible adapter set of a refused override."""
 
 
 class Resolution(DomainModel):

@@ -16,7 +16,8 @@ from cyberrange.domain import (
     EgressPolicy,
     EgressRule,
     FixedClock,
-    PolicyDeniedError,
+    NodeRole,
+    NotFoundError,
     RunPhase,
     SafetyClass,
     SequentialIdFactory,
@@ -26,6 +27,7 @@ from cyberrange.policy import PolicyDecision
 from cyberrange.testcases import (
     ResolutionStatus,
     ResolveRequest,
+    StimulusResolver,
 )
 from cyberrange.testcases import (
     TestCase as CaseModel,
@@ -34,6 +36,7 @@ from cyberrange.testcases import (
     TestCaseCatalog as Catalog,
 )
 from cyberrange.testcases.fixtures import build_stimulus_registry
+from cyberrange.topology import StaticApprovalLookup
 
 from . import _fixtures as fx
 from .conftest import registry_in_order
@@ -249,17 +252,42 @@ def test_missing_inspection_path_rejected(make_resolver) -> None:
 # --- Acceptance 5: authorized compatible override --------------------------------------
 
 
-def test_override_outside_eligible_set_rejected(make_resolver) -> None:
-    """Acceptance 5: an override that is not in the eligible set is refused (fail closed)."""
+def test_override_outside_eligible_set_rejected(make_resolver, audit) -> None:
+    """Acceptance 5: an override outside the eligible set is a REJECTED, audited resolution."""
     rev = fx.approved(fx.ips_topology())
-    with pytest.raises(PolicyDeniedError) as info:
-        _resolve(
-            make_resolver(),
-            "tcs_ipsPcapReplay",
-            rev,
-            overrides={"req_pcap_replay": "caldera"},
-        )
-    assert info.value.code == "override_not_eligible"
+    res = _resolve(
+        make_resolver(audit=audit),
+        "tcs_ipsPcapReplay",
+        rev,
+        overrides={"req_pcap_replay": "caldera"},
+    )
+    assert res.status is ResolutionStatus.REJECTED
+    assert res.plan is None
+    rejection = res.rejections[0]
+    assert rejection.code == "override_not_eligible"
+    assert rejection.details["requested"] == "caldera"
+    assert rejection.details["eligible"] == ("ostinato", "trex-traffic")
+    events = audit.find(action="testcase.resolve")
+    assert len(events) == 1
+    assert events[0].details["rejections"] == ("override_not_eligible",)
+
+
+def test_override_for_unknown_requirement_rejected(make_resolver, audit) -> None:
+    """Fail closed: an override keyed by a non-requirement id is rejected, never ignored."""
+    rev = fx.approved(fx.ips_topology())
+    res = _resolve(
+        make_resolver(audit=audit),
+        "tcs_ipsPcapReplay",
+        rev,
+        overrides={"nonexistent": "caldera"},
+    )
+    assert res.status is ResolutionStatus.REJECTED
+    assert res.plan is None
+    rejection = res.rejections[0]
+    assert rejection.code == "unknown_requirement_override"
+    assert rejection.subject == "nonexistent"
+    assert rejection.details["requirements"] == ("req_pcap_replay",)
+    assert len(audit.find(action="testcase.resolve")) == 1
 
 
 def test_valid_override_recorded_in_plan(make_resolver) -> None:
@@ -362,3 +390,208 @@ def test_resolve_emits_audit_event(make_resolver, audit) -> None:
     events = audit.find(action="testcase.resolve")
     assert len(events) == 1
     assert events[0].subject_id == "tcs_ipsBaselineHttp"
+
+
+# --- Variant overrides are checked against adapter eligibility --------------------------
+
+
+def _replay_case(**kw: Any) -> CaseModel:
+    return _case(
+        id="tcs_replayVariants",
+        requirements=[
+            _req(
+                id="req_replay",
+                input_kind="pcap",
+                source_role="generator",
+                destination_role="traffic_sink",
+                require_inspection=True,
+                capabilities=["replay"],
+                rate_pps=20000,
+                duration_seconds=120,
+            )
+        ],
+        **kw,
+    )
+
+
+def test_variant_rate_below_preferred_range_falls_back(make_resolver, clock, ids) -> None:
+    """A variant rate outside the preferred adapter's range uses the recorded fallback."""
+    case = _replay_case(
+        variants=[
+            {"id": "default", "title": "Default"},
+            {"id": "slow", "title": "Slow", "rate_pps": 500},
+        ]
+    )
+    catalog = _catalog_with(case, clock, ids)
+    rev = fx.approved(fx.ips_topology())
+    base = _resolve(make_resolver(catalog=catalog), "tcs_replayVariants", rev)
+    assert base.plan.bindings[0].adapter.name == "trex-traffic"
+    res = _resolve(make_resolver(catalog=catalog), "tcs_replayVariants", rev, variant_id="slow")
+    assert res.status is ResolutionStatus.RESOLVED
+    binding = res.plan.bindings[0]
+    assert binding.adapter.name == "ostinato"
+    assert binding.fallback_used is True
+    assert binding.rate_ceiling_pps == 500
+    assert any(
+        c.adapter == "trex-traffic" and c.code == "rate_unsupported" for c in binding.rejected
+    )
+
+
+def test_variant_rate_above_capacity_needs_authoring(make_resolver, clock, ids) -> None:
+    """A variant rate above every candidate's capacity is NEEDS_AUTHORING naming the requirement."""
+    case = _replay_case(
+        variants=[
+            {"id": "default", "title": "Default"},
+            {"id": "huge", "title": "Huge", "rate_pps": 50_000_000},
+        ]
+    )
+    catalog = _catalog_with(case, clock, ids)
+    rev = fx.approved(fx.ips_topology())
+    res = _resolve(make_resolver(catalog=catalog), "tcs_replayVariants", rev, variant_id="huge")
+    assert res.status is ResolutionStatus.NEEDS_AUTHORING
+    assert res.plan is None
+    unmet = res.unmet[0]
+    assert unmet.requirement_id == "req_replay"
+    codes = {c.adapter: c.code for c in unmet.rejected}
+    assert codes["trex-traffic"] in {"rate_unsupported", "capacity_exceeded"}
+    assert codes["ostinato"] in {"rate_unsupported", "capacity_exceeded"}
+
+
+def test_variant_duration_above_adapter_range_needs_authoring(make_resolver, clock, ids) -> None:
+    """A variant duration beyond the preferred adapter's range is never bound to it."""
+    case = _replay_case(
+        variants=[
+            {"id": "default", "title": "Default"},
+            {"id": "long", "title": "Long", "duration_seconds": 100_000},
+        ]
+    )
+    catalog = _catalog_with(case, clock, ids)
+    rev = fx.approved(fx.ips_topology())
+    res = _resolve(make_resolver(catalog=catalog), "tcs_replayVariants", rev, variant_id="long")
+    assert res.status is ResolutionStatus.NEEDS_AUTHORING
+    assert res.plan is None
+    assert res.unmet[0].requirement_id == "req_replay"
+    assert all(c.code == "duration_unsupported" for c in res.unmet[0].rejected)
+
+
+def test_unknown_variant_raises_stable_error(make_resolver) -> None:
+    """An unknown variant id raises a CyberRangeError with a stable code."""
+    rev = fx.approved(fx.ips_topology())
+    with pytest.raises(NotFoundError) as info:
+        _resolve(make_resolver(), "tcs_ipsBaselineHttp", rev, variant_id="nope")
+    assert info.value.code == "variant_not_found"
+
+
+# --- Gate ordering, topology problems and ineligible candidates -------------------------
+
+
+def test_prohibited_refused_as_prohibited_even_with_unmet_requirement(
+    make_resolver, clock, ids
+) -> None:
+    """The safety-class gate runs before binding: prohibited is never NEEDS_AUTHORING."""
+    case = _case(
+        id="tcs_prohibitedUnmet",
+        safety_class="prohibited",
+        requirements=[
+            _req(
+                source_role="generator",
+                destination_role="traffic_sink",
+                require_inspection=True,
+                capabilities=["no_such_capability"],
+            )
+        ],
+    )
+    catalog = _catalog_with(case, clock, ids)
+    rev = fx.approved(fx.ips_topology())
+    res = _resolve(make_resolver(catalog=catalog), "tcs_prohibitedUnmet", rev)
+    assert res.status is ResolutionStatus.REJECTED
+    assert [r.code for r in res.rejections] == ["safety_denied"]
+    assert res.rejections[0].decision.denied is True
+
+
+def test_endpoint_target_not_range_owned_rejected(make_resolver) -> None:
+    """An endpoint requirement against a node not flagged range_owned is rejected."""
+    topo = fx.edr_topology()
+    topo = topo.evolve(
+        nodes=tuple(
+            n.evolve(range_owned=False) if n.role is NodeRole.ENDPOINT else n for n in topo.nodes
+        )
+    )
+    res = _resolve(make_resolver(), "tcs_edrDiscoveryT1082", fx.approved(topo))
+    assert res.status is ResolutionStatus.REJECTED
+    assert any(r.code == "target_not_range_owned" for r in res.rejections)
+
+
+def test_unapproved_image_makes_topology_invalid(make_resolver, clock, ids, engine) -> None:
+    """A topology that fails T04 validation is rejected as topology_invalid."""
+    rev = fx.approved(fx.ips_topology())
+    resolver = StimulusResolver(
+        catalog=fx_default_catalog(clock, ids),
+        registry=build_stimulus_registry(clock=clock, ids=ids),
+        policy=engine,
+        clock=clock,
+        ids=ids,
+        approvals=StaticApprovalLookup(),  # nothing approved
+    )
+    res = _resolve(resolver, "tcs_ipsBaselineHttp", rev)
+    assert res.status is ResolutionStatus.REJECTED
+    assert any(r.code == "topology_invalid" for r in res.rejections)
+
+
+def test_missing_approvals_lookup_fails_closed(clock, ids, engine) -> None:
+    """With no approvals lookup supplied validation still runs and nothing is approved."""
+    resolver = StimulusResolver(
+        catalog=fx_default_catalog(clock, ids),
+        registry=build_stimulus_registry(clock=clock, ids=ids),
+        policy=engine,
+        clock=clock,
+        ids=ids,
+    )
+    res = _resolve(resolver, "tcs_ipsBaselineHttp", fx.approved(fx.ips_topology()))
+    assert res.status is ResolutionStatus.REJECTED
+    assert any(r.code == "topology_invalid" for r in res.rejections)
+
+
+def test_registered_but_ineligible_candidate_is_rejected_with_reason(
+    make_resolver, clock, ids
+) -> None:
+    """A registered adapter lacking a required capability is not used and names why."""
+    case = _case(
+        id="tcs_needsStateful",
+        requirements=[
+            _req(
+                id="req_stateful",
+                input_kind="crafted_stream",
+                source_role="generator",
+                destination_role="traffic_sink",
+                require_inspection=True,
+                capabilities=["packet_craft", "stateful"],
+            )
+        ],
+    )
+    catalog = _catalog_with(case, clock, ids)
+    rev = fx.approved(fx.ips_topology())
+    res = _resolve(make_resolver(catalog=catalog), "tcs_needsStateful", rev)
+    assert res.status is ResolutionStatus.NEEDS_AUTHORING
+    unmet = res.unmet[0]
+    assert unmet.requirement_id == "req_stateful"
+    assert any(c.code == "capability_missing" for c in unmet.rejected)
+
+
+def test_externally_connected_topology_is_not_range_isolated() -> None:
+    """range_isolated is derived from the topology: an egress allowance means not isolated."""
+    topo = fx.ips_topology()
+    assert StimulusResolver._range_isolated(topo) is True
+    allow = EgressPolicy(
+        allow=(
+            EgressRule(
+                id="eg1",
+                destination="10.0.0.0/24",
+                protocol=TransportProtocol.TCP,
+                ports=(443,),
+                source_node="sink",
+                justification="narrow allowance used to check isolation derivation",
+            ),
+        )
+    )
+    assert StimulusResolver._range_isolated(topo.evolve(egress=allow)) is False
