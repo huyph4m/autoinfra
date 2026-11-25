@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from cyberrange.domain import (
+    DEFAULT_EPOCH,
     EgressPolicy,
     EgressRule,
     FixedClock,
@@ -595,3 +596,82 @@ def test_externally_connected_topology_is_not_range_isolated() -> None:
         )
     )
     assert StimulusResolver._range_isolated(topo.evolve(egress=allow)) is False
+
+
+# --- Safety subject hash binds to the final plan; range_isolated is derived -------------
+
+
+class _SpyPolicy:
+    """Delegates to a real PolicyEngine and records every SafetyContext it evaluates."""
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self.contexts: list[Any] = []
+
+    def evaluate_safety(self, context, approvals, **kw):
+        self.contexts.append(context)
+        return self._inner.evaluate_safety(context, approvals, **kw)
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def _spy_resolver(clock, ids, engine, spy_cls=_SpyPolicy):
+    spy = spy_cls(engine)
+    resolver = StimulusResolver(
+        catalog=fx_default_catalog(clock, ids),
+        registry=build_stimulus_registry(clock=clock, ids=ids),
+        policy=spy,
+        clock=clock,
+        ids=ids,
+        approvals=fx.lookup(),
+    )
+    return resolver, spy
+
+
+def _shipped_ids() -> list[str]:
+    from cyberrange.domain import FixedClock as _Clock
+    from cyberrange.testcases import load_default_catalog
+
+    cat = load_default_catalog(clock=_Clock(DEFAULT_EPOCH), ids=SequentialIdFactory())
+    return sorted(r.test_case_id for r in cat.latest())
+
+
+@pytest.mark.parametrize("case_id", _shipped_ids())
+def test_safety_subject_hash_equals_final_plan_hash(clock, ids, engine, case_id) -> None:
+    """The hash the safety decision/approval binds to is exactly the final plan's hash."""
+    resolver, spy = _spy_resolver(clock, ids, engine)
+    tc = resolver._catalog.get(case_id).test_case
+    rev = fx.approved(fx.topology_for(tc.scenario_family, tc.control_class.value))
+    res = _resolve(resolver, case_id, rev)
+    assert res.status is ResolutionStatus.RESOLVED
+    assert len(spy.contexts) == 1
+    assert spy.contexts[0].subject_hash == res.plan.compute_hash()
+    assert spy.contexts[0].subject_id == res.plan.id
+    assert spy.contexts[0].range_isolated is True
+
+
+def test_egress_allowing_topology_is_not_range_isolated_in_safety_context(
+    clock, ids, engine
+) -> None:
+    """The SafetyContext carries range_isolated=False and policy refuses the plan."""
+    allow = EgressPolicy(
+        allow=(
+            EgressRule(
+                id="eg1",
+                destination="10.0.0.0/24",
+                protocol=TransportProtocol.TCP,
+                ports=(443,),
+                source_node="sink",
+                justification="narrow allowance used to check isolation derivation",
+            ),
+        )
+    )
+    resolver, spy = _spy_resolver(clock, ids, engine)
+    rev = fx.approved(fx.ips_topology().evolve(egress=allow))
+    res = _resolve(resolver, "tcs_ipsBaselineHttp", rev)
+    assert len(spy.contexts) == 1
+    assert spy.contexts[0].range_isolated is False
+    assert res.status is ResolutionStatus.REJECTED
+    rejection = next(r for r in res.rejections if r.code == "safety_denied")
+    assert "isolated" in rejection.reason

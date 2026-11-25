@@ -17,6 +17,11 @@ revision into an explainable :class:`Resolution`. It:
 5. emits a frozen :class:`StimulusPlan` with the per-choice rationale and every rejected
    candidate.
 
+**Safety caps:** the safety class's rate and duration ceilings are policy, not adapter
+eligibility. A variant rate above the class cap is refused as ``safety_denied`` (REJECTED,
+with the policy decision), not ``NEEDS_AUTHORING``; adapter range/capacity limits, by
+contrast, filter candidates and can yield ``NEEDS_AUTHORING``.
+
 **No silent fallback:** if any requirement has no eligible approved binding the result is
 ``NEEDS_AUTHORING`` naming the gap; no plan is produced and nothing is substituted.
 """
@@ -700,11 +705,10 @@ class StimulusResolver:
             "resolved_at": self._clock.now(),
             "correlation_id": correlation,
         }
-        # The plan hash excludes the derived decisions, so it can be computed before them
-        # (an approval binds to this hash); model_construct is used for that hash only.
-        subject_hash = StimulusPlan.model_construct(
-            **fields, safety_decision=None, approval_requirement=None
-        ).compute_hash()
+        # The plan hash excludes the derived decisions (an approval binds to it), so a fully
+        # validated draft carrying the egress decision as a stand-in yields the final hash.
+        draft = StimulusPlan(**fields, safety_decision=egress_decision)
+        subject_hash = draft.compute_hash()
         context = SafetyContext(
             subject_type="stimulus_plan",
             subject_id=plan_id,
@@ -725,8 +729,7 @@ class StimulusResolver:
                 subject=test_case.id,
                 decision=decision,
             )
-        plan = StimulusPlan(
-            **fields,
+        plan = draft.evolve(
             safety_decision=decision,
             approval_requirement=decision if decision.needs_approval else None,
         )
