@@ -1,0 +1,59 @@
+# Initial stimulus binding rules (plan §6.3). A rule maps a requirement to a preferred
+# engine and its approved fallbacks; the resolver resolves each name against the adapter
+# registry and keeps only approved, capable, eligible candidates. "complement" is the
+# §6.3 "typical complement" and is informational only (not selected here). The adapter
+# names are the T11 tools (resolved from the registry; see testcases.fixtures for the
+# development stubs that stand in until T11 merges).
+
+binding_rules:
+  - id: br-high-rate-network
+    description: >-
+      §6.3 row 1 - high-rate repeatable stateful/stateless network workload. Preferred
+      TRex; Ostinato is an approved lower-rate fallback. Selected when generator ports
+      have the path, capacity and exclusive reservation.
+    predicate:
+      input_kind: traffic_profile
+    preferred: trex-traffic
+    fallbacks: [ostinato]
+    complement: ostinato
+
+  - id: br-precise-packet-craft
+    description: >-
+      §6.3 row 2 - precise packet craft, protocol variation or replay fidelity. Preferred
+      Ostinato (packet-level control); TRex provides surrounding background load.
+    predicate:
+      input_kind: crafted_stream
+    preferred: ostinato
+    complement: trex-traffic
+
+  - id: br-endpoint-behavior
+    description: >-
+      §6.3 row 3 - non-destructive endpoint behaviour validation. Preferred Atomic Red
+      Team; Caldera is an approved fallback. Requires a range-owned endpoint and an
+      approved behaviour category.
+    predicate:
+      input_kind: endpoint_action
+    preferred: atomic-red-team
+    fallbacks: [caldera]
+    complement: trex-traffic
+    max_safety_class: controlled_validation
+
+  - id: br-adversary-emulation
+    description: >-
+      §6.3 row 4 - coordinated time-sequenced endpoint emulation. Preferred MITRE Caldera,
+      with validated controller, agents, policy, isolation and target health.
+    predicate:
+      input_kind: adversary_profile
+    preferred: caldera
+    complement: trex-traffic
+    max_safety_class: controlled_validation
+
+  - id: br-replay-universal
+    description: >-
+      §6.3 row 5 - PCAP replay through the universal adapter path: any approved conformant
+      tool that accepts a PCAP and declares the replay capability. Preferred TRex, with
+      Ostinato as an approved fallback.
+    predicate:
+      input_kind: pcap
+    preferred: trex-traffic
+    fallbacks: [ostinato]
