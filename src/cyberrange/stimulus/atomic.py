@@ -135,7 +135,12 @@ class AtomicRedTeamDriver(SimulatedDriver):
                         metrics={"detection_expected": True},
                     )
                 )
-        cleanup_state = "completed" if completed == len(config.technique_ids) else "partial"
+        if completed == 0:
+            cleanup_state = "not_required"  # nothing ran, so nothing to clean up
+        elif completed == len(config.technique_ids):
+            cleanup_state = "completed"
+        else:
+            cleanup_state = "partial"
         counters = {
             "techniques": len(config.technique_ids),
             "executed": completed,

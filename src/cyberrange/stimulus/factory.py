@@ -49,7 +49,7 @@ def plant_range_node(
     reservation_id: str,
     name: str,
     *,
-    tenant: str | None = None,
+    tenant: str,
     os: str | None = None,
     plane: str = "lab_data",
     range_owned: bool = True,
@@ -60,7 +60,8 @@ def plant_range_node(
 
     These rows are provider truth created by the compute/network adapters in a real run;
     the stimulus adapters never create or clean them up -- they only read them to prove
-    target ownership (plan §10.3 safeguards)."""
+    target ownership (plan §10.3 safeguards). ``tenant`` is required: a node whose tenant
+    differs from the calling context's is not a valid target."""
     attributes: dict[str, Any] = {"range_owned": range_owned, "plane": plane}
     if os is not None:
         attributes["os"] = os

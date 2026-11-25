@@ -116,10 +116,31 @@ def test_interrupted_run_records_cleanup_partial(env: StimulusEnv) -> None:
         ),
     ).raise_for_status()
     a.execute(ctx, req("stimulus.run.start", "s", "eng")).raise_for_status()
-    env.clock.advance(10)  # only a fraction of the planned duration
+    env.clock.advance(60)  # some, but not all, techniques have run
     stop = a.execute(ctx, req("stimulus.run.stop", "p", "eng"))
     assert stop.ok
     export = a.execute(ctx, req("stimulus.results.export", "x", "eng"))
     gt = export.outputs["ground_truth"]
     assert gt["cleanup_state"] == "partial"
     assert gt["partial"] is True
+
+
+def test_stop_before_any_technique_ran_needs_no_cleanup(env: StimulusEnv) -> None:
+    a, ctx = _attach(env)
+    a.execute(
+        ctx,
+        req(
+            "stimulus.profile.configure",
+            "c",
+            "eng",
+            profile="p",
+            duration_seconds=100,
+            targets=["host"],
+            technique_ids=["T1082", "T1016"],
+        ),
+    ).raise_for_status()
+    a.execute(ctx, req("stimulus.run.start", "s", "eng")).raise_for_status()
+    a.execute(ctx, req("stimulus.run.stop", "p", "eng")).raise_for_status()
+    gt = a.execute(ctx, req("stimulus.results.export", "x", "eng")).outputs["ground_truth"]
+    assert gt["cleanup_state"] == "not_required"
+    assert gt["counters"]["executed"] == 0

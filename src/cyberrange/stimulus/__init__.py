@@ -26,6 +26,26 @@ Atomic snapshot-before rule) -> ``stimulus.run.start`` -> ``stimulus.run.pause``
 stops itself when its duration budget is reached; ``lifecycle.stop`` halts every running
 stimulus of the reservation and returns a :class:`StopReceipt` while keeping the ground
 truth so far.
+
+Contract for the run controller (T14):
+
+* **Settling.** A run stops itself at its duration deadline, but the stop is recorded when
+  the next call of the reservation arrives (``results.export``, ``run.*``,
+  ``profile.configure`` and ``lifecycle.stop`` all settle first). The controller should
+  issue a settling call (``results.export`` or ``lifecycle.stop``) at phase end.
+* **Export before cleanup.** Ground truth lives on the engine row, so ``lifecycle.cleanup``
+  and ``engine.detach`` remove it. The controller must export ground truth
+  (``results.export`` or ``export_artifacts``) *before* cleanup so no teardown path erases
+  evidence (invariant 5).
+* **Snapshot receipt.** The Atomic snapshot-before rule is only *format*-checked here (an
+  ``rct_`` receipt id must be supplied for a technique that requires one). The run
+  controller must verify that the receipt exists for the reservation, is a successful
+  snapshot operation and is not stale; this package does not.
+* **Targets.** Nodes are planted with ``plant_range_node(..., tenant=...)``; only
+  ``lab_data`` nodes of the caller's tenant are valid targets. Every call needs the
+  ``engine_control`` secret reference in its ``WorkloadContext``.
+* **Mid-run changes.** ``profile.configure`` on a running or paused engine is rejected
+  (``engine_busy``); the recorded profile and budgets are the ones the run started with.
 """
 
 from cyberrange.stimulus.atomic import (

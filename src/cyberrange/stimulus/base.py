@@ -27,23 +27,33 @@ from typing import Any
 
 from cyberrange.adapters.contract import Call, TrafficAttackAdapter
 from cyberrange.adapters.errors import AdapterRejectedError, ErrorCode
-from cyberrange.adapters.manifest import CapabilityManifest
+from cyberrange.adapters.manifest import CapabilityManifest, InputKind
 from cyberrange.adapters.mock.base import MockAdapter
 from cyberrange.adapters.mock.provider import MockProvider
 from cyberrange.adapters.model import ArtifactRef, ProviderResource, WorkloadContext
-from cyberrange.domain import AuditSink, Clock, IdFactory, ensure_utc, utc_iso
+from cyberrange.domain import (
+    AuditSink,
+    Clock,
+    DomainValidationError,
+    IdFactory,
+    ensure_utc,
+    utc_iso,
+)
 from cyberrange.stimulus.driver import ResolvedConfig, StimulusDriver
 from cyberrange.stimulus.records import GroundTruthRecord, StopReason, StopReceipt
 from cyberrange.stimulus.safety import (
     ENGINE_BUSY,
     ENGINE_NOT_CONFIGURED,
     ENGINE_NOT_RUNNING,
+    INVALID_CONFIG,
     enforce_duration,
+    enforce_implied_volume,
     enforce_rate,
     enforce_volume,
     resolve_targets,
     string_list,
 )
+from cyberrange.stimulus.streams import parse_streams
 
 ENGINE_KIND = "engine"
 ATTACHED, CONFIGURED, RUNNING, PAUSED, STOPPED = (
@@ -150,7 +160,7 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
                 attrs[name] = string_list(value, name)
         for name in ("targets", "agents"):
             if name in attrs:
-                resolve_targets(self.mock, call.reservation_id, attrs[name])
+                resolve_targets(self.mock, call.reservation_id, attrs[name], call.context.tenant)
         self.create(call, kind=ENGINE_KIND, attributes=attrs)
 
     def do_stimulus_engine_detach(self, call: Call) -> None:
@@ -164,11 +174,29 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
     # -- configure ------------------------------------------------------------------
 
     def do_stimulus_profile_configure(self, call: Call) -> None:
+        self._settle(call)
         engine = self._engine(call)
+        status = engine_status(engine.attributes)
+        stored = engine.attributes.get("config")
+        if engine.attributes.get("config_marker") == call.key and stored is not None:
+            # Replay of the configure that bound this config (idempotency): re-affirm it
+            # without re-binding, even while the run it started is in progress.
+            call.outputs["profile_version"] = stored.get("profile_version")
+            return
+        if status in (RUNNING, PAUSED):
+            # Re-binding mid-run would rewrite the evidence of the run in progress.
+            raise AdapterRejectedError(
+                "the engine is running; stop it before binding another profile",
+                code=ENGINE_BUSY,
+                details={"engine": engine.name, "status": status},
+            )
         data: dict[str, Any] = {"profile": call.typed_param("profile", str)}
-        for name in ("profile_version", "mode", "adversary_profile", "planner"):
+        for name in ("profile_version", "adversary_profile", "planner"):
             if call.param(name, None) is not None:
                 data[name] = call.typed_param(name, str)
+        data["mode"] = (
+            call.typed_param("mode", str) if call.param("mode", None) is not None else None
+        ) or self.driver.default_mode
         if call.param("seed", None) is not None:
             data["seed"] = call.typed_param("seed", int)
         for name in ("source_role", "destination_role"):
@@ -182,9 +210,10 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
         if call.param("technique_ids", None) is not None:
             data["technique_ids"] = string_list(call.param("technique_ids"), "technique_ids")
         if call.param("streams", None) is not None:
-            data["streams"] = _stream_specs(call.param("streams"))
+            data["streams"] = parse_streams(call.param("streams"))
         if call.param("snapshot_receipt_id", None) is not None:
             data["snapshot_receipt_id"] = call.typed_param("snapshot_receipt_id", str)
+        self._require_applicable(data)
 
         limits = self.manifest.policy.safety_limits
         data["duration_seconds"] = enforce_duration(
@@ -197,11 +226,66 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
         if call.param("volume_bytes", None) is not None:
             data["volume_bytes"] = enforce_volume(call.param("volume_bytes"), limits)
 
-        config = ResolvedConfig.parse(data)
-        nodes = resolve_targets(self.mock, call.reservation_id, config.targets)
+        try:
+            config = ResolvedConfig.parse(data)
+        except DomainValidationError as exc:
+            raise AdapterRejectedError(
+                "profile configuration has an invalid field",
+                code=INVALID_CONFIG,
+                details={"reason": exc.code},
+            ) from exc
+        self._require_declared(config)
+        nodes = resolve_targets(self.mock, call.reservation_id, config.targets, call.context.tenant)
         self.driver.validate_config(config, nodes)
-        self.update(call, engine, attributes={"config": config.to_data()})
+        enforce_implied_volume(
+            self.driver.implied_volume_bytes(config), config.volume_bytes, limits
+        )
+        self.update(
+            call,
+            engine,
+            attributes={"config": config.to_data(), "config_marker": call.key},
+        )
         call.outputs["profile_version"] = config.profile_version
+
+    def _require_applicable(self, data: dict[str, Any]) -> None:
+        """Fields that this tool has no use for are rejected, never stored unvalidated."""
+        kinds = set(self.driver.input_kinds)
+        rules = {
+            "streams": {InputKind.CRAFTED_STREAM},
+            "technique_ids": {InputKind.ATTACK_TECHNIQUE},
+            "snapshot_receipt_id": {InputKind.ATTACK_TECHNIQUE},
+            "adversary_profile": {InputKind.ADVERSARY_PROFILE},
+            "planner": {InputKind.ADVERSARY_PROFILE},
+        }
+        for name, needed in rules.items():
+            if name in data and not (kinds & needed):
+                raise AdapterRejectedError(
+                    f"{name} does not apply to {self.driver.name}",
+                    code=INVALID_CONFIG,
+                    details={"parameter": name},
+                )
+
+    def _require_declared(self, config: ResolvedConfig) -> None:
+        """``mode`` and the roles must be ones the sealed manifest declares (closed sets)."""
+        manifest = self.manifest
+        declared = {
+            "mode": (config.mode, tuple(manifest.tool.modes)),
+            "source_role": (
+                config.source_role,
+                tuple(str(r.value) for r in manifest.inputs.source_roles),
+            ),
+            "destination_role": (
+                config.destination_role,
+                tuple(str(r.value) for r in manifest.inputs.destination_roles),
+            ),
+        }
+        for name, (value, allowed) in declared.items():
+            if value is not None and value not in allowed:
+                raise AdapterRejectedError(
+                    f"{name} is not declared by this adapter's manifest",
+                    code=INVALID_CONFIG,
+                    details={"parameter": name, "allowed": sorted(allowed)},
+                )
 
     def _accepted(self, which: str) -> tuple[int, int] | None:
         bounds = (
@@ -229,7 +313,7 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
                 details={"engine": engine.name, "status": status},
             )
         config = self._config(engine)
-        resolve_targets(self.mock, call.reservation_id, config.targets)
+        resolve_targets(self.mock, call.reservation_id, config.targets, call.context.tenant)
         now = self.clock.now()
         deadline = now.timestamp() + config.duration_seconds
         self.update(
@@ -285,6 +369,7 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
     # -- results --------------------------------------------------------------------
 
     def do_stimulus_results_export(self, call: Call) -> None:
+        self._settle(call)  # a run past its duration deadline is stopped before it is read
         engine = self._engine(call)
         record = self._current_ground_truth(engine)
         if record is None:
@@ -355,41 +440,60 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
         *,
         elapsed: int | None = None,
     ) -> StopReceipt:
-        config = self._config(engine)
         run = engine.attributes.get("run_state") or {}
-        planned = int(run.get("planned_seconds", config.duration_seconds))
+        reservation_id = engine.reservation_id or call.reservation_id
+        # Fail safe: the halt never depends on the stored configuration being usable. The
+        # ground truth is derived on a best-effort basis; if it cannot be (a corrupt stored
+        # config), the engine is still marked stopped and the receipt says nothing was kept.
+        record: GroundTruthRecord | None = None
+        planned = _int_or(run.get("planned_seconds"), 0)
+        try:
+            config = self._config(engine)
+            planned = _int_or(run.get("planned_seconds"), config.duration_seconds)
+            if elapsed is None:
+                elapsed = self._elapsed(engine, planned)
+            record = self.driver.plan(
+                config,
+                reservation_id,
+                engine.name,
+                elapsed_seconds=elapsed,
+                planned_seconds=planned,
+                stop_reason=reason,
+            )
+        except Exception:
+            record = None
         if elapsed is None:
-            elapsed = self._elapsed(engine, planned)
-        record = self.driver.plan(
-            config,
-            engine.reservation_id or call.reservation_id,
-            engine.name,
-            elapsed_seconds=elapsed,
-            planned_seconds=planned,
-            stop_reason=reason,
-        )
+            elapsed = 0
+        retained = record if record is not None else self._stored_ground_truth(engine)
         receipt = StopReceipt(
             engine=engine.name,
-            reservation_id=engine.reservation_id or call.reservation_id,
+            reservation_id=reservation_id,
             reason=reason,
             stopped_at=utc_iso(self.clock.now()),
-            results_retained=True,
-            partial=record.partial,
+            results_retained=retained is not None,
+            partial=True if record is None else record.partial,
             elapsed_seconds=elapsed,
             planned_seconds=planned,
-            ground_truth_digest=record.digest(),
+            ground_truth_digest=None if retained is None else retained.digest(),
         )
-        self.update(
-            call,
-            engine,
-            running=False,
-            attributes={
-                "run_state": {**run, "status": STOPPED},
-                "stop": receipt.to_summary(),
-                "ground_truth": record.to_data(),
-            },
-        )
+        attributes: dict[str, Any] = {
+            "run_state": {**run, "status": STOPPED},
+            "stop": receipt.to_summary(),
+        }
+        if retained is not None:
+            attributes["ground_truth"] = retained.to_data()
+        self.update(call, engine, running=False, attributes=attributes)
         return receipt
+
+    @staticmethod
+    def _stored_ground_truth(engine: ProviderResource) -> GroundTruthRecord | None:
+        stored = engine.attributes.get("ground_truth")
+        if stored is None:
+            return None
+        try:
+            return GroundTruthRecord.parse(stored)
+        except DomainValidationError:
+            return None
 
     def _current_ground_truth(self, engine: ProviderResource) -> GroundTruthRecord | None:
         status = engine_status(engine.attributes)
@@ -420,17 +524,7 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
         return tuple(out)
 
 
-def _stream_specs(value: Any) -> list[dict[str, Any]]:
-    """A non-empty list of declarative stream field-spec maps, or a rejection."""
-    if isinstance(value, str) or not isinstance(value, list | tuple):
-        raise AdapterRejectedError(
-            "streams must be a list of declarative field-spec maps",
-            code=ErrorCode.INVALID_PARAMETERS,
-        )
-    items = list(value)
-    if not items or not all(isinstance(i, dict) for i in items):
-        raise AdapterRejectedError(
-            "each stream must be a declarative field-spec map",
-            code=ErrorCode.INVALID_PARAMETERS,
-        )
-    return items
+def _int_or(value: Any, default: int) -> int:
+    return (
+        value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else default
+    )

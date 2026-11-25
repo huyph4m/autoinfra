@@ -26,7 +26,8 @@ APPROVED_PROFILES = frozenset(
     }
 )
 DEFAULT_RATE_PPS = 1000
-_FRAME_BITS = 8 * 1500  # a nominal 1500-byte frame, for a throughput estimate
+_FRAME_BYTES = 1500  # a nominal frame size: throughput estimate and volume accounting
+_FRAME_BITS = 8 * _FRAME_BYTES
 
 
 def trex_manifest() -> CapabilityManifest:
@@ -76,6 +77,10 @@ class TRexDriver(SimulatedDriver):
         self.approve_profile(config, APPROVED_PROFILES)
         require_targets(targets, "traffic")
 
+    def implied_volume_bytes(self, config: ResolvedConfig) -> int:
+        rate = config.rate_pps if config.rate_pps is not None else DEFAULT_RATE_PPS
+        return rate * config.duration_seconds * _FRAME_BYTES
+
     def plan(
         self,
         config: ResolvedConfig,
@@ -89,6 +94,9 @@ class TRexDriver(SimulatedDriver):
         rng = self.rng(config, "trex")
         rate = config.rate_pps if config.rate_pps is not None else DEFAULT_RATE_PPS
         packets_sent = rate * elapsed_seconds
+        budget = self.volume_budget(config)
+        if budget is not None:  # ground truth never exceeds the volume budget
+            packets_sent = min(packets_sent, budget // _FRAME_BYTES)
         loss_ppm = rng.randint(0, 500)
         loss_count = packets_sent * loss_ppm // 1_000_000
         packets_received = packets_sent - loss_count
@@ -97,6 +105,7 @@ class TRexDriver(SimulatedDriver):
             "throughput_pps": rate,
             "throughput_bps": rate * _FRAME_BITS,
             "packets_sent": packets_sent,
+            "bytes_sent": packets_sent * _FRAME_BYTES,
             "packets_received": packets_received,
             "loss_count": loss_count,
             "loss_ppm": loss_ppm,

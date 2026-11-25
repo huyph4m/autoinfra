@@ -16,9 +16,9 @@ bytes, exploit code or commands.
 from __future__ import annotations
 
 import random
-from typing import Any, Protocol, runtime_checkable
+from typing import Annotated, Any, Protocol, runtime_checkable
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from cyberrange.adapters import AdapterRejectedError
 from cyberrange.adapters.manifest import CapabilityManifest, InputKind
@@ -34,6 +34,11 @@ from cyberrange.domain import (
 from cyberrange.stimulus.records import GroundTruthRecord, StopReason
 from cyberrange.stimulus.safety import PROFILE_NOT_APPROVED
 
+_Version = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")]
+_Mode = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+_Role = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+_Ref = Annotated[str, StringConstraints(max_length=64)]
+
 
 class ResolvedConfig(DomainModel):
     """The validated profile and budgets bound to an engine by ``profile.configure``.
@@ -43,20 +48,20 @@ class ResolvedConfig(DomainModel):
     """
 
     profile: Name
-    profile_version: str = "0"
-    mode: str = "observation"
+    profile_version: _Version = "0"
+    mode: _Mode
     seed: SafeInt = 0
     rate_pps: SafeInt | None = None
     duration_seconds: SafeInt = 1
     volume_bytes: SafeInt | None = None
-    source_role: str | None = None
-    destination_role: str | None = None
-    targets: tuple[str, ...] = ()
-    technique_ids: tuple[str, ...] = ()
-    adversary_profile: str | None = None
-    planner: str | None = None
-    streams: tuple[FrozenMap[str, JsonData], ...] = ()
-    snapshot_receipt_id: str | None = None
+    source_role: _Role | None = None
+    destination_role: _Role | None = None
+    targets: Annotated[tuple[_Ref, ...], Field(max_length=64)] = ()
+    technique_ids: Annotated[tuple[_Ref, ...], Field(max_length=64)] = ()
+    adversary_profile: _Ref | None = None
+    planner: _Ref | None = None
+    streams: Annotated[tuple[FrozenMap[str, JsonData], ...], Field(max_length=32)] = ()
+    snapshot_receipt_id: _Ref | None = None
     extra: FrozenMap[str, JsonData] = Field(default_factory=dict)
 
 
@@ -66,6 +71,7 @@ class StimulusDriver(Protocol):
 
     name: str
     input_kinds: tuple[InputKind, ...]
+    default_mode: str
 
     def manifest(self) -> CapabilityManifest:  # pragma: no cover - Protocol
         """The sealed, tool-specific capability manifest."""
@@ -76,6 +82,11 @@ class StimulusDriver(Protocol):
     ) -> None:  # pragma: no cover - Protocol
         """Tool-specific acceptance (allowlists, OS prerequisites, snapshot rule). Raises
         :class:`AdapterRejectedError` with a declared code; substitutes nothing."""
+        ...
+
+    def implied_volume_bytes(self, config: ResolvedConfig) -> int:  # pragma: no cover - Protocol
+        """The most bytes the configured run could generate over its full duration
+        (rate x duration x frame size, or the tool's equivalent); 0 when not applicable."""
         ...
 
     def plan(
@@ -101,6 +112,24 @@ class SimulatedDriver:
 
     def __init__(self, manifest: CapabilityManifest) -> None:
         self._manifest = manifest
+
+    @property
+    def default_mode(self) -> str:
+        """The mode used when a request names none: the manifest's first declared mode."""
+        return self._manifest.tool.modes[0]
+
+    def implied_volume_bytes(self, config: ResolvedConfig) -> int:
+        return 0
+
+    def volume_budget(self, config: ResolvedConfig) -> int | None:
+        """The byte budget a run's counters must never exceed: the tighter of the request's
+        ``volume_bytes`` and the manifest ceiling (``None`` when neither is set)."""
+        bounds = [
+            b
+            for b in (config.volume_bytes, self._manifest.policy.safety_limits.max_volume_bytes)
+            if b is not None
+        ]
+        return min(bounds) if bounds else None
 
     def manifest(self) -> CapabilityManifest:
         return self._manifest

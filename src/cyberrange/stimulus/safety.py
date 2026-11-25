@@ -7,7 +7,8 @@ Every stimulus adapter runs each request through this layer *before* it starts a
 * **Target ownership** -- a target must be a node of the reserved topology flagged
   ``range_owned`` (a ``range_node`` row of the call's reservation). A target that is not
   in the reservation, not range-owned, or that reaches outside the range is rejected.
-* **Egress** -- a target marked external, or on a non-range plane, is an egress violation.
+* **Egress** -- only ``lab_data`` is an allowed target plane; a target marked external, or on
+  a missing/unknown/other plane, is an egress violation. A node of another tenant is rejected.
 * **OS prerequisites** -- an endpoint-action technique whose OS prerequisite the target
   does not meet is rejected.
 
@@ -43,6 +44,9 @@ SNAPSHOT_REQUIRED = "snapshot_required"
 ENGINE_NOT_CONFIGURED = "engine_not_configured"
 ENGINE_NOT_RUNNING = "engine_not_running"
 ENGINE_BUSY = "engine_busy"
+INVALID_STREAM_SPEC = "invalid_stream_spec"
+TARGET_TENANT_MISMATCH = "target_tenant_mismatch"
+INVALID_CONFIG = "invalid_config"
 
 STIMULUS_ERROR_CODES: tuple[str, ...] = (
     RATE_BUDGET_EXCEEDED,
@@ -60,12 +64,16 @@ STIMULUS_ERROR_CODES: tuple[str, ...] = (
     ENGINE_NOT_CONFIGURED,
     ENGINE_NOT_RUNNING,
     ENGINE_BUSY,
+    INVALID_STREAM_SPEC,
+    TARGET_TENANT_MISMATCH,
+    INVALID_CONFIG,
 )
 
 RANGE_NODE_KIND = "range_node"
 """Backend inventory kind for a topology node a stimulus run may target."""
 
-_EXTERNAL_PLANES = frozenset({"external_poc", "access", "management"})
+ALLOWED_TARGET_PLANES = frozenset({"lab_data"})
+"""The only plane a stimulus may act on (allow-list; plane separation, invariant 6)."""
 
 
 def require_int(value: Any, name: str, code: str) -> int:
@@ -132,11 +140,26 @@ def enforce_volume(volume_bytes: Any, limits: RunLimits) -> int:
     return value
 
 
-def resolve_target(mock: MockProvider, reservation_id: str, name: str) -> ProviderResource:
-    """The range-owned topology node named ``name`` in ``reservation_id``.
+def enforce_implied_volume(implied_bytes: int, requested: int | None, limits: RunLimits) -> None:
+    """Reject a run whose implied volume exceeds the requested budget or the ceiling."""
+    bounds = ((requested, "requested volume budget"), (limits.max_volume_bytes, "ceiling"))
+    for bound, what in bounds:
+        if bound is not None and implied_bytes > bound:
+            raise AdapterRejectedError(
+                f"the volume implied by rate x duration x frame size exceeds the {what}",
+                code=VOLUME_BUDGET_EXCEEDED,
+                details={"implied_bytes": implied_bytes, "budget": bound},
+            )
 
-    Rejects (fail closed) when the node is not in the reservation, is not flagged
-    ``range_owned``, or is marked external / on a non-range plane (an egress violation).
+
+def resolve_target(
+    mock: MockProvider, reservation_id: str, name: str, tenant: str
+) -> ProviderResource:
+    """The range-owned lab-data topology node named ``name`` in ``reservation_id``.
+
+    Rejects (fail closed) when the node is not in the reservation, belongs to another (or
+    no) tenant, is not flagged ``range_owned``, is marked external, or is not on the
+    ``lab_data`` plane (a missing or unknown plane is an egress violation).
     """
     node = mock.by_name(reservation_id, name, (RANGE_NODE_KIND,))
     if node is None:
@@ -145,13 +168,22 @@ def resolve_target(mock: MockProvider, reservation_id: str, name: str) -> Provid
             code=TARGET_NOT_FOUND,
             details={"target": name},
         )
+    if node.tenant != tenant:
+        raise AdapterRejectedError(
+            "target belongs to a different tenant than the caller",
+            code=TARGET_TENANT_MISMATCH,
+            details={"target": name},
+        )
     if node.attributes.get("range_owned") is not True:
         raise AdapterRejectedError(
             "target is not flagged range-owned",
             code=TARGET_NOT_RANGE_OWNED,
             details={"target": name},
         )
-    if node.attributes.get("external") is True or node.attributes.get("plane") in _EXTERNAL_PLANES:
+    if (
+        node.attributes.get("external", False) is not False
+        or node.attributes.get("plane") not in ALLOWED_TARGET_PLANES
+    ):
         raise AdapterRejectedError(
             "target would route outside the range; stimulus egress is range-only",
             code=EGRESS_DENIED,
@@ -161,9 +193,9 @@ def resolve_target(mock: MockProvider, reservation_id: str, name: str) -> Provid
 
 
 def resolve_targets(
-    mock: MockProvider, reservation_id: str, names: Iterable[str]
+    mock: MockProvider, reservation_id: str, names: Iterable[str], tenant: str
 ) -> list[ProviderResource]:
-    return [resolve_target(mock, reservation_id, name) for name in names]
+    return [resolve_target(mock, reservation_id, name, tenant) for name in names]
 
 
 def require_targets(targets: list[ProviderResource], what: str = "stimulus") -> None:

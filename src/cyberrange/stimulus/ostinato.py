@@ -16,6 +16,7 @@ from cyberrange.stimulus.driver import ResolvedConfig, SimulatedDriver
 from cyberrange.stimulus.manifests import stimulus_manifest
 from cyberrange.stimulus.records import GroundTruthEvent, GroundTruthRecord, StopReason
 from cyberrange.stimulus.safety import PROFILE_NOT_APPROVED, require_targets
+from cyberrange.stimulus.streams import MIN_FRAME_BYTES, STREAM_PROTOCOLS, StreamSpec
 
 APPROVED_PROFILES = frozenset(
     {
@@ -26,7 +27,6 @@ APPROVED_PROFILES = frozenset(
         "vlan-tagging",
     }
 )
-MAX_STREAMS = 32
 DEFAULT_RATE_PPS = 100
 
 
@@ -39,7 +39,7 @@ def ostinato_manifest() -> CapabilityManifest:
         tool={
             "tool_type": "packet_crafter",
             "modes": ["craft", "replay"],
-            "protocols": ["ethernet", "arp", "ipv4", "ipv6", "tcp", "udp", "icmp"],
+            "protocols": list(STREAM_PROTOCOLS),
             "capacity": {"engine": 16},
             "locality": "in_range",
             "attachment_method": "bound_interface",
@@ -81,18 +81,22 @@ class OstinatoDriver(SimulatedDriver):
                 code=PROFILE_NOT_APPROVED,
                 details={"profile": config.profile},
             )
-        if len(config.streams) > MAX_STREAMS:
-            raise AdapterRejectedError(
-                "too many crafted streams for one run",
-                code="invalid_parameters",
-                details={"max": MAX_STREAMS},
-            )
-        for spec in config.streams:
-            if "protocol" not in spec or not isinstance(spec.get("protocol"), str):
-                raise AdapterRejectedError(
-                    "each stream must declare a protocol",
-                    code="invalid_parameters",
-                )
+        for spec in config.streams:  # closed schema, re-checked on every parse
+            StreamSpec.parse(spec)
+
+    def _stream_packets(self, config: ResolvedConfig, elapsed_seconds: int) -> list[int]:
+        """Packets per stream (in the stored order) after ``elapsed_seconds``: an even share
+        of the rate, capped by each stream's own ``packet_count``."""
+        rate = config.rate_pps if config.rate_pps is not None else DEFAULT_RATE_PPS
+        share = (rate * elapsed_seconds) // max(1, len(config.streams))
+        return [min(share, int(spec.get("packet_count", share))) for spec in config.streams]
+
+    def implied_volume_bytes(self, config: ResolvedConfig) -> int:
+        packets = self._stream_packets(config, config.duration_seconds)
+        return sum(
+            p * int(spec.get("frame_bytes", MIN_FRAME_BYTES))
+            for p, spec in zip(packets, config.streams, strict=True)
+        )
 
     def plan(
         self,
@@ -105,18 +109,23 @@ class OstinatoDriver(SimulatedDriver):
         stop_reason: StopReason,
     ) -> GroundTruthRecord:
         rng = self.rng(config, "ostinato")
-        rate = config.rate_pps if config.rate_pps is not None else DEFAULT_RATE_PPS
-        per_stream = (rate * elapsed_seconds) // max(1, len(config.streams))
+        packets_each = self._stream_packets(config, elapsed_seconds)
+        remaining = self.volume_budget(config)  # counters never exceed the volume budget
+        order = sorted(range(len(config.streams)), key=lambda i: str(config.streams[i]["protocol"]))
         events: list[GroundTruthEvent] = []
         total_packets = 0
         total_bytes = 0
         errors = 0
-        for index, spec in enumerate(sorted(config.streams, key=lambda s: str(s.get("protocol")))):
-            protocol = str(spec.get("protocol"))
-            packets = per_stream + rng.randint(0, 8)
-            frame_bytes = int(spec.get("frame_bytes", 64)) if isinstance(spec, dict) else 64
-            frame_bytes = max(64, min(frame_bytes, 1518))
+        for index, stream_index in enumerate(order):
+            spec = config.streams[stream_index]
+            protocol = str(spec["protocol"])
+            frame_bytes = int(spec.get("frame_bytes", MIN_FRAME_BYTES))
+            packets = packets_each[stream_index]
+            if remaining is not None:
+                packets = min(packets, remaining // frame_bytes)
             stream_bytes = packets * frame_bytes
+            if remaining is not None:
+                remaining -= stream_bytes
             stream_errors = rng.randint(0, 2)
             errors += stream_errors
             total_packets += packets

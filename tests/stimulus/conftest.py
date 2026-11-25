@@ -32,6 +32,7 @@ RES_A = "res_000001"
 RES_B = "res_000002"
 COR_A = "cor_000001"
 COR_B = "cor_000002"
+TENANT = "tenant-a"
 
 # The credential reference every stimulus WorkloadContext must carry (the privileged
 # engine-control reference the tool driver authenticates with). Opaque reference only.
@@ -44,7 +45,7 @@ def make_context(
     correlation_id: str = COR_A,
     *,
     site: str = SITE,
-    tenant: str = "tenant-a",
+    tenant: str = TENANT,
     hours: float = 4,
     **overrides: Any,
 ) -> WorkloadContext:
@@ -189,8 +190,8 @@ _SCENARIOS: dict[str, tuple[tuple[AdapterRequest, ...], AdapterRequest]] = {
 
 def plant_targets(provider: MockProvider, reservation_id: str) -> None:
     """Plant the range-owned endpoints the stimulus scenarios target."""
-    plant_range_node(provider, reservation_id, "sink", os="linux")
-    plant_range_node(provider, reservation_id, "host", os="windows")
+    plant_range_node(provider, reservation_id, "sink", tenant=TENANT, os="linux")
+    plant_range_node(provider, reservation_id, "host", tenant=TENANT, os="windows")
 
 
 def stimulus_subject_factory(tool: str) -> Callable[[], ConformanceSubject]:

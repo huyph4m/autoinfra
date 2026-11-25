@@ -141,6 +141,10 @@ class CalderaDriver(SimulatedDriver):
                 )
             )
         operation_status = "finished" if completed == len(steps) else "stopped"
+        if completed == 0:
+            cleanup_state = "not_required"  # nothing ran, so nothing to clean up
+        else:
+            cleanup_state = "completed" if operation_status == "finished" else "partial"
         counters = {
             "operation_status": operation_status,
             "steps": len(steps),
@@ -163,7 +167,7 @@ class CalderaDriver(SimulatedDriver):
             counters=counters,
             events=tuple(events),
             attack_mapping=tuple(steps),
-            cleanup_state="completed" if operation_status == "finished" else "partial",
+            cleanup_state=cleanup_state,
             telemetry_references=tuple(f"agent-log:{a}" for a in agents),
         )
 
