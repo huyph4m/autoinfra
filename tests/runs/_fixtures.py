@@ -1,0 +1,155 @@
+"""Topology and resolver fixtures for the run-controller tests (T14).
+
+A single approved range topology that covers every shipped run test case: a generator, an
+inline IPS on the generator-to-sink path, a range-owned traffic sink, a range-owned Windows
+endpoint, a passive sensor and a collector.
+"""
+
+from __future__ import annotations
+
+from cyberrange.domain import (
+    DEFAULT_EPOCH,
+    ControlClass,
+    FixedClock,
+    ImageRef,
+    Link,
+    Node,
+    PlacementConstraints,
+    Port,
+    PortType,
+    RecordingAuditSink,
+    SequentialIdFactory,
+    Topology,
+)
+from cyberrange.topology import (
+    InMemoryRevisionStore,
+    RevisionService,
+    StaticApprovalLookup,
+    TopologyRevision,
+)
+
+TENANT = "tenant-a"
+
+IMAGES: dict[str, tuple[str, str]] = {
+    "gen": ("gen", "1.0"),
+    "sink": ("sink", "1.0"),
+    "sensor": ("ids", "1.0"),
+    "endpoint": ("endpoint", "1.0"),
+}
+
+
+def lookup() -> StaticApprovalLookup:
+    return StaticApprovalLookup(images=tuple(IMAGES.values()))
+
+
+def _img(key: str) -> ImageRef:
+    name, version = IMAGES[key]
+    return ImageRef(name=name, version=version)
+
+
+def _vm(node_id: str, role: str, image_key: str, *, node_type: str = "vm", **kw) -> Node:
+    return Node(
+        id=node_id,
+        type=node_type,
+        role=role,
+        image=_img(image_key),
+        placement=PlacementConstraints(vcpu=2, memory_mb=2048, storage_gb=20),
+        **kw,
+    )
+
+
+def range_topology() -> Topology:
+    nodes = (
+        _vm("gen", "generator", "gen", ports=(Port(id="g0", type=PortType.DATA),)),
+        Node(
+            id="lan",
+            type="network",
+            role="forwarding",
+            ports=(
+                Port(id="a", type=PortType.DATA),
+                Port(id="b", type=PortType.DATA),
+                Port(id="c", type=PortType.MIRROR),
+                Port(id="d", type=PortType.DATA),
+            ),
+        ),
+        Node(
+            id="dut",
+            type="security_appliance",
+            role="inline_dut",
+            control_class=ControlClass.IPS,
+            placement=PlacementConstraints(physical=True, device="mock-dut-01"),
+            ports=(Port(id="in0", type=PortType.DATA), Port(id="out0", type=PortType.DATA)),
+        ),
+        Node(
+            id="wan",
+            type="network",
+            role="forwarding",
+            ports=(Port(id="w1", type=PortType.DATA), Port(id="w2", type=PortType.DATA)),
+        ),
+        _vm(
+            "sink",
+            "traffic_sink",
+            "sink",
+            node_type="target_workload",
+            os="linux",
+            range_owned=True,
+            ports=(Port(id="t0", type=PortType.DATA),),
+        ),
+        _vm(
+            "ep",
+            "endpoint",
+            "endpoint",
+            node_type="endpoint",
+            os="windows",
+            range_owned=True,
+            ports=(Port(id="p0", type=PortType.DATA), Port(id="t", type=PortType.TELEMETRY)),
+        ),
+        _vm(
+            "sensor",
+            "passive_sensor",
+            "sensor",
+            node_type="sensor",
+            ports=(Port(id="m0", type=PortType.MIRROR), Port(id="s1", type=PortType.TELEMETRY)),
+        ),
+        Node(
+            id="col",
+            type="collector",
+            role="collector",
+            ports=(
+                Port(id="e0", type=PortType.TELEMETRY),
+                Port(id="e1", type=PortType.TELEMETRY),
+            ),
+        ),
+    )
+    links = (
+        Link(id="l1", type="l2_segment", endpoints=("lan:a", "gen:g0")),
+        Link(id="l2", type="inline_forwarding", endpoints=("lan:b", "dut:in0")),
+        Link(id="l3", type="inline_forwarding", endpoints=("dut:out0", "wan:w1")),
+        Link(id="l4", type="l2_segment", endpoints=("wan:w2", "sink:t0")),
+        Link(id="l5", type="tap_mirror", endpoints=("lan:c", "sensor:m0")),
+        Link(id="l6", type="l2_segment", plane="evidence", endpoints=("sensor:s1", "col:e0")),
+        Link(id="l7", type="l2_segment", endpoints=("lan:d", "ep:p0")),
+        Link(id="l8", type="l2_segment", plane="evidence", endpoints=("ep:t", "col:e1")),
+    )
+    flows = (
+        {
+            "id": "f1",
+            "source_role": "generator",
+            "target_role": "traffic_sink",
+            "required_inspection": "dut",
+        },
+    )
+    return Topology(name="Run range", tenant=TENANT, nodes=nodes, links=links, expected_flows=flows)
+
+
+def approved(topology: Topology, *, clock: FixedClock | None = None) -> TopologyRevision:
+    """Submit and approve ``topology`` through the real RevisionService (clean validation)."""
+    service = RevisionService(
+        store=InMemoryRevisionStore(),
+        approvals=lookup(),
+        clock=clock or FixedClock(DEFAULT_EPOCH),
+        ids=SequentialIdFactory(),
+        audit=RecordingAuditSink(),
+    )
+    draft = service.submit(topology, actor="author")
+    return service.approve(draft.id, actor="approver")
