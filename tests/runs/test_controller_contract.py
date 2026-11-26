@@ -184,3 +184,46 @@ def test_the_audit_trail_records_the_whole_lifecycle_under_the_correlation_id(
     ]
     assert changes == [t.to_state for t in record.history]
     assert world.audit.verify_chain().ok
+
+
+def test_a_transient_adapter_failure_is_retried_with_the_same_key_within_budget(
+    world: World,
+) -> None:
+    from cyberrange.adapters.mock import FaultMode
+
+    world.provider.faults.inject(FaultMode.FAIL, operation="stimulus.engine.attach", times=2)
+    record = world.run(CASE)
+    assert record.result.validity.value == "valid" and record.failures == ()
+    attaches = [c for c in world.provider.calls if c.operation == "stimulus.engine.attach"]
+    assert len(attaches) == 3  # two injected failures, then success: within max_attempts
+    assert len({c.idempotency_key for c in attaches}) == 1  # the same key every time
+    assert world.clock.sleeps.count(1.0) >= 2  # the manifest's backoff between attempts
+    assert len(world.receipts(record, "stimulus.engine.attach")) == 1  # one engine, not three
+    retries = world.audit.query(subject_id=record.id, action="run.adapter.retry")
+    assert len(retries) == 2
+
+
+def test_retries_stop_at_the_budget_and_the_run_fails_closed(world: World) -> None:
+    from cyberrange.adapters.mock import FaultMode
+
+    world.provider.faults.inject(FaultMode.FAIL, operation="stimulus.engine.attach", times=99)
+    record = world.run(CASE)
+    attaches = [c for c in world.provider.calls if c.operation == "stimulus.engine.attach"]
+    assert len(attaches) == 3  # the manifest's max_attempts, no more
+    assert record.state is RunState.CLOSED and record.end_condition is EndCondition.INVALID
+    assert [f.code for f in record.failures][:1] == ["adapter_call_failed"]
+    assert record.failures[0].step == "provision"
+    assert record.engines == () and world.receipts(record, "stimulus.run.start") == []
+    assert record.result.package_verified and record.result.validity.value == "failed"
+
+
+def test_a_denied_stop_is_audited(world: World) -> None:
+    from cyberrange.domain import AuditOutcome, PolicyDeniedError
+
+    from .conftest import OUTSIDER
+
+    record = world.approved_run(CASE)
+    with pytest.raises(PolicyDeniedError):
+        world.controller.emergency_stop(record.id, principal=OUTSIDER, reason="no")
+    (denied,) = world.audit.query(subject_id=record.id, action="run.emergency_stop")
+    assert denied.event.outcome is AuditOutcome.DENIED and denied.event.actor == OUTSIDER.id

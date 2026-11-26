@@ -470,7 +470,7 @@ class RunController:
         record unchanged.
         """
         record = self.get(run_id)
-        self._policy.require(
+        decision = self._policy.authorize(
             principal,
             Action.RUN_EMERGENCY_STOP,
             ResourceContext(
@@ -482,6 +482,15 @@ class RunController:
             ),
             at=self._clock.now(),
         )
+        if not decision.allowed:
+            self._emit(
+                record,
+                "run.emergency_stop",
+                actor=principal.id,
+                outcome=AuditOutcome.DENIED,
+                details={"rules": list(decision.rule_ids)},
+            )
+            decision.enforce()
         with self._lock:
             record = self.get(run_id)
             if record.stop is not None or record.state is RunState.CLOSED:
@@ -1826,7 +1835,30 @@ class RunController:
             target=target,
             parameters=parameters or {},
         )
-        receipt = adapter.execute(context, request)
+        retry = adapter.manifest.runtime.retry
+        attempt = 1
+        while True:
+            receipt = adapter.execute(context, request)
+            error = receipt.error
+            if (
+                receipt.status is ReceiptStatus.SUCCEEDED
+                or error is None
+                or not error.retryable
+                or error.code not in retry.retryable_error_codes
+                or attempt >= retry.max_attempts
+            ):
+                break
+            # Retry only what the adapter's own manifest allows, within its budget, with the
+            # same idempotency key so the adapter completes its partial work, never repeats it.
+            self._emit(
+                record,
+                "run.adapter.retry",
+                actor=_SERVICE,
+                outcome=AuditOutcome.FAILURE,
+                details={"operation": operation, "adapter": adapter.name, "attempt": attempt},
+            )
+            self._clock.sleep(retry.backoff_seconds)
+            attempt += 1
         if receipt.status is ReceiptStatus.SUCCEEDED:
             return receipt
         code = receipt.error.code if receipt.error else "unknown"
