@@ -10,16 +10,26 @@ using the durable :class:`~cyberrange.workflow.WorkflowEngine` for the side effe
   range Invalid - inaccessible, no access granted, evidence and audit kept (acceptance 7).
 * **reset** - Active -> Configuring, revert every workload to its checkpoint snapshot,
   re-verify readiness, -> Active.
-* **expiry** - :meth:`expire_due` runs ``ReservationService.expire_due`` (T05 only expires
-  on call) and tears down every range whose reservation just expired: Active -> Expiring
-  -> Teardown -> Archived.
-* **teardown** - current -> Teardown, run the compiled reverse plan, revoke access, release
-  the reservation (freeing IP/VLAN/VRF/DNS), -> Archived. Access is revoked before the
-  reservation frees addresses (safety invariant 7); teardown acts only on resources owned
+* **expiry** - :meth:`expire_due` first sweeps expired grants and tunnels
+  (:meth:`sweep_access`), then revokes access for every range whose reservation is due, and
+  only then runs ``ReservationService.expire_due`` (T05 only expires on call; expiring
+  frees the addresses, so access must already be gone - safety invariant 7). It then tears
+  down every range whose reservation just expired: Active -> Expiring -> Teardown ->
+  Archived. If revoking access fails for any due range, nothing is expired: the range waits
+  in Teardown with its reservation held and the call raises ``access_revocation_failed``;
+  the next call retries.
+* **teardown** - current -> Teardown, revoke access, run the compiled reverse plan, release
+  the reservation (freeing IP/VLAN/VRF/DNS), -> Archived. Access is revoked *before* any
+  workload or network is removed (plan §4.3 step 6; safety invariant 7): users and tunnels
+  must not stay live into a range whose segments are being deleted. A revocation that
+  raises stops the teardown before the plan runs: nothing is removed, the range stays in
+  Teardown and the reservation stays held. Teardown acts only on resources owned
   by the reservation - never another reservation's (invariant 3) - and its final cleanup
   sweep also removes any reservation-owned leftover the receipts missed. A teardown that
   cannot finish stays in Teardown with explicit operator actions - never a silent leftover;
-  tearing down an already-Archived range is an idempotent no-op.
+  tearing down an already-Archived range is an idempotent no-op. The compiled plan's own
+  ``REVOKE_ACCESS`` steps (``access.route.withdraw`` / ``access.tunnel.delete`` for tunnels
+  the plan created) run second in the plan, ahead of every removal step.
 * **reconcile** - compare provider truth with recorded receipts and report orphans/missing
   without deleting anything (:class:`~cyberrange.workflow.Reconciler`).
 
@@ -44,6 +54,7 @@ from cyberrange.domain import (
     AuditOutcome,
     AuditSink,
     Clock,
+    CyberRangeError,
     IdFactory,
     IdPrefix,
     RangeState,
@@ -82,16 +93,37 @@ _PROVISION_CHAIN = (
 
 @runtime_checkable
 class AccessRevoker(Protocol):
-    """Pluggable access revocation, invoked at teardown before addresses are released.
+    """Pluggable access revocation, invoked at teardown before anything is removed.
 
-    The MVP compiles no ``access.*`` steps (the access adapter is T08), so access
-    revocation is modelled through this hook plus whatever ``access.*`` steps a future plan
-    carries. It runs before the reservation is released, honouring "revoke access before
-    releasing addresses" (safety invariant 7)."""
+    Implemented by :class:`cyberrange.access.ReservationAccessRevoker` (user grants and
+    site-to-site tunnels held by the access services). It runs before the compiled teardown
+    plan removes any workload or network, and so before the reservation frees addresses,
+    honouring "revoke access before releasing addresses" (safety invariant 7). It must
+    raise if anything is left behind; the lifecycle then removes nothing."""
 
     def revoke(self, *, reservation_id: str, correlation_id: str, actor: str) -> Sequence[str]:
         """Revoke every access grant for the reservation; return the revoked grant IDs."""
         ...
+
+
+@runtime_checkable
+class AccessSweeper(Protocol):
+    """Anything that expires time-bound access on demand (``AccessService`` for grants,
+    ``SiteToSiteService`` for tunnels). The lifecycle's expiry path calls it so access
+    never outlives its expiry until someone happens to tear the range down."""
+
+    def sweep_expired(self) -> Sequence[object]:
+        """Expire (and revoke the credentials of) everything past its expiry."""
+        ...
+
+
+@dataclass(frozen=True)
+class AccessSweepResult:
+    """What one :meth:`RangeLifecycleService.sweep_access` pass did."""
+
+    swept: int
+    failures: tuple[str, ...] = ()
+    """``<sweeper class>: <error code>`` for every sweeper that raised (also audited)."""
 
 
 @dataclass(frozen=True)
@@ -131,6 +163,7 @@ class RangeLifecycleService:
         audit: AuditSink,
         readiness_gate: ReadinessGate | None = None,
         access_revoker: AccessRevoker | None = None,
+        access_sweepers: Sequence[AccessSweeper] = (),
         context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
     ) -> None:
         self._store = store
@@ -143,6 +176,7 @@ class RangeLifecycleService:
         self._audit = audit
         self._gate = readiness_gate if readiness_gate is not None else ReadinessGate()
         self._access = access_revoker
+        self._sweepers = tuple(access_sweepers)
         self._ttl = context_ttl
 
     # -- provision ------------------------------------------------------------------
@@ -255,23 +289,94 @@ class RangeLifecycleService:
     def expire_due(
         self, *, actor: str = "system", reason: str = "reservation expired"
     ) -> tuple[TeardownResult, ...]:
-        """Expire due reservations (T05) and tear down every range they belonged to."""
+        """Expire due reservations (T05) and tear down every range they belonged to.
+
+        Order matters: expiring a reservation frees its addresses, so access is revoked for
+        every due range *first*. If any revocation fails, no reservation is expired (the
+        failed range waits in Teardown with its reservation held) and the call raises
+        ``access_revocation_failed``; the next call retries."""
         actor = screen_actor(actor)
         reason = screen_reason(reason)
+        self.sweep_access(actor=actor)
+        revoked = self._revoke_due_ranges(actor=actor, reason=reason)
         expired = {r.id for r in self._reservations.expire_due(actor=actor)}
         results: list[TeardownResult] = []
         for record in self._store.list_ranges():
             if record.reservation_id not in expired:
                 continue
             machine = self._restore(record.id)
-            if machine.state in RANGE_LIFECYCLE.terminal or machine.state is RangeState.TEARDOWN:
+            if machine.state in RANGE_LIFECYCLE.terminal:
                 continue
             if machine.state is RangeState.ACTIVE:
                 machine = self._to(
                     machine, record, RangeState.EXPIRING, actor=actor, reason="window ended"
                 )
-            results.append(self._teardown(record, machine, actor=actor, reason=reason))
+            results.append(
+                self._teardown(
+                    record,
+                    machine,
+                    actor=actor,
+                    reason=reason,
+                    access_revoked=record.id in revoked,
+                )
+            )
         return tuple(results)
+
+    def sweep_access(self, *, actor: str = "system") -> AccessSweepResult:
+        """Expire grants and tunnels past their own expiry (T08 ``sweep_expired``).
+
+        Every sweeper runs even if another fails; a failure is audited, never swallowed
+        silently, and reported in the result. It does not block expiry: the teardown's
+        access revocation still removes whatever a failed sweep left."""
+        actor = screen_actor(actor)
+        swept = 0
+        failures: list[str] = []
+        for sweeper in self._sweepers:
+            name = type(sweeper).__name__
+            try:
+                swept += len(sweeper.sweep_expired())
+            except Exception as exc:
+                code = exc.code if isinstance(exc, CyberRangeError) else type(exc).__name__
+                failures.append(f"{name}: {code}")
+        self._emit_sweep(actor, swept, failures)
+        return AccessSweepResult(swept=swept, failures=tuple(failures))
+
+    def _revoke_due_ranges(self, *, actor: str, reason: str) -> set[str]:
+        """Revoke access for every live range whose reservation is held and past expiry,
+        moving each to Teardown first. Returns the range IDs whose access is now revoked;
+        raises after trying all of them if any revocation failed."""
+        now = self._clock.now()
+        revoked: set[str] = set()
+        failed: dict[str, str] = {}
+        for record in self._store.list_ranges():
+            machine = self._restore(record.id)
+            if machine.state in RANGE_LIFECYCLE.terminal:
+                continue
+            held = self._reservations.get(record.reservation_id)
+            if held.state is not ReservationState.HELD or not held.reservation.is_expired_at(now):
+                continue
+            if machine.state is RangeState.ACTIVE:
+                machine = self._to(
+                    machine, record, RangeState.EXPIRING, actor=actor, reason="window ended"
+                )
+            if machine.state is not RangeState.TEARDOWN:
+                machine = self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
+            try:
+                self._revoke_access(record, actor=actor)
+            except Exception as exc:
+                failed[record.id] = (
+                    exc.code if isinstance(exc, CyberRangeError) else type(exc).__name__
+                )
+            else:
+                revoked.add(record.id)
+        if failed:
+            raise WorkflowStateError(
+                "access could not be revoked for expiring ranges; no reservation was expired "
+                "and nothing was removed",
+                code="access_revocation_failed",
+                details={"ranges": dict(sorted(failed.items()))},
+            )
+        return revoked
 
     # -- teardown -------------------------------------------------------------------
 
@@ -284,20 +389,30 @@ class RangeLifecycleService:
         return self._teardown(record, machine, actor=actor, reason=reason)
 
     def _teardown(
-        self, record: RangeRecord, machine: StateMachine[RangeState], *, actor: str, reason: str
+        self,
+        record: RangeRecord,
+        machine: StateMachine[RangeState],
+        *,
+        actor: str,
+        reason: str,
+        access_revoked: bool = False,
     ) -> TeardownResult:
         if machine.state in RANGE_LIFECYCLE.terminal:
             # Already torn down: an idempotent no-op returning the existing outcome.
             return self._existing_teardown_result(record)
         if machine.state is not RangeState.TEARDOWN:
             machine = self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
+
+        # Revoke access before anything is removed (plan §4.3 step 6; safety invariant 7).
+        # If revocation raises, nothing below runs: no workload or network is removed, the
+        # range stays in Teardown and the reservation stays held, so a retry can finish.
+        if not access_revoked:
+            self._revoke_access(record, actor=actor)
+
         plan = self._plan_of(record)
         workflow = self._engine.create_teardown(plan, actor=actor, range_id=record.id)
         record = self._bind_workflow(record, teardown=workflow.id)
         workflow = self._engine.run(workflow.id)
-
-        # Revoke access before the reservation frees addresses (safety invariant 7).
-        self._revoke_access(record, actor=actor)
 
         released = False
         if workflow.status is WorkflowStatus.SUCCEEDED:
@@ -445,12 +560,33 @@ class RangeLifecycleService:
     def _revoke_access(self, record: RangeRecord, *, actor: str) -> None:
         if self._access is None:
             return
-        revoked = self._access.revoke(
-            reservation_id=record.reservation_id,
-            correlation_id=record.correlation_id,
-            actor=actor,
-        )
+        try:
+            revoked = self._access.revoke(
+                reservation_id=record.reservation_id,
+                correlation_id=record.correlation_id,
+                actor=actor,
+            )
+        except Exception as exc:
+            code = exc.code if isinstance(exc, CyberRangeError) else type(exc).__name__
+            self._emit(record, "range.access.revoke", AuditOutcome.FAILURE, {"error": code})
+            raise
         self._emit(record, "range.access.revoke", AuditOutcome.SUCCESS, {"revoked": list(revoked)})
+
+    def _emit_sweep(self, actor: str, swept: int, failures: Sequence[str]) -> None:
+        self._audit.emit(
+            AuditEvent.new(
+                clock=self._clock,
+                ids=self._ids,
+                actor=actor,
+                action="range.access.sweep",
+                subject_type="access_sweep",
+                subject_id="range-lifecycle",
+                tenant=None,
+                correlation_id=self._ids.new_id(IdPrefix.CORRELATION),
+                outcome=AuditOutcome.FAILURE if failures else AuditOutcome.SUCCESS,
+                details={"swept": swept, "failures": list(failures)},
+            )
+        )
 
     def _release_reservation(self, record: RangeRecord, *, actor: str, reason: str) -> bool:
         reservation = self._reservations.get(record.reservation_id)
@@ -591,6 +727,8 @@ class RangeLifecycleService:
 __all__ = [
     "RESET_SNAPSHOT",
     "AccessRevoker",
+    "AccessSweepResult",
+    "AccessSweeper",
     "ProvisionResult",
     "RangeLifecycleService",
     "TeardownResult",
