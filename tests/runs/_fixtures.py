@@ -35,6 +35,7 @@ IMAGES: dict[str, tuple[str, str]] = {
     "sink": ("sink", "1.0"),
     "sensor": ("ids", "1.0"),
     "endpoint": ("endpoint", "1.0"),
+    "db": ("db", "1.0"),
 }
 
 
@@ -84,7 +85,20 @@ def range_topology() -> Topology:
             id="wan",
             type="network",
             role="forwarding",
-            ports=(Port(id="w1", type=PortType.DATA), Port(id="w2", type=PortType.DATA)),
+            ports=(
+                Port(id="w1", type=PortType.DATA),
+                Port(id="w2", type=PortType.DATA),
+                Port(id="w3", type=PortType.DATA),
+            ),
+        ),
+        _vm(
+            "db",
+            "database",
+            "db",
+            node_type="database",
+            os="linux",
+            range_owned=True,
+            ports=(Port(id="d0", type=PortType.DATA),),
         ),
         _vm(
             "sink",
@@ -126,6 +140,7 @@ def range_topology() -> Topology:
         Link(id="l2", type="inline_forwarding", endpoints=("lan:b", "dut:in0")),
         Link(id="l3", type="inline_forwarding", endpoints=("dut:out0", "wan:w1")),
         Link(id="l4", type="l2_segment", endpoints=("wan:w2", "sink:t0")),
+        Link(id="l9", type="l2_segment", endpoints=("wan:w3", "db:d0")),
         Link(id="l5", type="tap_mirror", endpoints=("lan:c", "sensor:m0")),
         Link(id="l6", type="l2_segment", plane="evidence", endpoints=("sensor:s1", "col:e0")),
         Link(id="l7", type="l2_segment", endpoints=("lan:d", "ep:p0")),
@@ -136,6 +151,12 @@ def range_topology() -> Topology:
             "id": "f1",
             "source_role": "generator",
             "target_role": "traffic_sink",
+            "required_inspection": "dut",
+        },
+        {
+            "id": "f2",
+            "source_role": "generator",
+            "target_role": "database",
             "required_inspection": "dut",
         },
     )
