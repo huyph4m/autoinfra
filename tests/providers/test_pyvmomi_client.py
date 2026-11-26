@@ -252,6 +252,9 @@ def test_clone_builds_a_placed_tagged_powered_off_clone_spec() -> None:
     recorded = {k: v for d in tags for k, v in d.items()}
     assert recorded["reservation_id"] == "res_000001" and recorded["key"] == "clone-web"
     assert row.reservation_id == "res_000001" and row.id == "vm-999"
+    # The clone source is recorded with the ownership tag and exposed on the row.
+    assert recorded["template"] == "ubuntu-22.04"
+    assert row.attributes["template"] == "ubuntu-22.04"
 
 
 def test_create_portgroup_builds_a_vlan_tagged_locked_down_spec_without_touching_the_switch() -> (

@@ -384,3 +384,31 @@ def test_stored_rows_hold_only_structured_attributes() -> None:
     }
     for row in env.site.telemetry.provider_inventory():
         assert set(row.attributes) <= allowed
+
+
+# ------------------------------------------- clone source is ownership metadata
+
+
+def test_fake_clone_records_the_template_on_the_vm_row() -> None:
+    env = _env()
+    vm = next(r for r in env.client.inventory(RES_A) if r.name == COLLECTOR_VM)
+    assert vm.attributes["template"] == "evidence-collector"
+
+
+def test_template_record_cannot_be_forged_by_reconfigure() -> None:
+    from cyberrange.domain import InvariantViolationError
+
+    env = _env()
+    web = next(r for r in env.client.inventory(RES_A) if r.name == "web")
+    with pytest.raises(InvariantViolationError):
+        env.client.reconfigure_vm(web.id, attributes={"template": "evidence-collector"})
+    _refused(env, "web", "not_a_collector_vm")
+
+
+@pytest.mark.parametrize("attrs", [{}, {"template": "evidence-collector-evil"}, {"template": ""}])
+def test_vm_with_missing_or_mangled_template_is_not_a_collector(attrs: dict[str, Any]) -> None:
+    env = _env()
+    env.client.plant_owned(
+        kind="vm", name="odd", reservation_id=RES_A, annotation=RES_A, attributes=attrs
+    )
+    _refused(env, "odd", "not_a_collector_vm")

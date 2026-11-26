@@ -26,11 +26,13 @@ from cyberrange.providers.esxi.pyvmomi_client import (
     FIELD_KEY,
     FIELD_REQUEST_HASH,
     FIELD_RESERVATION,
+    FIELD_TEMPLATE,
     AboutInfo,
     PyVmomiClient,
     _Bound,
     _encode_tag,
 )
+from cyberrange.providers.esxi.telemetry import is_collector_template
 from cyberrange.providers.esxi.testing import esxi_config
 
 RES = "res_000001"
@@ -52,15 +54,19 @@ class _CV:
         self.value = value
 
 
-_FIELD_KEYS = {FIELD_RESERVATION: 1, FIELD_KEY: 2, FIELD_REQUEST_HASH: 3}
+_FIELD_KEYS = {FIELD_RESERVATION: 1, FIELD_KEY: 2, FIELD_REQUEST_HASH: 3, FIELD_TEMPLATE: 4}
 
 
-def _custom_values(reservation: str | None = None, key: str | None = None) -> list[_CV]:
+def _custom_values(
+    reservation: str | None = None, key: str | None = None, template: str | None = None
+) -> list[_CV]:
     out: list[_CV] = []
     if reservation is not None:
         out.append(_CV(_FIELD_KEYS[FIELD_RESERVATION], reservation))
     if key is not None:
         out.append(_CV(_FIELD_KEYS[FIELD_KEY], key))
+    if template is not None:
+        out.append(_CV(_FIELD_KEYS[FIELD_TEMPLATE], template))
     return out
 
 
@@ -537,3 +543,49 @@ def test_wait_for_task_maps_error_and_timeout() -> None:
         info=types.SimpleNamespace(state=vim.TaskInfo.State.success, error=None, result="done")
     )
     assert client.wait_for_task(ok_task, None) == "done"
+
+
+# -- T21: the clone source template is ownership metadata ---------------------------
+
+
+def test_set_tags_writes_the_template_next_to_the_reservation_tag() -> None:
+    client, cfm, *_ = _bound_client()
+    vm = _MO("vm-1", "collector")
+    client._set_tags(
+        vm,
+        reservation_id=RES,
+        key="k",
+        request_hash="sha256:" + "0" * 64,
+        template="evidence-collector:1.0",
+    )
+    assert (_FIELD_KEYS[FIELD_RESERVATION], RES) in cfm.set_calls
+    assert (_FIELD_KEYS[FIELD_TEMPLATE], "evidence-collector:1.0") in cfm.set_calls
+
+
+def test_read_vm_round_trips_the_template() -> None:
+    client, *_ = _bound_client()
+    vm = _MO("vm-1", "collector")
+    vm.customValue = _custom_values(RES, "k", "evidence-collector:1.0")
+    row = client._read_vm(vm)
+    assert row.reservation_id == RES
+    assert row.attributes["template"] == "evidence-collector:1.0"
+    assert row.attributes["annotation"] == RES
+
+
+@pytest.mark.parametrize("mangled", [None, "", "evidence collector; rm", "x" * 300, "-bad"])
+def test_missing_or_mangled_template_record_is_dropped_and_not_a_collector(
+    mangled: str | None,
+) -> None:
+    client, *_ = _bound_client()
+    vm = _MO("vm-1", "collector")
+    vm.customValue = _custom_values(RES, "k", mangled)
+    row = client._read_vm(vm)
+    assert "template" not in row.attributes
+    assert not is_collector_template(row.attributes.get("template"))
+
+
+@pytest.mark.parametrize(
+    "value", ["evidence-collector-evil", "Evidence-Collector", "x:evidence-collector", 7, None]
+)
+def test_only_the_approved_collector_template_names_are_collectors(value: object) -> None:
+    assert not is_collector_template(value)

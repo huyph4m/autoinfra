@@ -77,11 +77,22 @@ no longer provably the reservation's blocks the call, and nothing changes. If th
 gone, start/configure are refused while pause, stop, export and detach still work so
 evidence references are never lost.
 
-**Prerequisite and limitation.** The collector template must be named as above. The fake
-client records the clone's template on the VM row; the real `PyVmomiClient` does not yet
-expose it, so against a live vCenter attach fails closed until that row carries the
-template. Real collector integration (syslog/flow/PCAP agents in the guest) is a later
-extension; today nothing is collected.
+**Clone-source record.** `clone_vm` records the approved template the VM was cloned from
+next to the reservation tag: on the real client as the `cr.template` custom attribute (the
+same scheme as `cr.reservation`), on the fake as the VM row's `template` attribute. Both
+clients expose it as the `template` attribute of VM inventory rows. Only the clone path
+writes it (the fake refuses to change it afterwards; the real client's reconfigure never
+touches it), and a missing or malformed value is dropped, so such a VM is never a
+collector. The approved collector template must be named `evidence-collector` or
+`evidence-collector:<version>`. The record is a vCenter custom attribute, so a vCenter
+administrator could still edit it by hand; the platform's own paths cannot.
+
+**Limitations.** Collection state lives in an in-memory `CollectionStore` and is **lost on
+restart**. Reconciliation treats missing telemetry rows as nothing to clean up, never as
+leftovers to destroy: the adapter only ever removes rows it can see, and it never destroys
+a VM or any other vSphere object (the compute adapter owns VM teardown). Real collector
+integration (syslog/flow/PCAP agents in the guest) is a later extension; today nothing is
+collected.
 
 ## Prerequisites
 
