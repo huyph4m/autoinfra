@@ -149,9 +149,8 @@ def compile_env(kind: str) -> TopologyCompiler:
     """A compiler over a sample inventory (``mock`` or ``esxi``).
 
     The sample mock inventory has no access IP pool, which the trainee sandbox's access
-    links need, so one is added here (the ESXi sample already has one). The ESXi provider
-    ships no telemetry adapter, so the mock telemetry adapter is registered at the ESXi
-    site for the collector node.
+    links need, so one is added here (the ESXi sample already has one). On the ESXi
+    sample only the ESXi adapters (compute, network, telemetry; T19 + T21) are registered.
     """
     clock, ids, audit = FixedClock(), SequentialIdFactory(), RecordingAuditSink()
     inventory = sample_inventory(kind)
@@ -183,7 +182,7 @@ def compile_env(kind: str) -> TopologyCompiler:
         client = FakeVSphereClient(config, site=site, ids=ids)
         client.connect()
         esxi = build_esxi_adapters(client, clock=clock, ids=ids, audit=audit, approve=approve)
-        adapters = list(esxi.adapters) + [a for a in mock.adapters if a.family.value == "telemetry"]
+        adapters = list(esxi.adapters)
     else:
         adapters = list(mock.adapters)
     for adapter in adapters:
