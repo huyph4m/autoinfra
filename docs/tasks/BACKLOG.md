@@ -34,8 +34,9 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
-| T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | in_progress |
+| T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | merged |
 | T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | pending |
+| T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | in_progress |
 
 ---
 
@@ -900,3 +901,33 @@ Acceptance:
 1. Teardown revokes all grants and tunnels before any workload or network removal step runs; a failing revocation leaves the range in Teardown, removes nothing, and keeps the reservation held.
 2. A topology with an external enclave and site-to-site link compiles against a site with the access adapter registered, and is still rejected with `unsupported_operation` on a site without it.
 3. The site-to-site e2e test passes, and the teardown record from T08 verifies.
+
+---
+
+## T24 — Templates, components and stimulus roles aligned; template-to-run test
+
+**Plan:** §4.1 templates, §6.2 resolver, §7 control-class placements (database firewall between application and synthetic database), §13 MVP. Raised by the T22 review (`docs/reviews/T22.md`, follow-ups).
+**Owns:** `src/cyberrange/catalog/`, `tests/catalog/`, `src/cyberrange/stimulus/manifests.py`, `src/cyberrange/stimulus/trex.py`, `src/cyberrange/stimulus/ostinato.py`, `tests/stimulus/`, `src/cyberrange/testcases/data/`, `tests/testcases/`, `tests/e2e/test_template_to_run.py`
+**Depends:** T09, T11, T14, T22
+
+The shipped test cases resolve only on hand-built test topologies: no shipped component has
+the `traffic_sink` role the cases target, no template defines the generator→sink flows the
+cases need, and the T11 traffic manifests list no `database` destination role, so the
+database-firewall cases cannot target a database as plan §7 describes.
+
+Scope: align roles across the three layers so a test case resolves on an instantiated
+shipped template. Add the missing destination roles (including `database`) to the TRex and
+Ostinato manifests (re-sealed; conformance must still pass), add the roles/flows the
+templates need, retarget the database-firewall cases at the database, and add an
+end-to-end test that, for each shipped template, instantiates it, validates and approves
+the revision, compiles on the mock site, provisions through the T13 lifecycle, resolves
+every compatible shipped test case against it, runs it through the T14 controller to a
+CLOSED, VALID, verified package, and tears down to an empty inventory. Also add a
+resolver-side volume check if it is a small, contained change in `testcases/`; otherwise
+report it.
+
+Acceptance:
+1. Every shipped test case resolves on at least one instantiated shipped template, with no fallback or override.
+2. The template-to-run e2e test passes for every template with at least one compatible case, ending with an empty provider inventory and released allocations.
+3. Database-firewall cases target a `database`-role node between application and database.
+4. All T09, T11 and T22 acceptance tests still pass.
