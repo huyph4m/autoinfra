@@ -34,6 +34,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | in_progress |
+| T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | pending |
 
 ---
 
@@ -837,3 +838,31 @@ Acceptance:
 2. Every shipped T09 template compiles on the ESXi sample inventory using only `build_esxi_adapters` (no mock adapters registered), and still compiles on the mock site.
 3. Attaching to a collector VM of another reservation, an unowned VM, or a non-collector VM is refused and nothing changes.
 4. No credentials, guest commands, or raw collector configuration text appear in receipts, inventory rows, or audit details.
+
+---
+
+## T22 — Align shipped test-case catalog with the real stimulus adapters
+
+**Plan:** §6.1–6.3, §13 MVP (10–20 curated test cases). Raised by the T14 worker report.
+**Owns:** `src/cyberrange/testcases/`, `tests/testcases/`, `src/cyberrange/runs/catalog.py`, `tests/runs/`
+**Depends:** T11, T12, T14
+
+T12 shipped its catalog and binding rules against stand-in manifests (`testcases/fixtures.py`)
+whose vocabulary differs from the merged T11 adapters: adapter names (`trex-traffic` vs
+`trex`), capability tags (`stateful`, `replay` vs `traffic.stateful`, `packet.craft`, …),
+and profile/technique/adversary names not on the T11 allowlists. Against the real
+manifests 12 of the 15 shipped cases resolve to `NEEDS_AUTHORING` and 3 to `REJECTED`. T14
+worked around this with its own six-case catalog in `runs/catalog.py`.
+
+Scope: rewrite `testcases/data/test_cases.yaml` and `binding_rules.yaml` (and the §6.3
+rows) in the real T11 vocabulary; retire `testcases/fixtures.py` stand-ins in favour of the
+real T11 manifests in tests; fold T14's `runs/catalog.py` cases (including the
+multi-requirement bundle) into the single shipped catalog and remove the duplicate, updating
+T14 tests to use it. Keep all T12 guarantees: no silent fallback, no hard-coded tool names
+in resolver logic, prohibited content refused at load, metadata-only content.
+
+Acceptance:
+1. Every shipped test case resolves to a plan (not NEEDS_AUTHORING or REJECTED) against the real T11 manifests on a matching topology, and runs end to end through the T14 controller to a verified evidence package.
+2. All T12 acceptance tests pass against the real T11 manifests; no stand-in manifests remain.
+3. There is exactly one shipped catalog; `runs/catalog.py` is removed or reduced to a thin loader of it.
+4. At least one shipped multi-requirement test case bundles two or more tools.
