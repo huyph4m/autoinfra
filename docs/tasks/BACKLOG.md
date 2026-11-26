@@ -20,7 +20,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | merged |
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
 | T07 | Evidence store and scorecard | 2 | T01 | merged |
-| T08 | Access: user VPN and site-to-site | 2 | T01 | in_progress |
+| T08 | Access: user VPN and site-to-site | 2 | T01 | merged |
 | T09 | Component catalog and topology templates | 3 | T04 | merged |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | merged |
@@ -35,7 +35,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
 | T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | merged |
-| T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | pending |
+| T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | in_progress |
 | T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | in_progress |
 
 ---
@@ -892,7 +892,9 @@ Acceptance:
    prefixes, ports/protocols, bandwidth, rate limits, DNS, MTU, NAT, expiry, stop
    authority); if the domain model cannot carry it, fail closed with a clear error and
    report the needed domain change rather than inventing defaults. The T20 operation-support
-   check must keep passing.
+   check must keep passing. Also schedule the T08 `sweep_expired` calls (grants and tunnels)
+   from the lifecycle's expiry path, and build the access scope's management and tenant
+   prefixes from authoritative inventory/reservation data (T08 review).
 3. **End to end.** `tests/e2e/test_site_to_site.py`: a live-fire POC topology with an
    external enclave compiles, provisions, validates the tunnel, and tears down in the
    mandated order on the mock provider, leaving no access, tunnel, route or allocation.
