@@ -35,6 +35,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
 | T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | in_progress |
+| T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | pending |
 
 ---
 
@@ -866,3 +867,36 @@ Acceptance:
 2. All T12 acceptance tests pass against the real T11 manifests; no stand-in manifests remain.
 3. There is exactly one shipped catalog; `runs/catalog.py` is removed or reduced to a thin loader of it.
 4. At least one shipped multi-requirement test case bundles two or more tools.
+
+---
+
+## T23 — Access integration: revoke before teardown, compiler site-to-site wiring
+
+**Plan:** §4.3 step 6 (teardown order: stop stimuli → revoke access → …), §8.2, §10.5; invariant 7. Raised by the T08 review (`docs/reviews/T08.md`, integration findings).
+**Owns:** `src/cyberrange/workflow/lifecycle.py`, `tests/workflow/`, `src/cyberrange/compiler/`, `tests/compiler/`, `tests/e2e/test_site_to_site.py`
+**Depends:** T08, T10, T13, T20
+
+1. **Lifecycle ordering.** `RangeLifecycleService._teardown` runs the whole compiled
+   teardown and only then calls the `AccessRevoker`, so users and tunnels stay live while
+   workloads and segments are removed. Revoke access before any teardown step that removes
+   workloads or networks (immediately after stopping stimuli); if revocation raises, stop
+   before anything is removed and leave the range in Teardown with the reservation held.
+   Cover `teardown` and `expire_due`, and add a lifecycle test asserting the order against a
+   mock-provider range with `ReservationAccessRevoker`.
+2. **Compiler wiring.** Realise `external_enclave` nodes and `encrypted_site_to_site` links
+   with the T08 access adapter instead of `unsupported_element`: emit `access.tunnel.create`
+   and `access.route.assign` steps with their compensations, `REVOKE_ACCESS` teardown steps
+   ordered before workload and network removal, and supply a route matrix. The route matrix
+   comes from the topology's external enclave declaration plus the reservation (exact
+   prefixes, ports/protocols, bandwidth, rate limits, DNS, MTU, NAT, expiry, stop
+   authority); if the domain model cannot carry it, fail closed with a clear error and
+   report the needed domain change rather than inventing defaults. The T20 operation-support
+   check must keep passing.
+3. **End to end.** `tests/e2e/test_site_to_site.py`: a live-fire POC topology with an
+   external enclave compiles, provisions, validates the tunnel, and tears down in the
+   mandated order on the mock provider, leaving no access, tunnel, route or allocation.
+
+Acceptance:
+1. Teardown revokes all grants and tunnels before any workload or network removal step runs; a failing revocation leaves the range in Teardown, removes nothing, and keeps the reservation held.
+2. A topology with an external enclave and site-to-site link compiles against a site with the access adapter registered, and is still rejected with `unsupported_operation` on a site without it.
+3. The site-to-site e2e test passes, and the teardown record from T08 verifies.
