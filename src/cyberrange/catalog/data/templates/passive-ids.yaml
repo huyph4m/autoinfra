@@ -33,7 +33,7 @@ topology:
       component: lab-segment
       ports: [{id: a, type: data}, {id: b, type: data}, {id: span, type: mirror}]
     - id: target
-      component: web-target
+      component: traffic-sink
       range_owned: true
       ports:
         - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.50.1.20/24}
@@ -71,7 +71,7 @@ topology:
   expected_flows:
     - id: business-traffic
       source_role: generator
-      target_role: application
+      target_role: traffic_sink
       required_inspection: ids
       protocol: tcp
       ports: [443]

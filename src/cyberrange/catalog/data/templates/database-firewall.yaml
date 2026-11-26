@@ -1,4 +1,6 @@
 # Database firewall between the application tier and a synthetic database (plan §7).
+# The database's management port is on its own management switch, so no management segment
+# joins the database to hosts on the other side of the firewall.
 schema_version: 1
 id: database-firewall
 version: 1
@@ -6,9 +8,9 @@ display_name: Database firewall
 category: database_firewall
 icon: shield-database
 description: >-
-  A client, an application server, an inline database firewall (transparent inline or
-  routed proxy) and a synthetic database; all application-to-database traffic crosses the
-  firewall.
+  A SQL client, an application server and an inline database firewall (transparent inline
+  or routed proxy) in front of a synthetic database; the client and the application tier
+  share the front segment, and all traffic to the database crosses the firewall.
 control_class: database_firewall
 safety_class: controlled_validation
 variables:
@@ -24,16 +26,16 @@ variables:
 derived:
   back_net:
     source: deployment_mode
-    map: {inline: 10.80.2.0/24, proxy: 10.80.3.0/24}
+    map: {inline: 10.80.1.0/24, proxy: 10.80.3.0/24}
   dut_in_addr:
     source: deployment_mode
-    map: {inline: null, proxy: 10.80.2.1/24}
+    map: {inline: null, proxy: 10.80.1.1/24}
   dut_out_addr:
     source: deployment_mode
     map: {inline: null, proxy: 10.80.3.1/24}
   db_addr:
     source: deployment_mode
-    map: {inline: 10.80.2.20/24, proxy: 10.80.3.20/24}
+    map: {inline: 10.80.1.30/24, proxy: 10.80.3.20/24}
 topology:
   name: Database firewall
   nodes:
@@ -50,9 +52,11 @@ topology:
       range_owned: true
       ports:
         - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.80.1.20/24}
-        - {id: eth1, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.80.2.10/24}
         - {id: mgmt, type: management}
         - {id: tel, type: telemetry}
+    - id: front
+      component: lab-segment
+      ports: [{id: a, type: data}, {id: b, type: data}, {id: c, type: data}]
     - id: dbfw
       component: dbfw-appliance-virtual
       config: {mode: "{{deployment_mode}}"}
@@ -70,11 +74,10 @@ topology:
         - {id: tel, type: telemetry}
     - id: oob
       component: oob-switch
-      ports:
-        - {id: m1, type: management}
-        - {id: m2, type: management}
-        - {id: m3, type: management}
-        - {id: m4, type: management}
+      ports: [{id: m1, type: management}, {id: m2, type: management}, {id: m3, type: management}]
+    - id: oob-db
+      component: oob-switch
+      ports: [{id: m4, type: management}]
     - id: collector
       component: evidence-collector
       ports:
@@ -83,16 +86,21 @@ topology:
         - {id: t3, type: telemetry}
         - {id: t4, type: telemetry}
   links:
-    - id: l-client-app
+    - id: l-client-front
       type: l2_segment
-      endpoints: [client:p0, app:eth0]
+      endpoints: [client:p0, front:a]
       bandwidth_mbps: "{{port_speed_mbps}}"
       subnet: 10.80.1.0/24
-    - id: l-app-dbfw
-      type: inline_forwarding
-      endpoints: [app:eth1, dbfw:in]
+    - id: l-app-front
+      type: l2_segment
+      endpoints: [app:eth0, front:b]
       bandwidth_mbps: "{{port_speed_mbps}}"
-      subnet: 10.80.2.0/24
+      subnet: 10.80.1.0/24
+    - id: l-front-dbfw
+      type: inline_forwarding
+      endpoints: [front:c, dbfw:in]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: 10.80.1.0/24
       inspection_required: true
     - id: l-dbfw-db
       type: inline_forwarding
@@ -103,7 +111,7 @@ topology:
     - {id: m-client, type: oob_management, endpoints: ["client:mgmt", "oob:m1"]}
     - {id: m-app, type: oob_management, endpoints: ["app:mgmt", "oob:m2"]}
     - {id: m-dbfw, type: oob_management, endpoints: ["dbfw:mgmt", "oob:m3"]}
-    - {id: m-db, type: oob_management, endpoints: ["db:mgmt", "oob:m4"]}
+    - {id: m-db, type: oob_management, endpoints: ["db:mgmt", "oob-db:m4"]}
     - {id: t-client, type: l2_segment, plane: evidence, endpoints: ["client:tel", "collector:t1"]}
     - {id: t-app, type: l2_segment, plane: evidence, endpoints: ["app:tel", "collector:t2"]}
     - {id: t-dbfw, type: l2_segment, plane: evidence, endpoints: ["dbfw:tel", "collector:t3"]}
@@ -114,6 +122,15 @@ topology:
       target_role: application
       protocol: tcp
       ports: [443]
+    - id: client-to-database
+      source_role: generator
+      target_role: database
+      required_inspection: dbfw
+      protocol: tcp
+      ports: [1433, 3306, 5432]
+      description: >-
+        SQL client load aimed at the synthetic database; it reaches the database only
+        through the application tier's firewalled path (plan section 7).
     - id: app-to-database
       source_role: application
       target_role: database

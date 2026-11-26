@@ -8,7 +8,7 @@ category: trainee_sandbox
 icon: sandbox
 description: >-
   An isolated segment per trainee (jump host, workstation, target) behind a shared access
-  gateway, with out-of-band gateway management and per-target telemetry.
+  gateway, with out-of-band gateway management and per-node telemetry.
 safety_class: standard_training
 variables:
   cohort_size:
@@ -35,6 +35,8 @@ topology:
       ports:
         - item: {id: "t{{i}}", type: telemetry}
           repeat: {var: i, count: cohort_size}
+        - item: {id: "w{{i}}", type: telemetry}
+          repeat: {var: i, count: cohort_size}
     - item:
         id: "jump-{{i}}"
         component: jump-host
@@ -53,6 +55,7 @@ topology:
         range_owned: true
         ports:
           - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "10.60.{{i}}.10/24"}
+          - {id: tel, type: telemetry}
       repeat: {var: i, count: cohort_size}
     - item:
         id: "tgt-{{i}}"
@@ -97,6 +100,12 @@ topology:
         plane: evidence
         endpoints: ["tgt-{{i}}:tel", "collector:t{{i}}"]
       repeat: {var: i, count: cohort_size}
+    - item:
+        id: "tel-ws-{{i}}"
+        type: l2_segment
+        plane: evidence
+        endpoints: ["ws-{{i}}:tel", "collector:w{{i}}"]
+      repeat: {var: i, count: cohort_size}
   expected_flows:
     - id: jump-to-target
       source_role: jump_host
@@ -104,6 +113,14 @@ topology:
       protocol: tcp
       ports: [443]
       description: Each trainee reaches their own target from their jump host.
+    - id: jump-to-workstation
+      source_role: jump_host
+      target_role: endpoint
+      protocol: tcp
+      ports: [22, 3389]
+      description: >-
+        Each trainee reaches their own workstation from their jump host (the jump host
+        shares the trainee's lab segment, so the pair must be a declared flow).
     - id: workstation-to-target
       source_role: endpoint
       target_role: application

@@ -1,6 +1,8 @@
 # Inline IPS or NGFW between a traffic generator and a protected target, in routed or
-# transparent DUT mode (plan §4.1, §7). Management is out of band; every exporter has its
-# own telemetry link straight to the collector; the DUT is on the only source-target path.
+# transparent DUT mode (plan §4.1, §7). Management is out of band, on two management
+# switches (the generator side and the protected side) so no management segment joins hosts
+# on opposite sides of the DUT; every exporter has its own telemetry link straight to the
+# collector; the DUT is on the only source-target path.
 schema_version: 1
 id: inline-dut
 version: 1
@@ -8,7 +10,7 @@ display_name: Inline IPS / NGFW
 category: inline_control
 icon: shield-inline
 description: >-
-  A generator, an inline IPS or NGFW (routed or transparent) and a protected target, with
+  A generator, an inline IPS or NGFW (routed or transparent) and a protected traffic sink, with
   out-of-band management and an independent evidence collector.
 safety_class: controlled_validation
 variables:
@@ -23,6 +25,9 @@ variables:
     {type: integer, min: 1, max: 1000, default: 100, unit: percent, description: Traffic scale}
   duration_minutes:
     {type: integer, min: 15, max: 480, default: 60, unit: minutes, description: Planned test duration}
+  with_endpoint:
+    {type: boolean, default: false,
+     description: "Add a range-owned endpoint behind the DUT, for bundles that pair traffic with an endpoint action"}
 derived:
   dut_component:
     source: dut_class
@@ -39,6 +44,9 @@ derived:
   target_addr:
     source: dut_mode
     map: {routed: 10.40.2.20/24, transparent: 10.40.1.20/24}
+  endpoint_addr:
+    source: dut_mode
+    map: {routed: 10.40.2.30/24, transparent: 10.40.1.30/24}
 topology:
   name: Inline IPS or NGFW
   nodes:
@@ -59,18 +67,43 @@ topology:
         - {id: mgmt, type: management}
         - {id: tel, type: telemetry}
     - id: target
-      component: web-target
+      component: traffic-sink
       range_owned: true
       ports:
         - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "{{target_addr}}"}
         - {id: mgmt, type: management}
         - {id: tel, type: telemetry}
+    - item:
+        id: seg
+        component: lab-segment
+        ports: [{id: a, type: data}, {id: b, type: data}, {id: c, type: data}]
+      when: {var: with_endpoint, equals: true}
+    - item:
+        id: ep
+        component: linux-workstation
+        range_owned: true
+        ports:
+          - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "{{endpoint_addr}}"}
+          - {id: mgmt, type: management}
+          - {id: tel, type: telemetry}
+      when: {var: with_endpoint, equals: true}
     - id: oob
       component: oob-switch
-      ports: [{id: m1, type: management}, {id: m2, type: management}, {id: m3, type: management}]
+      ports: [{id: m1, type: management}, {id: m2, type: management}]
+    - id: oob-protected
+      component: oob-switch
+      ports:
+        - {id: m3, type: management}
+        - item: {id: m4, type: management}
+          when: {var: with_endpoint, equals: true}
     - id: collector
       component: evidence-collector
-      ports: [{id: t1, type: telemetry}, {id: t2, type: telemetry}, {id: t3, type: telemetry}]
+      ports:
+        - {id: t1, type: telemetry}
+        - {id: t2, type: telemetry}
+        - {id: t3, type: telemetry}
+        - item: {id: t4, type: telemetry}
+          when: {var: with_endpoint, equals: true}
   links:
     - id: l-gen-dut
       type: inline_forwarding
@@ -78,23 +111,51 @@ topology:
       bandwidth_mbps: "{{port_speed_mbps}}"
       subnet: 10.40.1.0/24
       inspection_required: true
-    - id: l-dut-target
-      type: inline_forwarding
-      endpoints: [dut:out, target:eth0]
-      bandwidth_mbps: "{{port_speed_mbps}}"
-      subnet: "{{out_net}}"
-      inspection_required: true
+    - item:
+        id: l-dut-target
+        type: inline_forwarding
+        endpoints: [dut:out, target:eth0]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "{{out_net}}"
+        inspection_required: true
+      when: {var: with_endpoint, equals: false}
+    - item:
+        id: l-dut-seg
+        type: inline_forwarding
+        endpoints: [dut:out, seg:a]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "{{out_net}}"
+        inspection_required: true
+      when: {var: with_endpoint, equals: true}
+    - item:
+        id: l-seg-target
+        type: l2_segment
+        endpoints: [seg:b, target:eth0]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "{{out_net}}"
+      when: {var: with_endpoint, equals: true}
+    - item:
+        id: l-seg-ep
+        type: l2_segment
+        endpoints: [seg:c, ep:eth0]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "{{out_net}}"
+      when: {var: with_endpoint, equals: true}
     - {id: m-gen, type: oob_management, endpoints: ["gen:mgmt", "oob:m1"]}
     - {id: m-dut, type: oob_management, endpoints: ["dut:mgmt", "oob:m2"]}
-    - {id: m-target, type: oob_management, endpoints: ["target:mgmt", "oob:m3"]}
+    - {id: m-target, type: oob_management, endpoints: ["target:mgmt", "oob-protected:m3"]}
     - {id: t-gen, type: l2_segment, plane: evidence, endpoints: ["gen:tel", "collector:t1"]}
     - {id: t-dut, type: l2_segment, plane: evidence, endpoints: ["dut:tel", "collector:t2"]}
     - {id: t-target, type: l2_segment, plane: evidence, endpoints: ["target:tel", "collector:t3"]}
+    - item: {id: m-ep, type: oob_management, endpoints: ["ep:mgmt", "oob-protected:m4"]}
+      when: {var: with_endpoint, equals: true}
+    - item: {id: t-ep, type: l2_segment, plane: evidence, endpoints: ["ep:tel", "collector:t4"]}
+      when: {var: with_endpoint, equals: true}
   expected_flows:
     - id: business-traffic
       source_role: generator
-      target_role: application
+      target_role: traffic_sink
       required_inspection: dut
       protocol: tcp
       ports: [443]
-      description: Generator traffic to the protected target must cross the DUT.
+      description: Generator traffic to the protected traffic sink must cross the DUT.
