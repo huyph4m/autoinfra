@@ -1,0 +1,496 @@
+"""Topology templates: a parameterised topology with a declared, bounded variable schema.
+
+A template file is data: metadata for the designer's gallery, the variables it exposes
+(the *only* approved change points: cohort size, duration, DUT mode, port speed, traffic
+scale, ...), derived values chosen by an enum variable, and a topology body. The body is
+expanded with a deliberately tiny language:
+
+* ``"{{ name }}"`` - a variable, derived value or loop variable. A string that is exactly
+  one placeholder keeps the value's type; embedded placeholders are formatted as text.
+* a list item ``{repeat: {var: i, count: cohort_size}, when: {...}, item: {...}}`` expands
+  ``item`` once per ``i`` in ``1..count`` (``count`` names an integer variable) and only
+  when the ``when`` condition holds (``{var: x, equals: v}`` or ``{var: x, in: [...]}``).
+
+There is no arithmetic, no code and no file access. Every node names a catalog component;
+its type, role, plane, control class, image, placement, config schema and health checks
+come from the catalog and cannot be overridden, so a template cannot smuggle in an
+unapproved image or change what a component is. Instantiation yields a
+:class:`~cyberrange.domain.Topology` that T04 then validates.
+"""
+
+from __future__ import annotations
+
+import importlib.resources as resources
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from enum import StrEnum
+from typing import Any, Self
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_core import PydanticCustomError
+
+from cyberrange.catalog.components import (
+    DATA_PACKAGE,
+    ComponentCatalog,
+    DisplayName,
+    IconKey,
+    parse_catalog_file,
+)
+from cyberrange.catalog.errors import (
+    CatalogLoadError,
+    TemplateError,
+    TemplateNotFoundError,
+    VariableError,
+)
+from cyberrange.catalog.params import ParamSpec, ParamValue
+from cyberrange.domain import (
+    ControlClass,
+    CyberRangeError,
+    DomainModel,
+    DomainValidationError,
+    FrozenMap,
+    JsonData,
+    Name,
+    SafetyClass,
+    Text,
+    Topology,
+)
+from cyberrange.topology import ValidationReport, validate_topology
+
+TEMPLATE_SCHEMA_VERSION = 1
+TEMPLATES_DIR = "templates"
+MAX_REPEAT = 250
+"""Upper bound on any variable used as a repeat count (keeps instantiation bounded)."""
+
+_PLACEHOLDER = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}")
+_WHOLE = re.compile(r"^\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}$")
+_BODY_KEYS = frozenset({"name", "description", "nodes", "links", "expected_flows", "egress"})
+_NODE_KEYS = frozenset({"id", "component", "label", "ports", "config", "range_owned", "tags"})
+_WRAPPER_KEYS = frozenset({"repeat", "when", "item"})
+
+
+class TemplateCategory(StrEnum):
+    TRAINEE_SANDBOX = "trainee_sandbox"
+    INLINE_CONTROL = "inline_control"
+    PASSIVE_IDS = "passive_ids"
+    EDR = "edr"
+    DATABASE_FIREWALL = "database_firewall"
+    LIVE_FIRE_POC = "live_fire_poc"
+
+
+class DerivedSpec(DomainModel):
+    """A value chosen by an enum variable: ``map`` has exactly one entry per allowed value."""
+
+    source: Name
+    map: FrozenMap[str, JsonData]
+
+
+# ----------------------------------------------------------------- body walking
+
+
+def _is_wrapper(item: Any) -> bool:
+    return isinstance(item, Mapping) and "item" in item
+
+
+def _scan(
+    value: Any, names: frozenset[str], where: str, problems: list[str], counts: set[str]
+) -> None:
+    """Static check of placeholders, loop wrappers and conditions against declared names."""
+    if isinstance(value, str):
+        for name in _PLACEHOLDER.findall(value):
+            if name not in names:
+                problems.append(f"{where}: unknown placeholder {name!r}")
+        if "{{" in _PLACEHOLDER.sub("", value) or "}}" in _PLACEHOLDER.sub("", value):
+            problems.append(f"{where}: malformed placeholder")
+    elif isinstance(value, Mapping):
+        for key, inner in value.items():
+            _scan(inner, names, f"{where}.{key}", problems, counts)
+    elif isinstance(value, Sequence):
+        for index, item in enumerate(value):
+            here = f"{where}[{index}]"
+            if not _is_wrapper(item):
+                _scan(item, names, here, problems, counts)
+                continue
+            extra = sorted(set(item) - _WRAPPER_KEYS)
+            if extra:
+                problems.append(f"{here}: wrapper has unknown key(s) {extra}")
+            inner_names = names
+            repeat = item.get("repeat")
+            if repeat is not None:
+                if not isinstance(repeat, Mapping) or set(repeat) != {"var", "count"}:
+                    problems.append(f"{here}.repeat: needs exactly var and count")
+                else:
+                    var, count = repeat["var"], repeat["count"]
+                    if not isinstance(var, str) or not re.fullmatch(r"[a-z_][a-z0-9_]*", var):
+                        problems.append(f"{here}.repeat.var: invalid loop variable name")
+                    elif var in names:
+                        problems.append(f"{here}.repeat.var: {var!r} shadows an existing name")
+                    else:
+                        inner_names = names | {var}
+                    if not isinstance(count, str) or count not in names:
+                        problems.append(
+                            f"{here}.repeat.count: must name a declared integer variable"
+                        )
+                    else:
+                        counts.add(count)
+            when = item.get("when")
+            if when is not None:
+                keys = set(when) if isinstance(when, Mapping) else set()
+                if "var" not in keys or keys - {"var", "equals", "in"} or len(keys) != 2:
+                    problems.append(f"{here}.when: needs var and exactly one of equals / in")
+                elif when["var"] not in names:
+                    problems.append(f"{here}.when.var: unknown name {when['var']!r}")
+                elif "in" in when and not isinstance(when["in"], Sequence | tuple):
+                    problems.append(f"{here}.when.in: must be a list")
+            _scan(item["item"], inner_names, f"{here}.item", problems, counts)
+
+
+class Template(DomainModel):
+    schema_version: int
+    id: Name
+    version: int = 1
+    display_name: DisplayName
+    category: TemplateCategory
+    icon: IconKey
+    description: Text
+    control_class: ControlClass | None = None
+    safety_class: SafetyClass
+    variables: FrozenMap[Name, ParamSpec]
+    derived: FrozenMap[Name, DerivedSpec] = Field(default_factory=dict)
+    topology: FrozenMap[str, JsonData]
+
+    @field_validator("schema_version")
+    @classmethod
+    def _schema(cls, v: int) -> int:
+        if v != TEMPLATE_SCHEMA_VERSION:
+            raise PydanticCustomError("unsupported_schema_version", "schema_version must be 1")
+        return v
+
+    @field_validator("version")
+    @classmethod
+    def _version(cls, v: int) -> int:
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise PydanticCustomError("invalid_version", "version must be a positive integer")
+        return v
+
+    @field_validator("safety_class")
+    @classmethod
+    def _safety(cls, v: SafetyClass) -> SafetyClass:
+        if v is SafetyClass.PROHIBITED:
+            raise PydanticCustomError(
+                "prohibited_safety_class", "a template cannot be prohibited content"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def _static(self) -> Template:
+        problems: list[str] = []
+        clash = sorted(set(self.variables) & set(self.derived))
+        if clash:
+            problems.append(f"names both variable and derived: {clash}")
+        for name, spec in self.derived.items():
+            source = self.variables.get(spec.source)
+            if source is None or source.type != "enum":
+                problems.append(f"derived.{name}: source {spec.source!r} must be an enum variable")
+            elif set(spec.map) != set(source.allowed or ()):
+                problems.append(
+                    f"derived.{name}: map keys must be exactly {list(source.allowed or ())}"
+                )
+        unknown = sorted(set(self.topology) - _BODY_KEYS)
+        if unknown:
+            problems.append(f"topology: unknown section(s) {unknown}")
+        if "name" not in self.topology or "nodes" not in self.topology:
+            problems.append("topology: name and nodes are required")
+        counts: set[str] = set()
+        names = frozenset(self.variables) | frozenset(self.derived)
+        _scan(self.topology, names, "topology", problems, counts)
+        for count in sorted(counts):
+            spec = self.variables.get(count)
+            if spec is None or spec.type != "integer" or (spec.max or 0) > MAX_REPEAT:
+                problems.append(
+                    f"repeat count {count!r} must be an integer variable with max <= {MAX_REPEAT}"
+                )
+        if problems:
+            raise PydanticCustomError(
+                "invalid_template",
+                "invalid template: {problems}",
+                {"problems": "; ".join(problems)},
+            )
+        return self
+
+    # ------------------------------------------------------------- variables
+
+    def resolve_variables(self, given: Mapping[str, Any] | None) -> dict[str, ParamValue]:
+        """Defaults overlaid with ``given``; unknown names and bad values are rejected."""
+        given = dict(given or {})
+        unknown = sorted(set(given) - set(self.variables))
+        if unknown:
+            raise VariableError(
+                f"template {self.id!r} does not declare variable(s) {unknown}",
+                code="variable_unknown",
+                details={"template": self.id, "variables": unknown},
+            )
+        resolved: dict[str, ParamValue] = {}
+        for name in sorted(self.variables):
+            spec = self.variables[name]
+            resolved[name] = spec.check(name, given[name]) if name in given else spec.default
+        return resolved
+
+    def boundary_cases(self) -> Iterator[dict[str, ParamValue]]:
+        """The defaults, then each variable at each of its boundary values (others default)."""
+        yield {}
+        for name in sorted(self.variables):
+            for value in self.variables[name].boundary_values():
+                yield {name: value}
+
+    def gallery_entry(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "version": self.version,
+            "display_name": self.display_name,
+            "category": self.category.value,
+            "icon": self.icon,
+            "description": self.description,
+            "control_class": self.control_class.value if self.control_class else None,
+            "safety_class": self.safety_class.value,
+            "variables": {
+                k: v.to_data(exclude_defaults=True) for k, v in sorted(self.variables.items())
+            },
+        }
+
+
+# ------------------------------------------------------------------- expansion
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _interpolate(text: str, scope: Mapping[str, Any]) -> Any:
+    whole = _WHOLE.match(text)
+    if whole:
+        return scope[whole.group(1)]
+
+    def sub(match: re.Match[str]) -> str:
+        value = scope[match.group(1)]
+        if value is None or isinstance(value, bool):
+            raise TemplateError(
+                f"placeholder {match.group(1)!r} cannot be embedded in text",
+                code="template_placeholder_type",
+            )
+        return str(value)
+
+    return _PLACEHOLDER.sub(sub, text)
+
+
+def _holds(when: Mapping[str, Any], scope: Mapping[str, Any]) -> bool:
+    value = scope[when["var"]]
+    if "equals" in when:
+        return bool(value == when["equals"])
+    return value in list(when["in"])
+
+
+def _expand(value: Any, scope: Mapping[str, Any]) -> Any:
+    if isinstance(value, str):
+        return _interpolate(value, scope)
+    if isinstance(value, Mapping):
+        return {k: _expand(v, scope) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        out: list[Any] = []
+        for item in value:
+            if not _is_wrapper(item):
+                out.append(_expand(item, scope))
+                continue
+            when = item.get("when")
+            if when is not None and not _holds(when, scope):
+                continue
+            repeat = item.get("repeat")
+            if repeat is None:
+                out.append(_expand(item["item"], scope))
+                continue
+            for index in range(1, scope[repeat["count"]] + 1):
+                out.append(_expand(item["item"], {**scope, repeat["var"]: index}))
+        return out
+    return value
+
+
+# ------------------------------------------------------------------- catalog
+
+
+class TemplateCatalog:
+    """Templates over a component catalog. Loading instantiates every template with its
+    defaults, so a template that references a missing component, uses a bad port type or
+    yields a structurally invalid topology fails at load, naming the template."""
+
+    def __init__(self, components: ComponentCatalog, templates: Sequence[Template]) -> None:
+        ids = [t.id for t in templates]
+        if len(set(ids)) != len(ids):
+            raise CatalogLoadError("duplicate template ids", code="duplicate_template_id")
+        self.components = components
+        self._templates = {t.id: t for t in sorted(templates, key=lambda t: t.id)}
+        for template in self._templates.values():
+            try:
+                self.instantiate(template.id, tenant="catalog-check")
+            except CyberRangeError as exc:
+                raise CatalogLoadError(
+                    f"template {template.id!r} does not instantiate with its defaults: {exc}",
+                    details={
+                        "file": template.id,
+                        "errors": [{"loc": "<defaults>", "type": exc.code, "msg": str(exc)}],
+                    },
+                ) from exc
+
+    # ---------------------------------------------------------------- loading
+
+    @classmethod
+    def from_yaml_texts(cls, components: ComponentCatalog, texts: Mapping[str, str]) -> Self:
+        return cls(components, [parse_catalog_file(f, texts[f], Template) for f in sorted(texts)])
+
+    @classmethod
+    def load_default(cls, components: ComponentCatalog | None = None) -> Self:
+        components = components if components is not None else ComponentCatalog.load_default()
+        folder = resources.files(DATA_PACKAGE).joinpath(TEMPLATES_DIR)
+        texts = {
+            entry.name: entry.read_text(encoding="utf-8")
+            for entry in sorted(folder.iterdir(), key=lambda e: e.name)
+            if entry.name.endswith(".yaml")
+        }
+        return cls.from_yaml_texts(components, texts)
+
+    # ---------------------------------------------------------------- queries
+
+    def __len__(self) -> int:
+        return len(self._templates)
+
+    def templates(self) -> tuple[Template, ...]:
+        return tuple(self._templates.values())
+
+    def template(self, template_id: str) -> Template:
+        try:
+            return self._templates[template_id]
+        except KeyError:
+            raise TemplateNotFoundError(
+                f"no template {template_id!r}", details={"template": template_id}
+            ) from None
+
+    def gallery(self) -> tuple[dict[str, Any], ...]:
+        """Gallery entries for the designer's templates page, sorted by category then name."""
+        ordered = sorted(self._templates.values(), key=lambda t: (t.category.value, t.display_name))
+        return tuple(t.gallery_entry() for t in ordered)
+
+    # ---------------------------------------------------------- instantiation
+
+    def instantiate(
+        self,
+        template_id: str,
+        variables: Mapping[str, Any] | None = None,
+        *,
+        tenant: str,
+        name: str | None = None,
+    ) -> Topology:
+        """Expand a template into a :class:`Topology` (not yet validated by T04).
+
+        Raises :class:`VariableError` for unknown, wrongly typed, out-of-range or
+        disallowed variables, and :class:`TemplateError` if the expansion is not a valid
+        topology.
+        """
+        template = self.template(template_id)
+        values = template.resolve_variables(variables)
+        scope: dict[str, Any] = dict(values)
+        for dname in sorted(template.derived):
+            spec = template.derived[dname]
+            scope[dname] = _plain(spec.map[str(values[spec.source])])
+        body = _expand(_plain(dict(template.topology)), scope)
+        nodes = [self._node(template, raw) for raw in body["nodes"]]
+        data: dict[str, Any] = {
+            "name": name if name is not None else body["name"],
+            "tenant": tenant,
+            "description": body.get("description", template.description),
+            "nodes": nodes,
+            "links": body.get("links", []),
+            "expected_flows": body.get("expected_flows", []),
+            "egress": body.get("egress", {}),
+            "variables": {
+                "template": template.id,
+                "template_version": template.version,
+                **values,
+            },
+        }
+        try:
+            return Topology.parse(data)
+        except DomainValidationError as exc:
+            raise TemplateError(
+                f"template {template.id!r} expanded to an invalid topology: {exc.message}",
+                code="template_topology_invalid",
+                details={"template": template.id, "errors": exc.details.get("errors", [])},
+            ) from exc
+
+    def instantiate_validated(
+        self,
+        template_id: str,
+        variables: Mapping[str, Any] | None = None,
+        *,
+        tenant: str,
+        name: str | None = None,
+    ) -> tuple[Topology, ValidationReport]:
+        """:meth:`instantiate` then T04 validation against this catalog's approvals."""
+        topology = self.instantiate(template_id, variables, tenant=tenant, name=name)
+        return topology, validate_topology(topology, self.components)
+
+    def _node(self, template: Template, raw: Mapping[str, Any]) -> dict[str, Any]:
+        node_id = raw.get("id", "?")
+        stray = sorted(set(raw) - _NODE_KEYS)
+        if stray:
+            raise TemplateError(
+                f"template {template.id!r} node {node_id!r} sets {stray}; these come from the "
+                f"catalog component and cannot be overridden",
+                code="template_component_override",
+                details={"template": template.id, "node": node_id, "fields": stray},
+            )
+        if "component" not in raw:
+            raise TemplateError(
+                f"template {template.id!r} node {node_id!r} names no catalog component",
+                code="template_component_missing",
+                details={"template": template.id, "node": node_id},
+            )
+        comp = self.components.component(raw["component"])
+        allowed = {t.value for t in comp.port_types}
+        for port in raw.get("ports", []):
+            if port.get("type", "data") not in allowed:
+                raise TemplateError(
+                    f"template {template.id!r} node {node_id!r} port {port.get('id')!r} has a type "
+                    f"component {comp.id!r} does not allow",
+                    code="template_port_type",
+                    details={"template": template.id, "node": node_id, "allowed": sorted(allowed)},
+                )
+        node: dict[str, Any] = {
+            "id": raw["id"],
+            "type": comp.node_type.value,
+            "role": comp.role.value,
+            "component": comp.id,
+            "label": raw.get("label", comp.display_name),
+            "ports": raw.get("ports", []),
+            "placement": comp.placement.to_data(exclude_defaults=True),
+            "health_checks": [h.to_data(exclude_defaults=True) for h in comp.health_checks],
+            "config": self.components.config_for(comp.id, raw.get("config")),
+        }
+        if comp.plane is not None:
+            node["plane"] = comp.plane.value
+        if comp.control_class is not None:
+            node["control_class"] = comp.control_class.value
+        if comp.os is not None:
+            node["os"] = comp.os
+        if comp.config_schema:
+            node["config_schema"] = comp.id
+        image = comp.default_image
+        if image is not None:
+            node["image"] = image.ref().to_data(exclude_defaults=True)
+        if "range_owned" in raw:
+            node["range_owned"] = raw["range_owned"]
+        if "tags" in raw:
+            node["tags"] = raw["tags"]
+        return node

@@ -1,0 +1,448 @@
+# Curated component catalog (plan §4.1, §13). Images and firmware are references only:
+# name, version, kind and approval status. No credentials, commands or image content.
+schema_version: 1
+components:
+  # ------------------------------------------------------------------ network
+  - id: lab-segment
+    display_name: Lab segment
+    category: network
+    icon: segment
+    description: A virtual layer-2 segment (VLAN-backed port group) that several ports attach to.
+    node_type: network
+    role: forwarding
+    status: approved
+    port_types: [data, mirror]
+    default_ports:
+      - {id: a, type: data}
+      - {id: b, type: data}
+      - {id: span, type: mirror}
+  - id: lab-switch
+    display_name: Lab switch
+    category: network
+    icon: switch
+    description: A virtual switch carrying lab-data traffic; can mirror to a passive sensor.
+    node_type: switch
+    role: forwarding
+    status: approved
+    port_types: [data, mirror]
+    default_ports:
+      - {id: p1, type: data}
+      - {id: p2, type: data}
+      - {id: span, type: mirror}
+  - id: oob-switch
+    display_name: Management switch
+    category: network
+    icon: switch-management
+    description: Out-of-band management switch. Management ports attach only over oob_management links.
+    node_type: switch
+    role: forwarding
+    plane: management
+    status: approved
+    port_types: [management]
+    default_ports:
+      - {id: m1, type: management}
+  - id: lab-router
+    display_name: Virtual router
+    category: network
+    icon: router
+    description: A virtual router for routed lab segments (role forwarding).
+    node_type: router
+    role: forwarding
+    status: approved
+    images:
+      - {name: vrouter, version: "3.2", status: approved, default: true}
+    port_types: [data, management]
+    default_ports:
+      - {id: eth0, type: data}
+      - {id: eth1, type: data}
+      - {id: mgmt, type: management}
+    placement: {vcpu: 2, memory_mb: 2048, storage_gb: 10}
+    health_checks:
+      - {name: reachable, kind: icmp}
+  # ---------------------------------------------------------------- endpoints
+  - id: generic-vm
+    display_name: Virtual machine
+    category: endpoints
+    icon: vm
+    description: A general-purpose Linux virtual machine cloned from an approved template.
+    node_type: vm
+    role: endpoint
+    os: linux
+    status: approved
+    images:
+      - {name: ubuntu-server, version: "22.04", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 2048, storage_gb: 20}
+    health_checks:
+      - {name: reachable, kind: icmp}
+  - id: generic-container
+    display_name: Container
+    category: endpoints
+    icon: container
+    description: >-
+      A container image. On an ESXi site it runs inside a provisioned container-host VM
+      (amendment A1); the ESXi adapters currently reject container nodes at compile time.
+    node_type: container
+    role: application
+    os: linux
+    status: approved
+    images:
+      - {name: nginx, version: "1.27", kind: container_image, status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 1, memory_mb: 1024, storage_gb: 10}
+  - id: linux-workstation
+    display_name: Linux workstation
+    category: endpoints
+    icon: workstation
+    description: A range-owned Linux desktop for trainees or as an emulation endpoint.
+    node_type: endpoint
+    role: endpoint
+    os: linux
+    status: approved
+    images:
+      - {name: ubuntu-desktop, version: "22.04", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 4096, storage_gb: 40}
+    health_checks:
+      - {name: reachable, kind: icmp}
+  - id: windows-workstation
+    display_name: Windows workstation
+    category: endpoints
+    icon: workstation-windows
+    description: A range-owned Windows client; needs an approved Windows client licence.
+    node_type: endpoint
+    role: endpoint
+    os: windows
+    status: approved
+    images:
+      - {name: windows-client, version: "11-23h2", status: approved, default: true}
+    licence: {required: true, product: windows-client, status: approved}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 6144, storage_gb: 60}
+    health_checks:
+      - {name: agent-up, kind: agent}
+  # ------------------------------------------------------------------ targets
+  - id: web-target
+    display_name: Web application target
+    category: targets
+    icon: web
+    description: A range-owned web application that traffic and emulation are directed at.
+    node_type: target_workload
+    role: application
+    os: linux
+    status: approved
+    images:
+      - {name: web-target, version: "1.4", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    config_schema:
+      service_port:
+        {type: integer, min: 1, max: 65535, default: 443, description: Port the service listens on}
+    placement: {vcpu: 2, memory_mb: 2048, storage_gb: 20}
+    health_checks:
+      - {name: https, kind: tcp, port: 443}
+  - id: app-server
+    display_name: Application server
+    category: targets
+    icon: app
+    description: A range-owned application tier that talks to a database.
+    node_type: target_workload
+    role: application
+    os: linux
+    status: approved
+    images:
+      - {name: app-server, version: "2.1", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+      - {id: eth1, type: data}
+    placement: {vcpu: 2, memory_mb: 4096, storage_gb: 30}
+    health_checks:
+      - {name: reachable, kind: icmp}
+  - id: database-server
+    display_name: Synthetic database
+    category: targets
+    icon: database
+    description: A database holding synthetic or sanitized data only.
+    node_type: database
+    role: database
+    os: linux
+    status: approved
+    images:
+      - {name: postgres-synthetic, version: "16.2", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 4096, storage_gb: 50}
+    health_checks:
+      - {name: postgres, kind: tcp, port: 5432}
+  # --------------------------------------------------------- security controls
+  - id: ips-appliance-virtual
+    display_name: Inline IPS (virtual)
+    category: security_controls
+    icon: shield-inline
+    description: A virtual intrusion-prevention appliance placed inline, routed or transparent.
+    node_type: security_appliance
+    role: inline_dut
+    control_class: ips
+    status: approved
+    images:
+      - {name: vendor-ips-vm, version: "9.1", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: in, type: data}
+      - {id: out, type: data}
+      - {id: mgmt, type: management}
+      - {id: tel, type: telemetry}
+    config_schema:
+      mode: {type: enum, allowed: [routed, transparent], default: routed, description: DUT forwarding mode}
+      fail_mode: {type: enum, allowed: [open, closed], default: closed, description: Behaviour when the DUT fails}
+    placement: {vcpu: 4, memory_mb: 8192, storage_gb: 40}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  - id: ngfw-appliance-virtual
+    display_name: Inline NGFW (virtual)
+    category: security_controls
+    icon: firewall
+    description: A virtual next-generation firewall placed inline, routed or transparent.
+    node_type: security_appliance
+    role: inline_dut
+    control_class: firewall_ngfw
+    status: approved
+    images:
+      - {name: vendor-ngfw-vm, version: "11.0", status: approved, default: true}
+    licence: {required: true, product: ngfw-threat-prevention, status: approved}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: in, type: data}
+      - {id: out, type: data}
+      - {id: mgmt, type: management}
+      - {id: tel, type: telemetry}
+    config_schema:
+      mode: {type: enum, allowed: [routed, transparent], default: routed, description: DUT forwarding mode}
+      fail_mode: {type: enum, allowed: [open, closed], default: closed, description: Behaviour when the DUT fails}
+    placement: {vcpu: 4, memory_mb: 8192, storage_gb: 40}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  - id: dbfw-appliance-virtual
+    display_name: Database firewall (virtual)
+    category: security_controls
+    icon: shield-database
+    description: A virtual database firewall between the application tier and the database.
+    node_type: security_appliance
+    role: inline_dut
+    control_class: database_firewall
+    status: approved
+    images:
+      - {name: vendor-dbfw-vm, version: "4.3", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: in, type: data}
+      - {id: out, type: data}
+      - {id: mgmt, type: management}
+      - {id: tel, type: telemetry}
+    config_schema:
+      mode: {type: enum, allowed: [inline, proxy], default: inline, description: Deployment mode}
+      fail_mode: {type: enum, allowed: [open, closed], default: closed, description: Behaviour when the DUT fails}
+    placement: {vcpu: 2, memory_mb: 8192, storage_gb: 40}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  - id: ids-sensor-virtual
+    display_name: Passive IDS sensor
+    category: security_controls
+    icon: sensor
+    description: A passive intrusion-detection sensor fed only by a mirror (TAP/SPAN) link.
+    node_type: sensor
+    role: passive_sensor
+    control_class: ids
+    status: approved
+    images:
+      - {name: suricata-sensor, version: "7.0", status: approved, default: true}
+    port_types: [mirror, management, telemetry]
+    default_ports:
+      - {id: mon0, type: mirror}
+      - {id: mgmt, type: management}
+      - {id: tel, type: telemetry}
+    placement: {vcpu: 4, memory_mb: 8192, storage_gb: 100}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  - id: edr-console
+    display_name: EDR console
+    category: security_controls
+    icon: console
+    description: The EDR management console (controller) for the POC enclave.
+    node_type: vm
+    role: controller
+    os: linux
+    status: approved
+    images:
+      - {name: edr-console, version: "5.2", status: approved, default: true}
+    licence: {required: true, product: edr-console, status: approved}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 4, memory_mb: 16384, storage_gb: 100}
+    health_checks:
+      - {name: console-https, kind: tcp, port: 443}
+  - id: edr-protected-endpoint
+    display_name: EDR-protected endpoint
+    category: security_controls
+    icon: endpoint-protected
+    description: A named range-owned endpoint running the EDR agent; approved non-destructive behaviour only.
+    node_type: endpoint
+    role: endpoint
+    control_class: edr
+    os: linux
+    status: approved
+    images:
+      - {name: ubuntu-edr-agent, version: "22.04", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 4096, storage_gb: 40}
+    health_checks:
+      - {name: agent-up, kind: agent}
+  - id: vendor-ips-appliance-pending
+    display_name: Vendor IPS (pending approval)
+    category: security_controls
+    icon: shield-inline
+    description: A candidate IPS appliance still awaiting security approval; cannot be used in an approved topology.
+    node_type: security_appliance
+    role: inline_dut
+    control_class: ips
+    status: pending
+    images:
+      - {name: candidate-ips-vm, version: "2.0", status: pending, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: in, type: data}
+      - {id: out, type: data}
+    placement: {vcpu: 4, memory_mb: 8192, storage_gb: 40}
+  # -------------------------------------------------------- traffic and emulation
+  - id: trex-generator
+    display_name: TRex traffic generator
+    category: traffic_emulation
+    icon: traffic
+    description: A virtual stateful traffic generator driven through the TRex adapter.
+    node_type: traffic_source
+    role: generator
+    os: linux
+    status: approved
+    images:
+      - {name: trex-generator, version: "3.04", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: p0, type: data}
+    config_schema:
+      scale_pct: {type: integer, min: 1, max: 1000, default: 100, unit: percent, description: Traffic scale}
+    placement: {vcpu: 4, memory_mb: 8192, storage_gb: 20}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  - id: ostinato-generator
+    display_name: Ostinato packet generator
+    category: traffic_emulation
+    icon: packets
+    description: A virtual packet generator driven through the Ostinato adapter.
+    node_type: traffic_source
+    role: generator
+    os: linux
+    status: approved
+    images:
+      - {name: ostinato-generator, version: "1.3", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: p0, type: data}
+    config_schema:
+      scale_pct: {type: integer, min: 1, max: 1000, default: 100, unit: percent, description: Traffic scale}
+    placement: {vcpu: 2, memory_mb: 4096, storage_gb: 20}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  - id: caldera-controller
+    display_name: Caldera server
+    category: traffic_emulation
+    icon: emulation
+    description: The adversary-emulation controller; runs approved profiles against range-owned endpoints only.
+    node_type: vm
+    role: controller
+    os: linux
+    status: approved
+    images:
+      - {name: caldera-server, version: "5.0", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 4, memory_mb: 8192, storage_gb: 50}
+    health_checks:
+      - {name: adapter-ready, kind: adapter}
+  # ------------------------------------------------------------------- access
+  - id: access-gateway
+    display_name: Access gateway
+    category: access
+    icon: gateway
+    description: The VPN gateway that brings trainees into the range; one access port per user path.
+    node_type: access_gateway
+    role: access_gateway
+    os: linux
+    status: approved
+    images:
+      - {name: wireguard-gateway, version: "1.0", status: approved, default: true}
+    port_types: [access, data, management]
+    default_ports:
+      - {id: acc1, type: access}
+      - {id: mgmt, type: management}
+    placement: {vcpu: 2, memory_mb: 2048, storage_gb: 10}
+    health_checks:
+      - {name: reachable, kind: icmp}
+  - id: jump-host
+    display_name: Jump host
+    category: access
+    icon: jump
+    description: A per-trainee jump host between the access gateway and the lab segment.
+    node_type: jump_host
+    role: jump_host
+    os: linux
+    status: approved
+    images:
+      - {name: jump-host, version: "1.0", status: approved, default: true}
+    port_types: [access, data]
+    default_ports:
+      - {id: acc, type: access}
+      - {id: lab, type: data}
+    placement: {vcpu: 1, memory_mb: 1024, storage_gb: 10}
+    health_checks:
+      - {name: ssh, kind: tcp, port: 22}
+  # ----------------------------------------------------------------- evidence
+  - id: evidence-collector
+    display_name: Evidence collector
+    category: evidence
+    icon: collector
+    description: Receives telemetry and logs; one telemetry port per exporting node, never on the lab-data plane.
+    node_type: collector
+    role: collector
+    status: approved
+    port_types: [telemetry]
+    default_ports:
+      - {id: t1, type: telemetry}
+    config_schema:
+      retention_days: {type: integer, min: 1, max: 365, default: 30, unit: days, description: Evidence retention}
+  # ----------------------------------------------------------------- external
+  - id: external-enclave
+    display_name: External enclave
+    category: external
+    icon: cloud
+    description: A customer or vendor enclave reached only over an approved encrypted site-to-site link.
+    node_type: external_enclave
+    role: external_enclave
+    status: approved
+    port_types: [tunnel]
+    default_ports:
+      - {id: tun0, type: tunnel}

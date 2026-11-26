@@ -1,0 +1,90 @@
+# EDR: agents on named range-owned endpoints, console in the enclave, telemetry straight to
+# the collector, management out of band (plan §7).
+schema_version: 1
+id: edr
+version: 1
+display_name: EDR
+category: edr
+icon: endpoint-protected
+description: >-
+  An EDR console and a set of range-owned protected endpoints on one segment; agent
+  telemetry and management stay off the lab-data plane.
+control_class: edr
+safety_class: controlled_validation
+variables:
+  endpoint_count:
+    {type: integer, min: 1, max: 10, default: 2, unit: endpoints, description: Protected endpoints}
+  port_speed_mbps:
+    {type: integer, min: 100, max: 10000, allowed: [100, 1000, 10000], default: 1000, unit: mbps,
+     description: Speed of the data ports and links}
+  duration_minutes:
+    {type: integer, min: 15, max: 480, default: 60, unit: minutes, description: Planned test duration}
+topology:
+  name: EDR
+  nodes:
+    - id: console
+      component: edr-console
+      ports:
+        - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.70.1.5/24}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: seg
+      component: lab-segment
+      ports:
+        - {id: c, type: data}
+        - item: {id: "e{{i}}", type: data}
+          repeat: {var: i, count: endpoint_count}
+    - item:
+        id: "ep-{{i}}"
+        component: edr-protected-endpoint
+        range_owned: true
+        ports:
+          - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "10.70.1.{{i}}0/24"}
+          - {id: mgmt, type: management}
+          - {id: tel, type: telemetry}
+      repeat: {var: i, count: endpoint_count}
+    - id: oob
+      component: oob-switch
+      ports:
+        - {id: m0, type: management}
+        - item: {id: "m{{i}}", type: management}
+          repeat: {var: i, count: endpoint_count}
+    - id: collector
+      component: evidence-collector
+      ports:
+        - {id: t0, type: telemetry}
+        - item: {id: "t{{i}}", type: telemetry}
+          repeat: {var: i, count: endpoint_count}
+  links:
+    - id: l-console
+      type: l2_segment
+      endpoints: [console:eth0, seg:c]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: 10.70.1.0/24
+    - item:
+        id: "l-ep-{{i}}"
+        type: l2_segment
+        endpoints: ["seg:e{{i}}", "ep-{{i}}:eth0"]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: 10.70.1.0/24
+      repeat: {var: i, count: endpoint_count}
+    - {id: m-console, type: oob_management, endpoints: ["console:mgmt", "oob:m0"]}
+    - item:
+        id: "m-ep-{{i}}"
+        type: oob_management
+        endpoints: ["ep-{{i}}:mgmt", "oob:m{{i}}"]
+      repeat: {var: i, count: endpoint_count}
+    - {id: t-console, type: l2_segment, plane: evidence, endpoints: ["console:tel", "collector:t0"]}
+    - item:
+        id: "t-ep-{{i}}"
+        type: l2_segment
+        plane: evidence
+        endpoints: ["ep-{{i}}:tel", "collector:t{{i}}"]
+      repeat: {var: i, count: endpoint_count}
+  expected_flows:
+    - id: console-to-agent
+      source_role: controller
+      target_role: endpoint
+      protocol: tcp
+      ports: [443]
+      description: Console-to-agent management channel on the lab segment.
