@@ -1,6 +1,6 @@
 """VMware ESXi (vCenter + VDS) provider adapters (amendment A1, plan §4.4, §4.3 steps 5-6).
 
-Compute and network adapters that realise a range on VMware vCenter with distributed
+Compute, network and telemetry adapters that realise a range on VMware vCenter with distributed
 switches, implementing the T06 contract and capability manifest under provider name
 ``esxi``. They speak only to a narrow :class:`VSphereClient`; the real
 :class:`PyVmomiClient` is the sole code that reaches a live vCenter, and
@@ -32,34 +32,47 @@ from cyberrange.providers.esxi.credentials import (
     resolve_vcenter_credentials,
 )
 from cyberrange.providers.esxi.manifests import (
+    COLLECTOR_TEMPLATE,
     ESXI_PROVIDER,
     ESXI_VERSION,
     MIRRORING_NOT_PERMITTED,
+    NOT_A_COLLECTOR,
     TEMPLATE_NOT_FOUND,
     VLAN_OUT_OF_RANGE,
     esxi_compute_manifest,
     esxi_network_manifest,
+    esxi_telemetry_manifest,
 )
 from cyberrange.providers.esxi.network import EsxiNetworkAdapter
 from cyberrange.providers.esxi.pyvmomi_client import PyVmomiClient
 from cyberrange.providers.esxi.site import EsxiSite, build_esxi_adapters
+from cyberrange.providers.esxi.telemetry import (
+    CollectionStore,
+    EsxiTelemetryAdapter,
+    InMemoryCollectionStore,
+)
 
 __all__ = [
+    "COLLECTOR_TEMPLATE",
     "ESXI_PROVIDER",
     "ESXI_VERSION",
     "MIRRORING_NOT_PERMITTED",
+    "NOT_A_COLLECTOR",
     "OWNED_KINDS",
     "PROVIDER",
     "SHARED_KINDS",
     "TEMPLATE_NOT_FOUND",
     "VLAN_OUT_OF_RANGE",
     "AboutInfo",
+    "CollectionStore",
     "CredentialResolutionError",
     "EsxiAdapter",
     "EsxiComputeAdapter",
     "EsxiNetworkAdapter",
     "EsxiSite",
+    "EsxiTelemetryAdapter",
     "FakeVSphereClient",
+    "InMemoryCollectionStore",
     "PyVmomiClient",
     "VSphereClient",
     "VSphereConnectionError",
@@ -69,5 +82,6 @@ __all__ = [
     "env_var_names",
     "esxi_compute_manifest",
     "esxi_network_manifest",
+    "esxi_telemetry_manifest",
     "resolve_vcenter_credentials",
 ]

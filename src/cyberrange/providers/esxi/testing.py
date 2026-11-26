@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from cyberrange.adapters import AdapterRequest, CapabilityManifest, WorkloadContext
+from cyberrange.adapters import (
+    AdapterRequest,
+    CapabilityManifest,
+    ProviderResource,
+    WorkloadContext,
+)
 from cyberrange.adapters.conformance import ConformanceSubject
 from cyberrange.domain import (
     AdapterFamily,
@@ -27,6 +32,7 @@ from cyberrange.domain import (
 from cyberrange.inventory import EsxiSiteConfig, sample_inventory
 from cyberrange.providers.esxi.base import EsxiAdapter
 from cyberrange.providers.esxi.client import FakeVSphereClient
+from cyberrange.providers.esxi.manifests import COLLECTOR_TEMPLATE
 from cyberrange.providers.esxi.site import EsxiSite, build_esxi_adapters
 
 SITE = "lab-east"
@@ -106,6 +112,7 @@ def make_esxi_env(
     clock = FixedClock()
     ids = SequentialIdFactory()
     audit = RecordingAuditSink()
+    fake.setdefault("templates", ("ubuntu-22.04", "windows-2022", "kali", COLLECTOR_TEMPLATE))
     client = FakeVSphereClient(config or esxi_config(), site=SITE, ids=ids, **fake)
     if connect:
         client.connect()
@@ -163,6 +170,60 @@ def prep_vms(site: EsxiSite) -> Callable[[WorkloadContext], None]:
     return prepare
 
 
+def telemetry_scenario(ctx: WorkloadContext) -> tuple[AdapterRequest, ...]:
+    return (
+        req("telemetry.collector.attach", "t.col", "collector"),
+        req(
+            "telemetry.source.configure",
+            "t.flow",
+            "collector-web",
+            collector="collector",
+            kind="flow",
+            node="web",
+            correlation={"exercise": "ex1"},
+        ),
+        req(
+            "telemetry.source.configure",
+            "t.pcap",
+            "collector-lan",
+            collector="collector",
+            kind="pcap",
+            segment="lan",
+        ),
+    )
+
+
+def prep_telemetry(site: EsxiSite) -> Callable[[WorkloadContext], None]:
+    """Prerequisites the compute and network adapters create for a collector: the collector
+    VM, a workload VM and one segment."""
+
+    def prepare(ctx: WorkloadContext) -> None:
+        for name, template in (("collector", COLLECTOR_TEMPLATE), ("web", "ubuntu-22.04")):
+            site.compute.call(
+                ctx, "compute.vm.clone", f"prep.{name}", target=name, template=template
+            ).raise_for_status()
+        site.network.call(
+            ctx, "network.segment.create", "prep.lan", target="lan", vlan=_vlan(ctx)
+        ).raise_for_status()
+
+    return prepare
+
+
+def plant_unowned_vm(client: FakeVSphereClient, name: str) -> ProviderResource:
+    """Seed a VM that carries no reservation tag (test only)."""
+    return client._plant("vm", name, moid=f"vm-unowned-{name}")
+
+
+def combined_inventory(env: EsxiEnv) -> Callable[[], tuple[ProviderResource, ...]]:
+    """Provider truth including the simulated collection rows."""
+
+    def inventory() -> tuple[ProviderResource, ...]:
+        rows = [*env.client.inventory(), *env.site.telemetry.provider_inventory()]
+        return tuple(sorted(rows, key=lambda r: r.id))
+
+    return inventory
+
+
 def esxi_subject_factory(
     family: AdapterFamily, adapter_cls: type[EsxiAdapter] | None = None
 ) -> Callable[[], ConformanceSubject]:
@@ -178,7 +239,11 @@ def esxi_subject_factory(
         default: EsxiAdapter = {
             AdapterFamily.COMPUTE: env.site.compute,
             AdapterFamily.NETWORK: env.site.network,
+            AdapterFamily.TELEMETRY: env.site.telemetry,
         }[family]
+        extra: dict[str, Any] = (
+            {"store": env.site.telemetry.store} if family is AdapterFamily.TELEMETRY else {}
+        )
         adapter: EsxiAdapter = (
             default
             if adapter_cls is None
@@ -188,6 +253,7 @@ def esxi_subject_factory(
                 clock=env.clock,
                 ids=env.ids,
                 audit=env.audit,
+                **extra,
             )
         )
 
@@ -210,6 +276,13 @@ def esxi_subject_factory(
         if family is AdapterFamily.NETWORK:
             return ConformanceSubject(
                 scenario=network_scenario, prepare=prep_vms(env.site), **common
+            )
+        if family is AdapterFamily.TELEMETRY:
+            return ConformanceSubject(
+                scenario=telemetry_scenario,
+                start=req("telemetry.collection.start", "t.start", "collector"),
+                prepare=prep_telemetry(env.site),
+                **{**common, "inventory": combined_inventory(env)},
             )
         raise KeyError(family)
 

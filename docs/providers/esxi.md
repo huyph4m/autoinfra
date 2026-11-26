@@ -2,7 +2,8 @@
 
 The ESXi provider (`cyberrange.providers.esxi`) realises a range on **VMware vCenter with
 distributed switches** through the vSphere API (amendment A1). It ships two adapters that
-implement the T06 contract under provider name `esxi`:
+implement the T06 contract under provider name `esxi` (a third, `esxi-telemetry`, is
+described below):
 
 - **`esxi-compute`** — clones range VMs from approved vCenter templates onto a
   cluster / resource pool / datastore, reconfigures CPU and memory, snapshots and reverts
@@ -13,6 +14,9 @@ implement the T06 contract under provider name `esxi`:
   uplinks.** The one reconfigure it ever makes on the switch is adding or removing a
   range-owned VSPAN port-mirroring session — the only API vSphere offers for a mirror —
   which touches neither the switch's structure nor its uplinks.
+
+- **`esxi-telemetry`** — configures *simulated* evidence collection on the collector VM the
+  compute adapter cloned (see "Telemetry" below).
 
 ### Normalized operations supported, and the documented gaps
 
@@ -43,6 +47,41 @@ in-memory vCenter. The only code that reaches a live vCenter is `PyVmomiClient`,
 when a site is explicitly configured for it; `pyVmomi` is an optional dependency
 (`pip install .[esxi]`) imported lazily, so `import cyberrange.providers.esxi` works
 without it.
+
+## Telemetry (`esxi-telemetry`, T21)
+
+On vCenter the evidence collector is a VM cloned by the compute adapter; this adapter
+implements the telemetry family on top of it so every shipped template compiles on an ESXi
+site with only `build_esxi_adapters` registered. It is **simulated**: no collector is
+contacted, no guest operation is performed, and no credential or collector configuration
+text is held. State is provider-neutral `collector` and `telemetry_source` rows in a
+`CollectionStore` (in-memory, not durable) that appear in `adapter.provider_inventory()`.
+
+| Operation | Simulated effect |
+|---|---|
+| `telemetry.collector.attach` (target = VM name) | adds a `collector` row bound to the VM |
+| `telemetry.source.configure` | adds a `telemetry_source` row (`syslog`/`endpoint`/`flow`/`pcap`) for a reservation VM (`node`) or segment (`segment`); `filter`/`correlation` are small maps of identifier keys to booleans, integers or single tokens, never free text |
+| `telemetry.collection.start/pause/stop` | sets the collector's `collection` state and `running`; a new session is counted only when starting from not-running; a start key is applied once |
+| `telemetry.artifacts.export` | returns deterministic artifact references (name, kind, hash, size, opaque `sim://esxi/...` locator) per source |
+| `telemetry.source.remove`, `telemetry.collector.detach`, `lifecycle.cleanup` | list the artifact references in the receipt, then remove the rows (sources first); the VM is untouched |
+| `lifecycle.stop` | pauses running collectors; removes nothing |
+
+**Ownership.** The adapter only reads the vSphere inventory. A collector VM must be found
+among the reservation's VMs, pass the T19 base guard (reservation tag and annotation), be
+fully provisioned, and have been cloned from the approved collector template
+(`evidence-collector`, bare or `evidence-collector:<version>`; error `not_a_collector_vm`
+otherwise). A VM of another reservation or an unowned VM is refused (`outside_context`),
+as is an unknown name or a template (`resource_not_found`). Every later operation and
+every removal re-proves the VM against the live inventory; a VM that still exists but is
+no longer provably the reservation's blocks the call, and nothing changes. If the VM is
+gone, start/configure are refused while pause, stop, export and detach still work so
+evidence references are never lost.
+
+**Prerequisite and limitation.** The collector template must be named as above. The fake
+client records the clone's template on the VM row; the real `PyVmomiClient` does not yet
+expose it, so against a live vCenter attach fails closed until that row carries the
+template. Real collector integration (syslog/flow/PCAP agents in the guest) is a later
+extension; today nothing is collected.
 
 ## Prerequisites
 

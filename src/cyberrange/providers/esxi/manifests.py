@@ -7,6 +7,11 @@ template — and no container primitive); the network adapter creates one VLAN-t
 distributed port group per segment, binds NICs, and sets up TAP mirrors. Neither offers
 any route/ACL/NAT operation (those are L3 appliance concerns, not a VDS port group) or any
 operation that could touch the distributed switch itself.
+
+The telemetry adapter (T21) configures *simulated* collection on a collector VM the compute
+adapter cloned: it records collection state and artifact references and never contacts a
+collector or enters a guest. It offers the whole telemetry family and nothing that could
+reach the vSphere inventory beyond reading it.
 """
 
 from __future__ import annotations
@@ -21,6 +26,11 @@ ESXI_VERSION = "1.0.0"
 TEMPLATE_NOT_FOUND = "template_not_found"
 VLAN_OUT_OF_RANGE = "vlan_out_of_range"
 MIRRORING_NOT_PERMITTED = "mirroring_sessions_not_permitted"
+NOT_A_COLLECTOR = "not_a_collector_vm"
+
+#: A VM is a collector VM when it was cloned from the approved ``evidence-collector``
+#: template (the catalog component of that name, or an image ``evidence-collector:<ver>``).
+COLLECTOR_TEMPLATE = "evidence-collector"
 
 COMPUTE_OPERATIONS: tuple[str, ...] = (
     *UNIVERSAL_OPERATIONS,
@@ -44,6 +54,20 @@ NETWORK_OPERATIONS: tuple[str, ...] = (
     "network.mirror.create",
     "network.mirror.delete",
 )
+
+TELEMETRY_OPERATIONS: tuple[str, ...] = (
+    *UNIVERSAL_OPERATIONS,
+    "telemetry.collector.attach",
+    "telemetry.source.configure",
+    "telemetry.collection.start",
+    "telemetry.collection.pause",
+    "telemetry.collection.stop",
+    "telemetry.artifacts.export",
+    "telemetry.source.remove",
+    "telemetry.collector.detach",
+)
+
+SOURCE_KINDS: tuple[str, ...] = ("syslog", "endpoint", "flow", "pcap")
 
 _COMMON_RUNTIME = {
     "lifecycle_callbacks": [
@@ -137,6 +161,38 @@ def esxi_network_manifest(*, version: str = ESXI_VERSION) -> CapabilityManifest:
             "runtime": {
                 **_COMMON_RUNTIME,
                 "error_codes": [VLAN_OUT_OF_RANGE, MIRRORING_NOT_PERMITTED],
+            },
+        }
+    ).sealed()
+
+
+def esxi_telemetry_manifest(*, version: str = ESXI_VERSION) -> CapabilityManifest:
+    """The sealed (not yet approved) manifest of the ESXi telemetry adapter."""
+    return CapabilityManifest.parse(
+        {
+            "name": "esxi-telemetry",
+            "version": version,
+            "family": AdapterFamily.TELEMETRY,
+            "provider": ESXI_PROVIDER,
+            "description": "Configures simulated syslog, endpoint, flow and pcap collection on "
+            "collector VMs the compute adapter cloned for the same reservation (ownership "
+            "proven against the vSphere inventory). Collection state and artifact references "
+            "are provider-neutral and simulated: no guest operation, no collector protocol.",
+            "operations": list(TELEMETRY_OPERATIONS),
+            "capabilities": list(SOURCE_KINDS),
+            "tool": {
+                "tool_type": "collector",
+                "modes": ["simulated"],
+                "interfaces": ["vsphere_inventory"],
+                "capacity": {"collector": 64, "telemetry_source": 512},
+                "locality": "site",
+                "attachment_method": "evidence_plane",
+            },
+            "policy": _COMMON_POLICY,
+            "runtime": {
+                **_COMMON_RUNTIME,
+                "artifact_types": list(SOURCE_KINDS),
+                "error_codes": [NOT_A_COLLECTOR],
             },
         }
     ).sealed()
