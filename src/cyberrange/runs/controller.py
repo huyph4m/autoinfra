@@ -674,6 +674,17 @@ class RunController:
                 code="plan_changed_after_approval",
                 details={"run_id": record.id},
             )
+        pinned = request.topology_revision
+        if (
+            pinned.number is None
+            or RevisionRef(id=pinned.id, number=pinned.number, content_hash=pinned.content_hash)
+            != manifest.topology
+        ):
+            raise ManifestIntegrityError(
+                "the stored topology revision is not the one the manifest pins",
+                code="plan_changed_after_approval",
+                details={"run_id": record.id},
+            )
         rebuilt = build_manifest(
             request,
             run_id=manifest.run_id,
@@ -1144,12 +1155,19 @@ class RunController:
                 unhealthy = sorted(r.target for r in readings if not r.healthy)
         if violations:
             subjects = sorted({f"{v.source}->{v.destination}" for v in violations})
-            self._record_coincident(run_id, phase, work, unhealthy, missing, over, ratio)
-            self._handle_path_violation(run_id, phase, work, subjects, violations)
+            self._handle_path_violation(
+                run_id,
+                phase,
+                work,
+                subjects,
+                violations,
+                then=lambda: self._record_coincident(
+                    run_id, phase, work, unhealthy, missing, over, ratio
+                ),
+            )
             return 0
         # 2. target health below threshold: stop the stimulus, phase invalid
         if unhealthy:
-            self._record_coincident(run_id, phase, work, [], missing, over, ratio, skip_health=True)
             self._handle_stop_invalidate(
                 run_id,
                 phase,
@@ -1157,6 +1175,9 @@ class RunController:
                 MonitorKind.TARGET_HEALTH,
                 unhealthy,
                 f"target health {ratio:.2f} is below {work.thresholds.min_target_health_ratio}",
+                then=lambda: self._record_coincident(
+                    run_id, phase, work, [], missing, over, ratio, skip_health=True
+                ),
             )
             return 0
         # 3./4. telemetry loss or clock drift: pause, resume only if qualification is restored
@@ -1218,8 +1239,15 @@ class RunController:
             )
 
     def _handle_path_violation(
-        self, run_id: str, phase: RunPhase, work: _RunWork, subjects: list[str], violations: Any
+        self,
+        run_id: str,
+        phase: RunPhase,
+        work: _RunWork,
+        subjects: list[str],
+        violations: Any,
+        then: Callable[[], None] | None = None,
     ) -> None:
+        # Events are recorded in priority order: this one decides the outcome, so it is first.
         self._record_event(
             run_id,
             MonitorKind.TRAFFIC_PATH,
@@ -1228,6 +1256,8 @@ class RunController:
             subjects,
             "traffic-path violation: emergency stop, runner identity revoked, source isolated",
         )
+        if then is not None:
+            then()
         record = self.get(run_id)
         sources = sorted(
             {v.source for v in violations}
@@ -1252,8 +1282,11 @@ class RunController:
         kind: MonitorKind,
         subjects: list[str],
         reason: str,
+        then: Callable[[], None] | None = None,
     ) -> None:
         self._record_event(run_id, kind, Behaviour.STOP_INVALIDATE, phase, subjects, reason)
+        if then is not None:
+            then()
         work.invalid_phases.setdefault(phase, []).append(reason)
         self._halt_engines(run_id, work, source="monitor", actor=_SERVICE, reason=reason)
         self._halt_to(run_id, RunState.INVALID, reason, EndCondition.INVALID)

@@ -118,9 +118,10 @@ def test_a_path_violation_does_not_hide_a_coincident_telemetry_loss(world: World
     world.probe.path_violation("gen", "203.0.113.9", at(world, 100))
     world.probe.outage("ips_alert", at(world, 100))
     record = world.run(CASE)
+    # priority order: the trigger that decided the outcome is first
     assert [e.kind for e in record.monitor_events] == [
-        MonitorKind.TELEMETRY_LOSS,
         MonitorKind.TRAFFIC_PATH,
+        MonitorKind.TELEMETRY_LOSS,
     ]
     assert record.end_condition is EndCondition.STOPPED
 
@@ -185,3 +186,72 @@ def test_config_drift_is_recorded_in_the_qualification_reasons(world: World) -> 
     stimulus = next(p for p in qualification["phases"] if p["phase"] == "stimulus")
     assert stimulus["validity"] == "valid"  # flagged, not invalidated
     assert any("configuration drift flagged: topology" in r for r in stimulus["reasons"])
+
+
+# --- round 2: topology, range and snapshot receipts bound to the manifest ----------------------
+
+
+def _rehash(record, request):
+    from cyberrange.domain import canonical_hash
+
+    return record.evolve(request=request, request_hash=canonical_hash(request))
+
+
+def _tamper_and_rehash(world: World, run_id: str, mutate) -> None:
+    record = world.controller.get(run_id)
+    world.store.update(_rehash(record, mutate(record.request)))
+
+
+def test_a_substituted_topology_revision_with_a_recomputed_request_hash_is_refused(
+    world: World,
+) -> None:
+    from . import _fixtures as fx
+
+    other_topology = fx.range_topology().evolve(name="Another approved range")
+    other = fx.approved(other_topology)
+    assert other.content_hash != world.topology.content_hash
+    approved = world.approved_run(CASE)
+    _tamper_and_rehash(world, approved.id, lambda r: r.evolve(topology_revision=other))
+    with pytest.raises(ManifestIntegrityError) as err:
+        world.controller.start(approved.id)
+    assert err.value.code == "plan_changed_after_approval"
+    assert world.provider.inventory(approved.reservation_id) == ()  # nothing was planted
+    assert world.receipts(world.controller.get(approved.id)) == []
+
+
+def test_range_and_snapshot_receipts_are_pinned_in_the_signed_manifest(world: World) -> None:
+    record = world.controller.request_run(
+        world.request(
+            world.plan("tcs_runEdrPersistence"),
+            "pin-1",
+            range_id="rng_000001",
+            snapshot_receipts={"ep": "rct_000007"},
+        )
+    )
+    params = record.manifest.parameters
+    assert params["range_id"] == "rng_000001"
+    assert params["snapshot_receipts"] == ("ep=rct_000007",)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.evolve(range_id="rng_000042"),
+        lambda r: r.evolve(snapshot_receipts={"ep": "rct_000099"}),
+    ],
+    ids=["range_id", "snapshot_receipts"],
+)
+def test_range_or_receipts_swapped_with_a_recomputed_request_hash_are_refused(
+    world: World, mutate
+) -> None:
+    approved = world.approved_run(
+        "tcs_runEdrPersistence",
+        "pin-2",
+        range_id="rng_000001",
+        snapshot_receipts={"ep": "rct_000007"},
+    )
+    _tamper_and_rehash(world, approved.id, mutate)
+    with pytest.raises(ManifestIntegrityError) as err:
+        world.controller.start(approved.id)
+    assert err.value.code == "plan_changed_after_approval"
+    assert world.receipts(world.controller.get(approved.id)) == []

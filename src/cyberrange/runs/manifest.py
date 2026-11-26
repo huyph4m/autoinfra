@@ -89,6 +89,14 @@ def build_manifest(
     )
     if overrides:
         parameters["expect_detect_overrides"] = overrides
+    # Everything that changes what runs is pinned in the signed manifest, not only in the
+    # (unsigned) stored request: the Active range and the snapshot receipts per target.
+    if request.range_id is not None:
+        parameters["range_id"] = request.range_id
+    if request.snapshot_receipts:
+        parameters["snapshot_receipts"] = tuple(
+            f"{node}={receipt}" for node, receipt in sorted(request.snapshot_receipts.items())
+        )
     stop_authority = (
         request.requested_by.id if plan.safety_class is SafetyClass.LIVE_FIRE_POC else None
     )
