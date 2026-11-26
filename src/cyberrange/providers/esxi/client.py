@@ -555,6 +555,13 @@ class FakeVSphereClient:
         resource = self._require(moid)
         attrs = dict(resource.attributes)
         attributes = changes.pop("attributes", None)
+        if attributes and "template" in attributes:
+            # The clone source is ownership metadata written only by clone_vm.
+            raise InvariantViolationError(
+                "the clone source template cannot be changed after the clone",
+                code="template_record_immutable",
+                details={"moid": moid},
+            )
         if attributes:
             attrs.update(attributes)
         self.calls.append(("vm.reconfigure", moid))

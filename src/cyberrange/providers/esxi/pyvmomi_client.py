@@ -17,6 +17,7 @@ placed in a receipt.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -37,6 +38,11 @@ from cyberrange.providers.esxi.credentials import resolve_vcenter_credentials
 FIELD_RESERVATION = "cr.reservation"
 FIELD_KEY = "cr.idempotency_key"
 FIELD_REQUEST_HASH = "cr.request_hash"
+#: The approved template (``name`` or ``name:version``) a VM was cloned from, written by
+#: ``clone_vm`` alongside the reservation tag and by nothing else.
+FIELD_TEMPLATE = "cr.template"
+
+_TEMPLATE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,199}$")
 
 _TAG_SEP = "|"
 
@@ -290,7 +296,7 @@ class PyVmomiClient:
                         reservation_id=owner,
                         idempotency_key=self._custom_field(vm, FIELD_KEY),
                         running=vm.runtime.powerState == "poweredOn",
-                        attributes={"annotation": owner},
+                        attributes={"annotation": owner, **self._template_attrs(vm)},
                     )
                 )
                 rows.extend(self._snapshot_rows(vm, owner))
@@ -417,6 +423,14 @@ class PyVmomiClient:
             view.Destroy()
         return rows
 
+    def _template_attrs(self, entity: Any) -> dict[str, str]:
+        """``{"template": ...}`` when the clone-source record is present and well formed;
+        empty otherwise, so a missing or mangled record never identifies a collector."""
+        value = self._custom_field(entity, FIELD_TEMPLATE)
+        if isinstance(value, str) and _TEMPLATE_RE.match(value):
+            return {"template": value}
+        return {}
+
     def _custom_field(self, entity: Any, key: str) -> str | None:
         content = self._require_bound().content
         keys = {f.name: f.key for f in content.customFieldsManager.field}
@@ -458,13 +472,24 @@ class PyVmomiClient:
 
     # -- writes: these build real vim specs; live behaviour needs a real vCenter ------
 
-    def _set_tags(self, entity: Any, *, reservation_id: str, key: str, request_hash: str) -> None:
+    def _set_tags(
+        self,
+        entity: Any,
+        *,
+        reservation_id: str,
+        key: str,
+        request_hash: str,
+        template: str | None = None,
+    ) -> None:
         manager = self._require_bound().content.customFieldsManager
-        for name, value in (
+        fields = [
             (FIELD_RESERVATION, reservation_id),
             (FIELD_KEY, key),
             (FIELD_REQUEST_HASH, request_hash),
-        ):
+        ]
+        if template is not None:
+            fields.append((FIELD_TEMPLATE, template))
+        for name, value in fields:
             manager.SetField(entity=entity, key=self._field_key(name), value=value)
 
     def _field_key(self, name: str) -> int:
@@ -506,9 +531,16 @@ class PyVmomiClient:
         folder_mo = self._object_by_moid(folder, vim.Folder)
         task = template_mo.CloneVM_Task(folder=folder_mo, name=name, spec=spec)
         vm = self.wait_for_task(task, None)
-        self._set_tags(vm, reservation_id=reservation_id, key=key, request_hash=request_hash)
+        self._set_tags(
+            vm,
+            reservation_id=reservation_id,
+            key=key,
+            request_hash=request_hash,
+            template=template.name,
+        )
         vm_attrs: dict[str, Any] = {
             "annotation": reservation_id,
+            "template": template.name,
             "request_hash": request_hash,
             "resource_pool": resource_pool,
             "references": [resource_pool],
@@ -944,6 +976,6 @@ class PyVmomiClient:
                 "reservation_id": owner,
                 "idempotency_key": self._custom_field(vm, FIELD_KEY),
                 "running": vm.runtime.powerState == "poweredOn",
-                "attributes": {"annotation": owner} if owner else {},
+                "attributes": {"annotation": owner, **self._template_attrs(vm)} if owner else {},
             }
         )

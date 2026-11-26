@@ -8,7 +8,7 @@ from cyberrange.adapters.conformance import CONFORMANCE_CHECKS, run_check, run_c
 from cyberrange.domain import AdapterFamily
 from cyberrange.providers.esxi.testing import esxi_subject_factory
 
-ESXI_FAMILIES = (AdapterFamily.COMPUTE, AdapterFamily.NETWORK)
+ESXI_FAMILIES = (AdapterFamily.COMPUTE, AdapterFamily.NETWORK, AdapterFamily.TELEMETRY)
 
 
 @pytest.mark.parametrize("check", sorted(CONFORMANCE_CHECKS))
