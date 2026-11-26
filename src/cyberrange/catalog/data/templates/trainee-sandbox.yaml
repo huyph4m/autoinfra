@@ -1,0 +1,111 @@
+# Trainee sandbox: per-trainee jump host, isolated lab segment, workstation and target,
+# behind one access gateway (plan §4.1, §8.1). Flows are declared from the jump host.
+schema_version: 1
+id: trainee-sandbox
+version: 1
+display_name: Trainee sandbox
+category: trainee_sandbox
+icon: sandbox
+description: >-
+  An isolated segment per trainee (jump host, workstation, target) behind a shared access
+  gateway, with out-of-band gateway management and per-target telemetry.
+safety_class: standard_training
+variables:
+  cohort_size:
+    {type: integer, min: 1, max: 20, default: 3, unit: trainees, description: Number of trainees}
+  port_speed_mbps:
+    {type: integer, min: 100, max: 10000, allowed: [100, 1000, 10000], default: 1000, unit: mbps,
+     description: Speed of the data ports and links}
+  duration_minutes:
+    {type: integer, min: 30, max: 480, default: 120, unit: minutes, description: Session length}
+topology:
+  name: Trainee sandbox
+  nodes:
+    - id: gw
+      component: access-gateway
+      ports:
+        - item: {id: "acc{{i}}", type: access}
+          repeat: {var: i, count: cohort_size}
+        - {id: mgmt, type: management}
+    - id: oob
+      component: oob-switch
+      ports: [{id: m0, type: management}]
+    - id: collector
+      component: evidence-collector
+      ports:
+        - item: {id: "t{{i}}", type: telemetry}
+          repeat: {var: i, count: cohort_size}
+    - item:
+        id: "jump-{{i}}"
+        component: jump-host
+        ports:
+          - {id: acc, type: access}
+          - {id: lab, type: data, speed_mbps: "{{port_speed_mbps}}", address: "10.60.{{i}}.5/24"}
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "seg-{{i}}"
+        component: lab-segment
+        ports: [{id: j, type: data}, {id: w, type: data}, {id: t, type: data}]
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "ws-{{i}}"
+        component: linux-workstation
+        range_owned: true
+        ports:
+          - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "10.60.{{i}}.10/24"}
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "tgt-{{i}}"
+        component: web-target
+        range_owned: true
+        ports:
+          - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "10.60.{{i}}.20/24"}
+          - {id: tel, type: telemetry}
+      repeat: {var: i, count: cohort_size}
+  links:
+    - {id: m-gw, type: oob_management, endpoints: ["gw:mgmt", "oob:m0"]}
+    - item:
+        id: "acc-{{i}}"
+        type: l2_segment
+        plane: access
+        endpoints: ["gw:acc{{i}}", "jump-{{i}}:acc"]
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "lab-jump-{{i}}"
+        type: l2_segment
+        endpoints: ["jump-{{i}}:lab", "seg-{{i}}:j"]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "10.60.{{i}}.0/24"
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "lab-ws-{{i}}"
+        type: l2_segment
+        endpoints: ["seg-{{i}}:w", "ws-{{i}}:eth0"]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "10.60.{{i}}.0/24"
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "lab-tgt-{{i}}"
+        type: l2_segment
+        endpoints: ["seg-{{i}}:t", "tgt-{{i}}:eth0"]
+        bandwidth_mbps: "{{port_speed_mbps}}"
+        subnet: "10.60.{{i}}.0/24"
+      repeat: {var: i, count: cohort_size}
+    - item:
+        id: "tel-{{i}}"
+        type: l2_segment
+        plane: evidence
+        endpoints: ["tgt-{{i}}:tel", "collector:t{{i}}"]
+      repeat: {var: i, count: cohort_size}
+  expected_flows:
+    - id: jump-to-target
+      source_role: jump_host
+      target_role: application
+      protocol: tcp
+      ports: [443]
+      description: Each trainee reaches their own target from their jump host.
+    - id: workstation-to-target
+      source_role: endpoint
+      target_role: application
+      protocol: tcp
+      ports: [443]

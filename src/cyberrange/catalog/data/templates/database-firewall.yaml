@@ -1,0 +1,123 @@
+# Database firewall between the application tier and a synthetic database (plan §7).
+schema_version: 1
+id: database-firewall
+version: 1
+display_name: Database firewall
+category: database_firewall
+icon: shield-database
+description: >-
+  A client, an application server, an inline database firewall (transparent inline or
+  routed proxy) and a synthetic database; all application-to-database traffic crosses the
+  firewall.
+control_class: database_firewall
+safety_class: controlled_validation
+variables:
+  deployment_mode:
+    {type: enum, allowed: [inline, proxy], default: inline, description: Firewall deployment mode}
+  port_speed_mbps:
+    {type: integer, min: 100, max: 10000, allowed: [100, 1000, 10000], default: 1000, unit: mbps,
+     description: Speed of the data ports and links}
+  traffic_scale_pct:
+    {type: integer, min: 1, max: 1000, default: 100, unit: percent, description: Query rate scale}
+  duration_minutes:
+    {type: integer, min: 15, max: 480, default: 60, unit: minutes, description: Planned test duration}
+derived:
+  back_net:
+    source: deployment_mode
+    map: {inline: 10.80.2.0/24, proxy: 10.80.3.0/24}
+  dut_in_addr:
+    source: deployment_mode
+    map: {inline: null, proxy: 10.80.2.1/24}
+  dut_out_addr:
+    source: deployment_mode
+    map: {inline: null, proxy: 10.80.3.1/24}
+  db_addr:
+    source: deployment_mode
+    map: {inline: 10.80.2.20/24, proxy: 10.80.3.20/24}
+topology:
+  name: Database firewall
+  nodes:
+    - id: client
+      component: trex-generator
+      range_owned: true
+      config: {scale_pct: "{{traffic_scale_pct}}"}
+      ports:
+        - {id: p0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.80.1.10/24}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: app
+      component: app-server
+      range_owned: true
+      ports:
+        - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.80.1.20/24}
+        - {id: eth1, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.80.2.10/24}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: dbfw
+      component: dbfw-appliance-virtual
+      config: {mode: "{{deployment_mode}}"}
+      ports:
+        - {id: in, type: data, speed_mbps: "{{port_speed_mbps}}", address: "{{dut_in_addr}}"}
+        - {id: out, type: data, speed_mbps: "{{port_speed_mbps}}", address: "{{dut_out_addr}}"}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: db
+      component: database-server
+      range_owned: true
+      ports:
+        - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "{{db_addr}}"}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: oob
+      component: oob-switch
+      ports:
+        - {id: m1, type: management}
+        - {id: m2, type: management}
+        - {id: m3, type: management}
+        - {id: m4, type: management}
+    - id: collector
+      component: evidence-collector
+      ports:
+        - {id: t1, type: telemetry}
+        - {id: t2, type: telemetry}
+        - {id: t3, type: telemetry}
+        - {id: t4, type: telemetry}
+  links:
+    - id: l-client-app
+      type: l2_segment
+      endpoints: [client:p0, app:eth0]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: 10.80.1.0/24
+    - id: l-app-dbfw
+      type: inline_forwarding
+      endpoints: [app:eth1, dbfw:in]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: 10.80.2.0/24
+      inspection_required: true
+    - id: l-dbfw-db
+      type: inline_forwarding
+      endpoints: [dbfw:out, db:eth0]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: "{{back_net}}"
+      inspection_required: true
+    - {id: m-client, type: oob_management, endpoints: ["client:mgmt", "oob:m1"]}
+    - {id: m-app, type: oob_management, endpoints: ["app:mgmt", "oob:m2"]}
+    - {id: m-dbfw, type: oob_management, endpoints: ["dbfw:mgmt", "oob:m3"]}
+    - {id: m-db, type: oob_management, endpoints: ["db:mgmt", "oob:m4"]}
+    - {id: t-client, type: l2_segment, plane: evidence, endpoints: ["client:tel", "collector:t1"]}
+    - {id: t-app, type: l2_segment, plane: evidence, endpoints: ["app:tel", "collector:t2"]}
+    - {id: t-dbfw, type: l2_segment, plane: evidence, endpoints: ["dbfw:tel", "collector:t3"]}
+    - {id: t-db, type: l2_segment, plane: evidence, endpoints: ["db:tel", "collector:t4"]}
+  expected_flows:
+    - id: client-to-app
+      source_role: generator
+      target_role: application
+      protocol: tcp
+      ports: [443]
+    - id: app-to-database
+      source_role: application
+      target_role: database
+      required_inspection: dbfw
+      protocol: tcp
+      ports: [5432]
+      description: Application queries to the database must cross the firewall.

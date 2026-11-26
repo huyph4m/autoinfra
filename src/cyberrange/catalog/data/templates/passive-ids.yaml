@@ -1,0 +1,78 @@
+# Passive IDS fed by a mirror of the lab segment; never in the forwarding path (plan §7).
+schema_version: 1
+id: passive-ids
+version: 1
+display_name: Passive IDS
+category: passive_ids
+icon: sensor
+description: >-
+  A generator and a target on one lab segment; the segment is mirrored to a passive IDS
+  sensor that has no forwarding role. Management and telemetry are out of band.
+control_class: ids
+safety_class: controlled_validation
+variables:
+  port_speed_mbps:
+    {type: integer, min: 100, max: 10000, allowed: [100, 1000, 10000], default: 1000, unit: mbps,
+     description: Speed of the data ports and links}
+  traffic_scale_pct:
+    {type: integer, min: 1, max: 1000, default: 100, unit: percent, description: Traffic scale}
+  duration_minutes:
+    {type: integer, min: 15, max: 480, default: 60, unit: minutes, description: Planned test duration}
+topology:
+  name: Passive IDS
+  nodes:
+    - id: gen
+      component: trex-generator
+      range_owned: true
+      config: {scale_pct: "{{traffic_scale_pct}}"}
+      ports:
+        - {id: p0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.50.1.10/24}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: seg
+      component: lab-segment
+      ports: [{id: a, type: data}, {id: b, type: data}, {id: span, type: mirror}]
+    - id: target
+      component: web-target
+      range_owned: true
+      ports:
+        - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: 10.50.1.20/24}
+        - {id: mgmt, type: management}
+        - {id: tel, type: telemetry}
+    - id: ids
+      component: ids-sensor-virtual
+      ports: [{id: mon0, type: mirror}, {id: mgmt, type: management}, {id: tel, type: telemetry}]
+    - id: oob
+      component: oob-switch
+      ports: [{id: m1, type: management}, {id: m2, type: management}, {id: m3, type: management}]
+    - id: collector
+      component: evidence-collector
+      ports: [{id: t1, type: telemetry}, {id: t2, type: telemetry}, {id: t3, type: telemetry}]
+  links:
+    - id: l-gen-seg
+      type: l2_segment
+      endpoints: [gen:p0, seg:a]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: 10.50.1.0/24
+      inspection_required: true
+    - id: l-seg-target
+      type: l2_segment
+      endpoints: [seg:b, target:eth0]
+      bandwidth_mbps: "{{port_speed_mbps}}"
+      subnet: 10.50.1.0/24
+      inspection_required: true
+    - {id: l-tap, type: tap_mirror, endpoints: ["seg:span", "ids:mon0"]}
+    - {id: m-gen, type: oob_management, endpoints: ["gen:mgmt", "oob:m1"]}
+    - {id: m-target, type: oob_management, endpoints: ["target:mgmt", "oob:m2"]}
+    - {id: m-ids, type: oob_management, endpoints: ["ids:mgmt", "oob:m3"]}
+    - {id: t-gen, type: l2_segment, plane: evidence, endpoints: ["gen:tel", "collector:t1"]}
+    - {id: t-target, type: l2_segment, plane: evidence, endpoints: ["target:tel", "collector:t2"]}
+    - {id: t-ids, type: l2_segment, plane: evidence, endpoints: ["ids:tel", "collector:t3"]}
+  expected_flows:
+    - id: business-traffic
+      source_role: generator
+      target_role: application
+      required_inspection: ids
+      protocol: tcp
+      ports: [443]
+      description: Generator traffic crosses the mirrored segment and is observed by the sensor.
