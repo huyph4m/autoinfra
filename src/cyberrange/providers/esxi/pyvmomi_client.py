@@ -427,7 +427,7 @@ class PyVmomiClient:
         """``{"template": ...}`` when the clone-source record is present and well formed;
         empty otherwise, so a missing or mangled record never identifies a collector."""
         value = self._custom_field(entity, FIELD_TEMPLATE)
-        if isinstance(value, str) and _TEMPLATE_RE.match(value):
+        if isinstance(value, str) and _TEMPLATE_RE.fullmatch(value):
             return {"template": value}
         return {}
 

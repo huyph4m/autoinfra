@@ -33,7 +33,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
-| T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | in_progress |
+| T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
 | T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | pending |
 
 ---

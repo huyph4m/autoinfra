@@ -412,3 +412,22 @@ def test_vm_with_missing_or_mangled_template_is_not_a_collector(attrs: dict[str,
         kind="vm", name="odd", reservation_id=RES_A, annotation=RES_A, attributes=attrs
     )
     _refused(env, "odd", "not_a_collector_vm")
+
+
+@pytest.mark.parametrize(
+    "template, expected",
+    [
+        ("evidence-collector", True),
+        ("evidence-collector:1.2", True),
+        ("evidence-collector:", False),
+        ("evidence-collector:1.2\n", False),
+        ("evidence-collector:bad version", False),
+        ("evidence-collector:1:2", False),
+    ],
+)
+def test_collector_template_version_must_be_a_plain_identifier(
+    template: str, expected: bool
+) -> None:
+    from cyberrange.providers.esxi.telemetry import is_collector_template
+
+    assert is_collector_template(template) is expected

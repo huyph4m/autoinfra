@@ -52,6 +52,7 @@ SOURCE = "telemetry_source"
 
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,99}$")
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 _MAX_ENTRIES = 16
 
 
@@ -98,9 +99,13 @@ class InMemoryCollectionStore:
 
 def is_collector_template(template: object) -> bool:
     """True for the approved collector template name, bare or as ``name:version``."""
-    return isinstance(template, str) and (
-        template == COLLECTOR_TEMPLATE or template.startswith(f"{COLLECTOR_TEMPLATE}:")
-    )
+    if not isinstance(template, str):
+        return False
+    if template == COLLECTOR_TEMPLATE:
+        return True
+    prefix = f"{COLLECTOR_TEMPLATE}:"
+    version = template[len(prefix) :] if template.startswith(prefix) else ""
+    return bool(version) and _VERSION.fullmatch(version) is not None
 
 
 def _metadata(call: Call, name: str) -> dict[str, Any] | None:
@@ -121,9 +126,9 @@ def _metadata(call: Call, name: str) -> dict[str, Any] | None:
     for key in sorted(value):
         item = value[key]
         ok_value = isinstance(item, bool) or (
-            isinstance(item, int) or (isinstance(item, str) and bool(_TOKEN.match(item)))
+            isinstance(item, int) or (isinstance(item, str) and bool(_TOKEN.fullmatch(item)))
         )
-        if not isinstance(key, str) or not _KEY.match(key) or not ok_value:
+        if not isinstance(key, str) or not _KEY.fullmatch(key) or not ok_value:
             raise AdapterRejectedError(
                 f"{name} may hold only identifier keys with boolean, integer or token values",
                 code=ErrorCode.INVALID_PARAMETERS,
