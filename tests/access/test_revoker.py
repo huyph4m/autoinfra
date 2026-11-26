@@ -67,3 +67,45 @@ def test_emergency_stop_quarantines_and_tears_down(world: World) -> None:
     )
     assert world.access.quarantine_of(world.scope.reservation_id) is not None
     assert world.backend.remaining_paths(tunnel.id) == ()
+
+
+def test_revoke_attempts_tunnels_even_when_a_grant_credential_fails(world: World) -> None:
+    grant, tunnel = _setup(world)
+    world.keys.fail("revoke", times=1)  # the grant's credential is the first revoke call
+    with pytest.raises(TeardownIncompleteError) as exc:
+        revoker(world).revoke(
+            reservation_id=world.scope.reservation_id,
+            correlation_id=world.scope.correlation_id,
+            actor="workflow-engine",
+        )
+    assert exc.value.details["grant_ids"] == [grant.id]
+    assert exc.value.details["tunnel_ids"] == []
+    assert world.backend.remaining_paths(tunnel.id) == ()  # tunnel was still torn down
+
+
+def test_revoke_lists_every_failure(world: World) -> None:
+    grant, tunnel = _setup(world)
+    world.keys.fail("revoke", times=1)
+    world.backend.fail("withdraw_route", times=99)
+    with pytest.raises(TeardownIncompleteError) as exc:
+        revoker(world).revoke(
+            reservation_id=world.scope.reservation_id,
+            correlation_id=world.scope.correlation_id,
+            actor="workflow-engine",
+        )
+    assert exc.value.details["grant_ids"] == [grant.id]
+    assert exc.value.details["tunnel_ids"] == [tunnel.id]
+
+
+def test_emergency_stop_keeps_incomplete_records_and_raises(world: World) -> None:
+    _, tunnel = _setup(world)
+    world.backend.fail("withdraw_route", times=99)
+    with pytest.raises(TeardownIncompleteError):
+        revoker(world).emergency_stop(
+            world.scope.reservation_id,
+            correlation_id=world.scope.correlation_id,
+            actor="trainer",
+            reason="drill",
+        )
+    (record,) = world.s2s.teardown_records(tunnel.id)
+    assert not record.complete and record.verify()

@@ -295,6 +295,14 @@ def validate_route_matrix(
                 "the translated prefix collides with range or tenant space",
             )
             bad = True
+        original = ipaddress.ip_network(nat.original)
+        if original.version != translated.version or translated.prefixlen > original.prefixlen:
+            add(
+                F_NAT_INVALID,
+                f"nat[{i}]",
+                "the translated prefix must be the same family and no smaller than the original",
+            )
+            bad = True
         if not bad:
             usable_nat.append(nat)
 

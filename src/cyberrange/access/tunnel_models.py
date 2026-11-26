@@ -9,6 +9,7 @@ from typing import Annotated
 from pydantic import Field, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
+from cyberrange.access.keys import PublicKeyText
 from cyberrange.access.matrix import RouteMatrix
 from cyberrange.access.models import Prefix, ReasonText
 from cyberrange.domain import (
@@ -82,7 +83,7 @@ class Tunnel(DomainModel):
     matrix_hash: ContentHash
     state: TunnelState = TunnelState.REQUESTED
     key_id: Name | None = None
-    peer_public_key: Annotated[str, StringConstraints(min_length=1, max_length=400)] | None = None
+    peer_public_key: PublicKeyText | None = None
     advertised_routes: tuple[Prefix, ...] = ()
     firewall_rule_ids: tuple[Name, ...] = ()
     created_at: UtcDatetime

@@ -133,3 +133,12 @@ def test_all_findings_reported_together_and_require_raises() -> None:
     with pytest.raises(RouteMatrixInvalid) as exc:
         result.require()
     assert len(exc.value.details["findings"]) == len(result.findings)
+
+
+def test_nat_translated_prefix_must_not_be_smaller_than_original() -> None:
+    clash = entry(source_prefix="10.20.9.0/24")
+    small = NatDesign(original="10.20.9.0/24", translated="198.51.100.64/28")
+    codes = check(good_matrix(entries=(clash,), nat=(small,)))
+    assert {"matrix.nat_invalid", "matrix.overlap_unhandled"} <= set(codes)
+    same = NatDesign(original="10.20.9.0/24", translated="198.51.100.0/24")
+    assert check(good_matrix(entries=(clash,), nat=(same,))) == ()

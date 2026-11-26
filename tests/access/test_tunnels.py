@@ -190,3 +190,12 @@ def test_audit_events_carry_reservation_correlation(world: World) -> None:
         e.action for e in events
     }
     assert all(e.correlation_id == world.scope.correlation_id for e in events)
+
+
+def test_teardown_resumes_a_tunnel_stuck_in_tearing_down(world: World) -> None:
+    t = active_tunnel(world)
+    stuck = t.transition(TunnelState.TEARING_DOWN, at=world.clock.now(), actor="x", reason="crash")
+    world.store.update_tunnel(stuck)  # the process died after this transition
+    record = world.s2s.teardown(t.id, actor="poc-owner", reason="resume")
+    assert record.complete and record.attempt == 1
+    assert world.s2s.get_tunnel(t.id).state is TunnelState.CLOSED

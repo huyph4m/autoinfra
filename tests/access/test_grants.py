@@ -232,3 +232,85 @@ def test_revoke_credential_failure_keeps_grant_revoked_and_is_retryable(world: W
 def test_gateway_settings_reject_bad_endpoint() -> None:
     with pytest.raises(Exception):  # noqa: B017
         GatewaySettings(endpoint="no port", server_public_key="x")
+
+
+def _issue_narrow(world: World):  # type: ignore[no-untyped-def]
+    return world.access.issue_grant(
+        world.scope,
+        spec_for(world),
+        actor="portal",
+        requested_routes=["10.20.2.0/25"],
+        ttl_seconds=600,
+        bandwidth_mbps=30,
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "code"),
+    [
+        ({"requested_routes": ["0.0.0.0/0"]}, "egress.default_route"),
+        ({"ttl_seconds": 100_000}, "access.ttl_limit"),
+        ({"bandwidth_mbps": 9999}, "access.bandwidth_limit"),
+        ({"bandwidth_mbps": 0}, "access.bandwidth_limit"),
+    ],
+)
+def test_invalid_repeat_is_rejected_and_audited(world: World, kwargs: dict, code: str) -> None:  # type: ignore[type-arg]
+    existing = _issue_narrow(world)
+    before = len([e for e in world.audit.events if e.action == "access.violation"])
+    params = {"requested_routes": ["10.20.2.0/25"], "ttl_seconds": 600, "bandwidth_mbps": 30}
+    params.update(kwargs)
+    with pytest.raises(RoutePolicyViolation) as exc:
+        world.access.issue_grant(world.scope, spec_for(world), actor="portal", **params)  # type: ignore[arg-type]
+    assert code in {v["code"] for v in exc.value.details["violations"]}
+    after = [e for e in world.audit.events if e.action == "access.violation"]
+    assert len(after) == before + 1 and after[-1].outcome is AuditOutcome.DENIED
+    assert world.access.get_grant(existing.id) == existing
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"requested_routes": ["10.20.2.0/24"]},
+        {"ttl_seconds": 900},
+        {"bandwidth_mbps": 40},
+        {},
+    ],
+)
+def test_valid_but_different_repeat_is_a_conflict(world: World, kwargs: dict) -> None:  # type: ignore[type-arg]
+    _issue_narrow(world)
+    params = {"requested_routes": ["10.20.2.0/25"], "ttl_seconds": 600, "bandwidth_mbps": 30}
+    params.update(kwargs)
+    if not kwargs:  # omitted parameters mean the defaults, which differ from the original
+        params = {}
+    with pytest.raises(IdempotencyConflictError) as exc:
+        world.access.issue_grant(world.scope, spec_for(world), actor="portal", **params)  # type: ignore[arg-type]
+    assert exc.value.code == "grant_conflict"
+
+
+def test_identical_repeat_returns_the_existing_grant(world: World) -> None:
+    first = _issue_narrow(world)
+    world.clock.advance(10)
+    assert _issue_narrow(world) == first
+    assert world.keys.calls.count("keys.issue") == 1
+
+
+def test_bandwidth_zero_is_rejected_not_defaulted(world: World) -> None:
+    with pytest.raises(RoutePolicyViolation):
+        world.access.issue_grant(world.scope, spec_for(world), actor="portal", bandwidth_mbps=0)
+
+
+@pytest.mark.parametrize(
+    "peer", ["0.0.0.0", "::", "127.0.0.1", "::ffff:1.2.3.4", "224.0.0.1", "nope"]
+)
+def test_unusable_peer_address_rejected(world: World, peer: str) -> None:
+    from cyberrange.domain import DomainValidationError
+
+    grant = world.access.issue_grant(world.scope, spec_for(world), actor="portal")
+    with pytest.raises(DomainValidationError):
+        world.access.start_session(grant.id, peer_address=peer, mfa_verified=True)
+
+
+@pytest.mark.parametrize("key", ["two words", "line\nbreak", "", "x" * 401])
+def test_key_text_is_single_line(key: str) -> None:
+    with pytest.raises(Exception):  # noqa: B017
+        GatewaySettings(endpoint="vpn.lab.example:51820", server_public_key=key)

@@ -43,6 +43,7 @@ from cyberrange.access.keys import KeyProvider
 from cyberrange.access.models import (
     AccessGrant,
     AccessSession,
+    AssignedRoute,
     EmergencyDisconnectResult,
     GatewaySettings,
     GrantStatus,
@@ -64,6 +65,7 @@ from cyberrange.domain import (
     AuditSink,
     Clock,
     ConflictError,
+    DomainValidationError,
     IdempotencyConflictError,
     IdFactory,
     IdPrefix,
@@ -72,6 +74,14 @@ from cyberrange.domain import (
 )
 
 SYSTEM_ACTOR = "access-service"
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 class AccessService:
@@ -114,47 +124,30 @@ class AccessService:
         with self._lock:
             now = self._clock.now()
             self._require_open(scope, spec, actor, now)
+            assigned, ttl, bandwidth = self._validate_request(
+                scope, spec, actor, requested_routes, ttl_seconds, bandwidth_mbps
+            )
             existing = self._store.live_grant_for(scope.reservation_id, spec.principal)
             if existing is not None and existing.expires_at <= now:
                 self._expire(existing, actor=SYSTEM_ACTOR)
                 existing = None
             if existing is not None:
-                if existing.protocol is not spec.protocol or existing.targets != spec.targets:
+                same = (
+                    existing.protocol is spec.protocol
+                    and existing.targets == spec.targets
+                    and existing.routes
+                    == tuple(sorted(assigned, key=lambda r: (r.target, r.prefix)))
+                    and existing.bandwidth_limit_mbps == bandwidth
+                    and existing.expires_at
+                    == min(existing.issued_at + timedelta(seconds=ttl), scope.window.end)
+                )
+                if not same:
                     raise IdempotencyConflictError(
                         "the identity already holds a different grant in this reservation",
                         code="grant_conflict",
                         details={"grant_id": existing.id},
                     )
                 return existing
-
-            assigned, violations = derive_routes(scope, spec, self._policy)
-            if requested_routes is not None and not violations:
-                assigned, extra = narrow_to_requested(
-                    assigned, requested_routes, self._policy, scope
-                )
-                violations = extra
-                if not violations and not assigned:
-                    violations = (
-                        RouteViolation(code="access.no_routes", prefix="-", reason="no routes"),
-                    )
-            if violations:
-                self._violation(scope, spec.principal, actor, violations)
-                raise RoutePolicyViolation(
-                    "the requested routes break the route policy",
-                    details={"violations": [v.to_data() for v in violations]},
-                )
-            ttl = self._ttl(ttl_seconds)
-            bandwidth = bandwidth_mbps or self._policy.default_bandwidth_mbps
-            if bandwidth > self._policy.max_bandwidth_mbps:
-                v = RouteViolation(
-                    code="access.bandwidth_limit",
-                    prefix="-",
-                    reason=f"bandwidth above {self._policy.max_bandwidth_mbps} Mbit/s",
-                )
-                self._violation(scope, spec.principal, actor, (v,))
-                raise RoutePolicyViolation(
-                    "bandwidth exceeds the policy limit", details={"violations": [v.to_data()]}
-                )
             expires_at = min(now + timedelta(seconds=ttl), scope.window.end)
             address = self._allocate_address(scope)
             assert spec.protocol is not None
@@ -215,6 +208,56 @@ class AccessService:
                     {"prefix": route.prefix, "target": route.target},
                 )
             return grant
+
+    def _validate_request(
+        self,
+        scope: ReservationAccessScope,
+        spec: AccessGrantSpec,
+        actor: str,
+        requested_routes: Sequence[str] | None,
+        ttl_seconds: int | None,
+        bandwidth_mbps: int | None,
+    ) -> tuple[tuple[AssignedRoute, ...], int, int]:
+        """Routes, lifetime and bandwidth for a request; every violation is audited and
+        raised, on first issue and on every repeat alike."""
+        assigned, violations = derive_routes(scope, spec, self._policy)
+        if requested_routes is not None and not violations:
+            assigned, extra = narrow_to_requested(assigned, requested_routes, self._policy, scope)
+            violations = extra
+            if not violations and not assigned:
+                violations = (
+                    RouteViolation(code="access.no_routes", prefix="-", reason="no routes"),
+                )
+        if violations:
+            self._violation(scope, spec.principal, actor, violations)
+            raise RoutePolicyViolation(
+                "the requested routes break the route policy",
+                details={"violations": [v.to_data() for v in violations]},
+            )
+        try:
+            ttl = self._ttl(ttl_seconds)
+        except RoutePolicyViolation:
+            v = RouteViolation(code="access.ttl_limit", prefix="-", reason="lifetime out of limits")
+            self._violation(scope, spec.principal, actor, (v,))
+            raise RoutePolicyViolation(
+                "grant lifetime is outside the policy limits",
+                code="grant_ttl_invalid",
+                details={"violations": [v.to_data()]},
+            ) from None
+        bandwidth = (
+            self._policy.default_bandwidth_mbps if bandwidth_mbps is None else bandwidth_mbps
+        )
+        if not 1 <= bandwidth <= self._policy.max_bandwidth_mbps:
+            v = RouteViolation(
+                code="access.bandwidth_limit",
+                prefix="-",
+                reason=f"bandwidth must be 1-{self._policy.max_bandwidth_mbps} Mbit/s",
+            )
+            self._violation(scope, spec.principal, actor, (v,))
+            raise RoutePolicyViolation(
+                "bandwidth is outside the policy limit", details={"violations": [v.to_data()]}
+            )
+        return assigned, ttl, bandwidth
 
     def _require_open(
         self, scope: ReservationAccessScope, spec: AccessGrantSpec, actor: str, now: object
@@ -333,6 +376,19 @@ class AccessService:
     ) -> AccessSession:
         """Record a login and open a session; refused for an inactive grant, a quarantined
         reservation, or (policy) a login without MFA."""
+        peer = ipaddress.ip_address(peer_address) if _is_ip(peer_address) else None
+        if (
+            peer is None
+            or peer.is_unspecified
+            or peer.is_loopback
+            or peer.is_multicast
+            or peer.is_reserved
+            or peer.is_link_local
+            or (peer.version == 6 and peer.ipv4_mapped is not None)
+        ):
+            raise DomainValidationError(
+                "peer_address must be a usable unicast address", code="invalid_peer_address"
+            )
         with self._lock:
             grant = self._store.get_grant(grant_id)
             now = self._clock.now()

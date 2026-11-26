@@ -422,8 +422,11 @@ class SiteToSiteService:
                 "backend_routes": list(self._backend.advertised_routes(tunnel.id)),
             }
         )
-        tunnel = tunnel.transition(TunnelState.TEARING_DOWN, at=started, actor=actor, reason=reason)
-        self._store.update_tunnel(tunnel)
+        if tunnel.state is not TunnelState.TEARING_DOWN:  # else: resume after a crash
+            tunnel = tunnel.transition(
+                TunnelState.TEARING_DOWN, at=started, actor=actor, reason=reason
+            )
+            self._store.update_tunnel(tunnel)
         steps: list[TeardownStep] = []
         errors: dict[TeardownStepName, bool] = {}
 

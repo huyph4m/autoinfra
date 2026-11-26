@@ -201,3 +201,24 @@ def test_adapter_stop_disables_peers_and_keeps_everything() -> None:
     assert adapter.stop(ctx, "stop-1").ok
     after = provider.inventory(RES_A)
     assert len(after) == len(held) and not any(r.running for r in after)
+
+
+def test_adapter_refuses_user_routes_outside_the_range_space() -> None:
+    clock, provider, keys, adapter = build()
+    ctx = make_context(clock)
+    expires = (DEFAULT_EPOCH + timedelta(hours=1)).isoformat()
+    for n, route in enumerate(["8.8.8.8/32", "1.2.3.0/24"]):
+        receipt = adapter.execute(
+            ctx,
+            req(
+                "access.grant.issue",
+                f"pub{n}",
+                "alice",
+                principal="alice",
+                routes=[route],
+                expires_at=expires,
+            ),
+        )
+        assert receipt.status is ReceiptStatus.REJECTED
+        assert receipt.error_code == "route_policy_violation"
+    assert keys.calls == [] and provider.inventory(RES_A) == ()

@@ -22,12 +22,17 @@ SecretRefText = Annotated[str, StringConstraints(pattern=SECRET_REF_TEXT_PATTERN
 """A ``secret://...`` reference as text (the only form private material takes here)."""
 
 
+PublicKeyText = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9+/=_.:-]{1,400}$")]
+"""Single-line key text (base64-style alphabet): it is interpolated into config text, so
+newlines and spaces can never inject config lines."""
+
+
 class KeyMaterial(DomainModel):
     """What a key provider hands back: identifiers, the public key, private *references*."""
 
     key_id: Name
     private_key_ref: SecretRefText
-    public_key: Annotated[str, StringConstraints(min_length=1, max_length=400)]
+    public_key: PublicKeyText
     psk_ref: SecretRefText | None = None
     cert_ref: SecretRefText | None = None
     """OpenVPN client certificate reference (the certificate chain is referenced, not held)."""

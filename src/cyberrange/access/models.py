@@ -14,7 +14,7 @@ from typing import Annotated
 from pydantic import AfterValidator, Field, StringConstraints, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
-from cyberrange.access.keys import SecretRefText
+from cyberrange.access.keys import PublicKeyText, SecretRefText
 from cyberrange.domain import (
     AccessGrantSpec,
     AccessKind,
@@ -137,7 +137,7 @@ class AccessGrant(DomainModel):
     client_address: Prefix
     key_id: Name
     private_key_ref: SecretRefText
-    public_key: Annotated[str, StringConstraints(min_length=1, max_length=400)]
+    public_key: PublicKeyText
     psk_ref: SecretRefText | None = None
     cert_ref: SecretRefText | None = None
     dns: tuple[Address, ...] = ()
@@ -233,7 +233,7 @@ class GatewaySettings(DomainModel):
     endpoint: Annotated[
         str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}:[0-9]{1,5}$")
     ]
-    server_public_key: Annotated[str, StringConstraints(min_length=1, max_length=400)]
+    server_public_key: PublicKeyText
     server_name: Name = "access-gw"
     """Expected server certificate name (OpenVPN ``verify-x509-name``)."""
     ca_ref: SecretRefText | None = None

@@ -164,6 +164,26 @@ class SimulatedAccessAdapter(MockAdapter, AccessAdapter):
             )
         return tuple(out)
 
+    def _require_in_range(self, call: Call, routes: Iterable[str]) -> None:
+        """User routes must lie inside the reservation's range space (fail closed when the
+        range space is unknown)."""
+        space = [ipaddress.ip_network(p) for p in self._matrix_context(call.context).range_prefixes]
+        outside = sorted(
+            r
+            for r in routes
+            if not any(
+                ipaddress.ip_network(r).version == n.version
+                and ipaddress.ip_network(r).subnet_of(n)  # type: ignore[arg-type]
+                for n in space
+            )
+        )
+        if outside:
+            raise AdapterRejectedError(
+                "routes are outside the reservation's range address space",
+                code=ROUTE_DENIED,
+                details={"violations": [f"access.route_not_assigned {p}" for p in outside]},
+            )
+
     def _expiry(self, value: Any, limit: timedelta | None) -> datetime:
         try:
             when = datetime.fromisoformat(str(value))
@@ -215,6 +235,7 @@ class SimulatedAccessAdapter(MockAdapter, AccessAdapter):
                     code=ErrorCode.RESOURCE_CONFLICT,
                 )
             routes = self._check_prefixes(call, call.typed_param("routes", tuple))
+            self._require_in_range(call, routes)
             expires = self._expiry(
                 call.param("expires_at"), timedelta(seconds=self._policy.max_ttl_seconds)
             )
