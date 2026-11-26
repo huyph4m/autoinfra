@@ -26,7 +26,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | merged |
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | merged |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
-| T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | in_progress |
+| T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T04 T06 T07 T11 T12 T13 | merged |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
 | T16 | REST API | 5 | T02–T14 | pending |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
@@ -34,7 +34,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
-| T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | pending |
+| T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | in_progress |
 
 ---
 
@@ -548,7 +548,7 @@ Acceptance:
 
 **Plan:** §6.2 steps 5–6, §9 (lifecycle and reliability behaviours), §10.3 steps 6–7.
 **Owns:** `src/cyberrange/runs/`, `tests/runs/`
-**Depends:** T02, T03, T07, T11, T12
+**Depends:** T02, T03, T04, T06, T07, T11, T12, T13
 
 Scope:
 - Build a signed `RunManifest` from an approved `StimulusPlan` (pinning topology and
