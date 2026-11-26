@@ -210,3 +210,26 @@ def overlay_invalid(
         phases=tuple(phases),
         max_drift_seconds=result.max_drift_seconds,
     )
+
+
+def annotate(
+    result: QualificationResult, notes: Mapping[RunPhase, Sequence[str]]
+) -> QualificationResult:
+    """Add reasons to phases without changing any verdict (e.g. flagged configuration
+    drift, which the manifest-authoritative policy flags but does not invalidate)."""
+    if not notes:
+        return result
+    phases = tuple(
+        PhaseQualification(
+            phase=v.phase,
+            validity=v.validity,
+            missing_sources=v.missing_sources,
+            drift_exceeded_sources=v.drift_exceeded_sources,
+            unverified_sources=v.unverified_sources,
+            reasons=(*v.reasons, *notes.get(v.phase, ())),
+        )
+        for v in result.phases
+    )
+    return QualificationResult(
+        run_validity=result.run_validity, phases=phases, max_drift_seconds=result.max_drift_seconds
+    )

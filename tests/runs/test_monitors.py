@@ -91,12 +91,12 @@ def test_path_violation_stops_revokes_identity_isolates_source_and_retains_evide
 
 
 def test_no_stimulus_can_be_issued_after_the_identity_is_revoked(world: World) -> None:
-    from cyberrange.runs import RunIdentityRevokedError
+    from cyberrange.runs.controller import _Halted
 
     world.probe.path_violation("gen", "203.0.113.9", at(world, 120))
     record = world.run(CASE)
     adapter = world.site.trex
-    with pytest.raises(RunIdentityRevokedError):
+    with pytest.raises(_Halted):
         world.controller._call(
             record, adapter, "stimulus.run.start", ("again",), target="req_baseline_http"
         )

@@ -54,6 +54,7 @@ from cyberrange.domain import (
     AuditEvent,
     AuditOutcome,
     Clock,
+    ConflictError,
     CyberRangeError,
     EvidenceValidity,
     IdFactory,
@@ -175,6 +176,11 @@ _PRE_CLEANING = (
 )
 
 
+class _Halted(Exception):
+    """Internal: the run was halted (stopped, invalidated, cleaning or closed) while the
+    driver was between steps. A normal early exit, never an error."""
+
+
 @dataclass
 class _RunWork:
     """Per-run working state that lives only while the controller drives the run."""
@@ -201,6 +207,7 @@ class _RunWork:
     unverified_exports: set[str] = field(default_factory=set)
     rejected_sources: set[str] = field(default_factory=set)
     flags: set[str] = field(default_factory=set)
+    config_drift_notes: dict[RunPhase, list[str]] = field(default_factory=dict)
     events: list[dict[str, Any]] = field(default_factory=list)
 
     def next(self) -> int:
@@ -326,7 +333,19 @@ class RunController:
                 created_at=now,
                 updated_at=now,
             )
-            self._store.create(record)
+            try:
+                self._store.create(record)
+            except ConflictError:
+                # Another controller (another connection) won the race for this key.
+                winner = self._store.find_by_key(request.tenant, request.idempotency_key)
+                if winner is None:
+                    raise
+                if winner.request_hash != request_hash:
+                    raise RunRequestConflictError(
+                        "the idempotency key was already used for a different run request",
+                        details={"run_id": winner.id},
+                    ) from None
+                return winner
             self._emit(
                 record,
                 "run.request",
@@ -603,6 +622,7 @@ class RunController:
                 code="manifest_changed_after_approval",
                 details={"run_id": record.id},
             )
+        self._verify_executed_content(record)
         roles = required_approver_roles(self._policy, record.request.plan)
         covered = {
             a.approver_role for a in manifest.approvals if a.subject_hash == manifest.compute_hash()
@@ -636,6 +656,39 @@ class RunController:
                 },
             )
 
+    def _verify_executed_content(self, record: RunRecord) -> None:
+        """What the engines will execute is built from the stored request, so it must be
+        exactly what the signed manifest pins: the plan hash, and every manifest field derived
+        from the request (targets, profiles, adapters, limits, schedule, thresholds,
+        ``expect_detect``) as :func:`build_manifest` would produce it again. The rest of the
+        request (snapshot receipts, range) is covered by the request hash recorded at request
+        time."""
+        manifest = record.manifest
+        request = record.request
+        if (
+            request.plan.compute_hash() != manifest.stimulus_plan_hash
+            or canonical_hash(request) != record.request_hash
+        ):
+            raise ManifestIntegrityError(
+                "the stored run request no longer matches the approved manifest",
+                code="plan_changed_after_approval",
+                details={"run_id": record.id},
+            )
+        rebuilt = build_manifest(
+            request,
+            run_id=manifest.run_id,
+            correlation_id=manifest.correlation_id,
+            policy=manifest.policy,
+            test_case_ref=manifest.test_case,
+            now=manifest.created_at,
+        )
+        if rebuilt.compute_hash() != manifest.compute_hash():
+            raise ManifestIntegrityError(
+                "the executed content derived from the run request differs from the manifest",
+                code="plan_changed_after_approval",
+                details={"run_id": record.id},
+            )
+
     # ==================================================================================
     # Driving a run
     # ==================================================================================
@@ -648,6 +701,8 @@ class RunController:
         try:
             if not self._halted(run_id) and self._provision(run_id, work):
                 self._execute(run_id, work)
+        except _Halted:
+            pass  # stopped while between steps: finish normally below
         except BaseException as exc:
             # An unexpected error must not skip evidence or cleanup: record it, mark the run
             # invalid, finish, and re-raise.
@@ -681,7 +736,7 @@ class RunController:
     # -- provisioning -------------------------------------------------------------------
 
     def _provision(self, run_id: str, work: _RunWork) -> bool:
-        self._transition(run_id, RunState.PROVISIONING, actor=_SERVICE, reason="provision")
+        self._advance(run_id, RunState.PROVISIONING, reason="provision")
         record = self.get(run_id)
         try:
             identity = self._identities.issue(
@@ -692,9 +747,11 @@ class RunController:
             specs = self._engine_specs(record.request, work.test_case)
             self._verify_snapshots(record, specs)
             for spec in specs:
-                attached = self._attach_engine(record, spec)
-                # Recorded as soon as it exists, so cleanup reaches it even if configure fails.
-                self._mutate(run_id, engines=(*self.get(run_id).engines, attached))
+                with self._lock:
+                    attached = self._attach_engine(record, spec)
+                    # Recorded atomically with the attach, so cleanup reaches it even if
+                    # configure fails or a stop lands next.
+                    self._mutate(run_id, engines=(*self.get(run_id).engines, attached))
                 self._configure_engine(record, attached, work)
         except (CyberRangeError, AdapterError) as exc:
             self._fail(run_id, "provision", exc)
@@ -901,6 +958,7 @@ class RunController:
             if state != "configured":
                 failing.append(f"engine_not_ready:{engine.name}")
         failing += self._probe_problems(work, RunPhase.HEALTH_CHECK, record)
+        violations = self._probe.path_violations(work.scope)
         passed = not failing
         report = {
             "phase": "health_check",
@@ -920,13 +978,18 @@ class RunController:
             started,
             note=None if passed else "dry health check failed: " + ", ".join(sorted(failing)),
         )
+        if violations:
+            # A path violation in the dry run gets the same section 9 behaviour as later:
+            # stop, revoke the runner identity, isolate the source, keep the evidence.
+            subjects = sorted({f"{v.source}->{v.destination}" for v in violations})
+            self._handle_path_violation(run_id, RunPhase.HEALTH_CHECK, work, subjects, violations)
         if not passed:
             self._record_failure(
                 run_id, "health_check", "health_check_failed", ", ".join(sorted(failing))
             )
             self._halt_to(run_id, RunState.INVALID, "dry health check failed", EndCondition.INVALID)
             return False
-        self._transition(run_id, RunState.READY, actor=_SERVICE, reason="dry health check passed")
+        self._advance(run_id, RunState.READY, reason="dry health check passed")
         return True
 
     def _probe_problems(self, work: _RunWork, phase: RunPhase, record: RunRecord) -> list[str]:
@@ -956,7 +1019,7 @@ class RunController:
 
     def _execute(self, run_id: str, work: _RunWork) -> bool:
         record = self.get(run_id)
-        self._transition(run_id, RunState.EXECUTING, actor=_SERVICE, reason="execute")
+        self._advance(run_id, RunState.EXECUTING, reason="execute")
         plan_phases = {p.phase: p.duration_seconds for p in record.request.plan.phases}
         for phase in _TIMELINE:
             if self._halted(run_id):
@@ -991,14 +1054,17 @@ class RunController:
         started = self._begin_phase(run_id, phase, seconds)
         interval = work.thresholds.monitor_interval_seconds
         elapsed = 0
-        while elapsed < seconds and not self._halted(run_id):
-            step = min(interval, seconds - elapsed)
-            self._clock.sleep(step)
-            elapsed += step
-            self._tick(run_id, phase, elapsed)
-            if self._halted(run_id):
-                break
-            elapsed += self._sample(run_id, phase, work)
+        try:
+            while elapsed < seconds and not self._halted(run_id):
+                step = min(interval, seconds - elapsed)
+                self._clock.sleep(step)
+                elapsed += step
+                self._tick(run_id, phase, elapsed)
+                if self._halted(run_id):
+                    break
+                elapsed += self._sample(run_id, phase, work)
+        except _Halted:
+            pass  # stopped between steps: the phase ends interrupted, below
         halted = self._halted(run_id)
         if not halted:
             self._settle(run_id, phase, work)
@@ -1070,24 +1136,29 @@ class RunController:
                 over.append(drift.source)
 
         # 1. traffic path violation: emergency stop, revoke runner identity, isolate source
-        if violations:
-            subjects = sorted({f"{v.source}->{v.destination}" for v in violations})
-            self._handle_path_violation(run_id, phase, work, subjects, violations)
-            return 0
-        # 2. target health below threshold: stop the stimulus, phase invalid
+        unhealthy: list[str] = []
+        ratio = 1.0
         if readings:
             ratio = sum(1 for r in readings if r.healthy) / len(readings)
             if ratio < work.thresholds.min_target_health_ratio:
                 unhealthy = sorted(r.target for r in readings if not r.healthy)
-                self._handle_stop_invalidate(
-                    run_id,
-                    phase,
-                    work,
-                    MonitorKind.TARGET_HEALTH,
-                    unhealthy,
-                    f"target health {ratio:.2f} is below {work.thresholds.min_target_health_ratio}",
-                )
-                return 0
+        if violations:
+            subjects = sorted({f"{v.source}->{v.destination}" for v in violations})
+            self._record_coincident(run_id, phase, work, unhealthy, missing, over, ratio)
+            self._handle_path_violation(run_id, phase, work, subjects, violations)
+            return 0
+        # 2. target health below threshold: stop the stimulus, phase invalid
+        if unhealthy:
+            self._record_coincident(run_id, phase, work, [], missing, over, ratio, skip_health=True)
+            self._handle_stop_invalidate(
+                run_id,
+                phase,
+                work,
+                MonitorKind.TARGET_HEALTH,
+                unhealthy,
+                f"target health {ratio:.2f} is below {work.thresholds.min_target_health_ratio}",
+            )
+            return 0
         # 3./4. telemetry loss or clock drift: pause, resume only if qualification is restored
         consumed = 0
         if missing or over:
@@ -1103,6 +1174,48 @@ class RunController:
             work.flagged_drift.update(fresh)
             self._handle_config_drift(run_id, phase, work, fresh)
         return consumed
+
+    def _record_coincident(
+        self,
+        run_id: str,
+        phase: RunPhase,
+        work: _RunWork,
+        unhealthy: list[str],
+        missing: list[str],
+        over: list[str],
+        ratio: float,
+        skip_health: bool = False,
+    ) -> None:
+        """Every monitor that fired in the same sample is recorded, not just the one whose
+        behaviour wins (a stop pre-empts a pause)."""
+        note = " (same sample as a higher-priority trigger)"
+        if unhealthy and not skip_health:
+            self._record_event(
+                run_id,
+                MonitorKind.TARGET_HEALTH,
+                Behaviour.STOP_INVALIDATE,
+                phase,
+                unhealthy,
+                f"target health {ratio:.2f} is below threshold" + note,
+            )
+        if missing:
+            self._record_event(
+                run_id,
+                MonitorKind.TELEMETRY_LOSS,
+                Behaviour.PAUSE_INVALIDATE,
+                phase,
+                sorted(set(missing)),
+                "telemetry lost: " + ", ".join(sorted(set(missing))) + note,
+            )
+        if over:
+            self._record_event(
+                run_id,
+                MonitorKind.CLOCK_DRIFT,
+                Behaviour.PAUSE_INVALIDATE,
+                phase,
+                sorted(set(over)),
+                "clock drift above threshold: " + ", ".join(sorted(set(over))) + note,
+            )
 
     def _handle_path_violation(
         self, run_id: str, phase: RunPhase, work: _RunWork, subjects: list[str], violations: Any
@@ -1148,19 +1261,33 @@ class RunController:
     def _handle_pause(
         self, run_id: str, phase: RunPhase, work: _RunWork, missing: list[str], over: list[str]
     ) -> int:
-        kind = MonitorKind.TELEMETRY_LOSS if missing else MonitorKind.CLOCK_DRIFT
-        subjects = missing or over
-        detail = (
-            "telemetry lost: " + ", ".join(missing)
-            if missing
-            else "clock drift above threshold: " + ", ".join(over)
-        )
-        event = self._record_event(
-            run_id, kind, Behaviour.PAUSE_INVALIDATE, phase, subjects, detail
-        )
+        details: list[str] = []
+        events = []
+        if missing:
+            text = "telemetry lost: " + ", ".join(missing)
+            details.append(text)
+            events.append(
+                self._record_event(
+                    run_id,
+                    MonitorKind.TELEMETRY_LOSS,
+                    Behaviour.PAUSE_INVALIDATE,
+                    phase,
+                    missing,
+                    text,
+                )
+            )
+        if over:
+            text = "clock drift above threshold: " + ", ".join(over)
+            details.append(text)
+            events.append(
+                self._record_event(
+                    run_id, MonitorKind.CLOCK_DRIFT, Behaviour.PAUSE_INVALIDATE, phase, over, text
+                )
+            )
+        detail = "; ".join(details)
         record = self.get(run_id)
         paused = self._pause_engines(record, work)
-        self._transition(run_id, RunState.DEGRADED, actor=_SERVICE, reason=detail)
+        self._advance(run_id, RunState.DEGRADED, reason=detail)
         self._note_condition(run_id, EndCondition.DEGRADED)
         grace = work.thresholds.recovery_grace_seconds
         interval = work.thresholds.monitor_interval_seconds
@@ -1188,8 +1315,9 @@ class RunController:
                 break
         if restored:
             self._resume_engines(self.get(run_id), work, paused)
-            self._transition(run_id, RunState.EXECUTING, actor=_SERVICE, reason="evidence restored")
-            self._replace_event(run_id, event.sequence, resolved=True)
+            self._advance(run_id, RunState.EXECUTING, reason="evidence restored")
+            for event in events:
+                self._replace_event(run_id, event.sequence, resolved=True)
             work.flags.add("evidence_gap")
         else:
             work.invalid_phases.setdefault(phase, []).append(detail + " (not restored)")
@@ -1211,11 +1339,10 @@ class RunController:
             "configuration drifted from the manifest; the manifest stays authoritative",
         )
         work.flags.add("config_drift")
-        self._transition(run_id, RunState.DEGRADED, actor=_SERVICE, reason="configuration drift")
+        work.config_drift_notes.setdefault(phase, []).extend(items)
+        self._advance(run_id, RunState.DEGRADED, reason="configuration drift")
         self._note_condition(run_id, EndCondition.DEGRADED)
-        self._transition(
-            run_id, RunState.EXECUTING, actor=_SERVICE, reason="drift flagged; manifest pinned"
-        )
+        self._advance(run_id, RunState.EXECUTING, reason="drift flagged; manifest pinned")
 
     def _config_drift(self, record: RunRecord, work: _RunWork) -> list[str]:
         """Out-of-band changes versus what the signed manifest pinned."""
@@ -1293,7 +1420,7 @@ class RunController:
                 self._adapters[name],
                 "lifecycle.stop",
                 ("estop", name),
-                parameters={"reason": "emergency_stop"},
+                parameters={"reason": source},
                 tolerate=True,
             )
             if receipt is None:
@@ -1338,6 +1465,15 @@ class RunController:
             self._note_condition(run_id, EndCondition.STOPPED)
             info = self._halt_engines(run_id, work, source=source, actor=actor, reason=reason)
             self._mutate(run_id, stop=info)
+            if work is not None:
+                self._store_artifact(
+                    self.get(run_id),
+                    work,
+                    "stop.json",
+                    ArtifactKind.OTHER,
+                    _json(json.loads(info.to_json())),
+                    source=_SERVICE,
+                )
             self._emit(
                 self.get(run_id),
                 "run.emergency_stop",
@@ -1365,6 +1501,19 @@ class RunController:
 
     def _halted(self, run_id: str) -> bool:
         return self.get(run_id).state in (*_HALTED, RunState.CLEANING, RunState.CLOSED)
+
+    def _guard(self, run_id: str) -> None:
+        """Raise :class:`_Halted` if the run is halted. Call under ``self._lock`` so the check
+        and the step it guards are atomic with respect to an emergency stop."""
+        if self._halted(run_id):
+            raise _Halted(run_id)
+
+    def _advance(self, run_id: str, state: RunState, *, reason: str) -> None:
+        """A driver state transition that never fights a stop: under the lock, refuse if
+        the run is halted."""
+        with self._lock:
+            self._guard(run_id)
+            self._transition(run_id, state, actor=_SERVICE, reason=reason)
 
     # -- identity and isolation ---------------------------------------------------------
 
@@ -1575,6 +1724,13 @@ class RunController:
             max_drift_seconds=work.thresholds.max_clock_drift_seconds,
         )
         qualification = ev.overlay_invalid(qualification, work.invalid_phases)
+        qualification = ev.annotate(
+            qualification,
+            {
+                p: ["configuration drift flagged: " + ", ".join(sorted(set(items)))]
+                for p, items in work.config_drift_notes.items()
+            },
+        )
         scorecard = build_scorecard(
             run_id=run_id,
             correlation_id=record.correlation_id,
@@ -1828,6 +1984,29 @@ class RunController:
         A receipt that did not succeed is an :class:`AdapterCallError`. With ``tolerate``
         (containment and cleanup steps) the failure is recorded in the run and audited and
         the failed receipt is returned, so the remaining steps still run."""
+        if operation in _CONTAINMENT_OPS:
+            return self._execute_call(
+                record, adapter, operation, key_parts, target, parameters, tolerate
+            )
+        # Anything that can start or change stimulus runs under the run lock, checked against
+        # the halted state: a concurrent emergency stop either lands first (and this raises
+        # _Halted, issuing nothing) or after (and then halts what this started).
+        with self._lock:
+            self._guard(record.id)
+            return self._execute_call(
+                record, adapter, operation, key_parts, target, parameters, tolerate
+            )
+
+    def _execute_call(
+        self,
+        record: RunRecord,
+        adapter: Adapter,
+        operation: str,
+        key_parts: tuple[str, ...],
+        target: str | None,
+        parameters: dict[str, Any] | None,
+        tolerate: bool,
+    ) -> ExecutionReceipt:
         context = self._context(record, containment=operation in _CONTAINMENT_OPS)
         request = AdapterRequest(
             operation=operation,
