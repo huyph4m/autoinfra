@@ -20,7 +20,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T05 | Inventory, IPAM, reservations, quotas | 2 | T01 | merged |
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
 | T07 | Evidence store and scorecard | 2 | T01 | merged |
-| T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
+| T08 | Access: user VPN and site-to-site | 2 | T01 | in_progress |
 | T09 | Component catalog and topology templates | 3 | T04 | merged |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | merged |
