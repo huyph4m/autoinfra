@@ -14,7 +14,7 @@ from cyberrange.stimulus import engine_status
 
 from .conftest import OPERATOR, World
 
-BUNDLE = "tcs_runBundleIpsEdr"
+BUNDLE = "tcs_bundleIpsEdr"
 GUARDED = {
     "stimulus.engine.attach",
     "stimulus.profile.configure",

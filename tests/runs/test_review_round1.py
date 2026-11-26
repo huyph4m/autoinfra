@@ -19,7 +19,7 @@ from cyberrange.runs import (
 
 from .conftest import OPERATOR, World, build_world
 
-CASE = "tcs_runIpsBaseline"
+CASE = "tcs_ipsBaselineHttp"
 
 
 def at(world: World, seconds: int):
@@ -222,7 +222,7 @@ def test_a_substituted_topology_revision_with_a_recomputed_request_hash_is_refus
 def test_range_and_snapshot_receipts_are_pinned_in_the_signed_manifest(world: World) -> None:
     record = world.controller.request_run(
         world.request(
-            world.plan("tcs_runEdrPersistence"),
+            world.plan("tcs_edrPersistence"),
             "pin-1",
             range_id="rng_000001",
             snapshot_receipts={"ep": "rct_000007"},
@@ -245,7 +245,7 @@ def test_range_or_receipts_swapped_with_a_recomputed_request_hash_are_refused(
     world: World, mutate
 ) -> None:
     approved = world.approved_run(
-        "tcs_runEdrPersistence",
+        "tcs_edrPersistence",
         "pin-2",
         range_id="rng_000001",
         snapshot_receipts={"ep": "rct_000007"},

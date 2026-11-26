@@ -23,7 +23,7 @@ def stored_world(request, tmp_path: Path) -> World:
 
 def test_duplicate_request_returns_the_existing_run(stored_world: World) -> None:
     w = stored_world
-    plan = w.plan("tcs_runIpsBaseline")
+    plan = w.plan("tcs_ipsBaselineHttp")
     first = w.controller.request_run(w.request(plan, "dup-1"))
     second = w.controller.request_run(w.request(plan, "dup-1"))
     assert second.id == first.id and second == first
@@ -35,7 +35,7 @@ def test_duplicate_request_during_and_after_the_run_returns_it_without_a_second_
     stored_world: World,
 ) -> None:
     w = stored_world
-    duplicate_request = w.request(w.plan("tcs_runBundleIpsEdr"), "dup-2")
+    duplicate_request = w.request(w.plan("tcs_bundleIpsEdr"), "dup-2")
     duplicates: list = []
 
     def hook(run_id, phase, elapsed):
@@ -57,7 +57,7 @@ def test_duplicate_request_during_and_after_the_run_returns_it_without_a_second_
 
 def test_starting_a_run_twice_does_not_start_a_second_stimulus(stored_world: World) -> None:
     w = stored_world
-    record = w.approved_run("tcs_runIpsBaseline", "dup-3")
+    record = w.approved_run("tcs_ipsBaselineHttp", "dup-3")
     first = w.controller.start(record.id)
     receipts = len(w.receipts(first))
     second = w.controller.start(record.id)
@@ -69,7 +69,7 @@ def test_starting_a_run_twice_does_not_start_a_second_stimulus(stored_world: Wor
 
 def test_same_key_with_a_different_request_is_a_conflict(stored_world: World) -> None:
     w = stored_world
-    plan = w.plan("tcs_runIpsBaseline")
+    plan = w.plan("tcs_ipsBaselineHttp")
     w.controller.request_run(w.request(plan, "dup-4", seed=1))
     with pytest.raises(RunRequestConflictError) as err:
         w.controller.request_run(w.request(plan, "dup-4", seed=2))
@@ -79,7 +79,7 @@ def test_same_key_with_a_different_request_is_a_conflict(stored_world: World) ->
 
 def test_different_keys_make_different_runs_with_their_own_correlation(stored_world: World) -> None:
     w = stored_world
-    plan = w.plan("tcs_runIpsBaseline")
+    plan = w.plan("tcs_ipsBaselineHttp")
     a = w.controller.request_run(w.request(plan, "k-a"))
     b = w.controller.request_run(w.request(plan, "k-b"))
     assert a.id != b.id and a.correlation_id != b.correlation_id
@@ -89,7 +89,7 @@ def test_idempotency_is_scoped_to_the_tenant(stored_world: World) -> None:
     from cyberrange.domain import Principal, Role
 
     w = stored_world
-    plan = w.plan("tcs_runIpsBaseline")
+    plan = w.plan("tcs_ipsBaselineHttp")
     w.controller.request_run(w.request(plan, "shared"))
     other = Principal(id="trainer-b", tenant="tenant-b", roles=(Role.TRAINER,))
     # tenant-b's plan would be for tenant-b; the same key is not the same operation
@@ -103,7 +103,7 @@ def test_idempotency_is_scoped_to_the_tenant(stored_world: World) -> None:
 def test_sqlite_store_round_trips_the_whole_record(tmp_path: Path) -> None:
     path = tmp_path / "durable.db"
     first = build_world(tmp_path / "a", store=SqliteRunStore(path))
-    closed = first.run("tcs_runIpsBaseline", "durable-1")
+    closed = first.run("tcs_ipsBaselineHttp", "durable-1")
     reopened = SqliteRunStore(path)
     loaded = reopened.get(closed.id)
     assert loaded == closed

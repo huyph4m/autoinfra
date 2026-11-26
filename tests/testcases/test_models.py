@@ -59,7 +59,7 @@ def test_requirement_rejects_unsorted_capability_tags() -> None:
             {
                 "id": "req",
                 "input_kind": "traffic_profile",
-                "capabilities": ["stateful", "high_rate"],
+                "capabilities": ["traffic.stateful", "rate.budget"],
             }
         )
 
@@ -67,7 +67,7 @@ def test_requirement_rejects_unsorted_capability_tags() -> None:
 def test_requirement_rejects_duplicate_tags() -> None:
     with pytest.raises(DomainValidationError):
         StimulusRequirement.parse(
-            {"id": "req", "input_kind": "pcap", "capabilities": ["replay", "replay"]}
+            {"id": "req", "input_kind": "pcap", "capabilities": ["pcap.replay", "pcap.replay"]}
         )
 
 
@@ -149,8 +149,8 @@ def test_binding_rule_rejects_preferred_in_fallbacks() -> None:
             {
                 "id": "br",
                 "predicate": {"input_kind": "traffic_profile"},
-                "preferred": "trex-traffic",
-                "fallbacks": ["trex-traffic"],
+                "preferred": "trex",
+                "fallbacks": ["trex"],
             }
         )
 
@@ -159,21 +159,21 @@ def test_binding_rule_candidates_are_preferred_then_fallbacks() -> None:
     rule = BindingRule(
         id="br",
         predicate=BindingPredicate(input_kind=InputKind.TRAFFIC_PROFILE),
-        preferred="trex-traffic",
+        preferred="trex",
         fallbacks=("ostinato",),
     )
-    assert rule.candidates == ("trex-traffic", "ostinato")
+    assert rule.candidates == ("trex", "ostinato")
 
 
 def test_binding_predicate_matches_on_input_kind_and_capabilities() -> None:
-    req_data = _requirement_data(input_kind="crafted_stream", capabilities=["packet_craft"])
+    req_data = _requirement_data(input_kind="crafted_stream", capabilities=["packet.craft"])
     req = StimulusRequirement.parse(req_data)
     tc = CaseModel.parse(_test_case_data(requirements=[req_data]))
     assert BindingPredicate(input_kind=InputKind.CRAFTED_STREAM).matches(req, tc)
     assert not BindingPredicate(input_kind=InputKind.TRAFFIC_PROFILE).matches(req, tc)
     # a predicate capability must be among the requirement's capabilities
-    assert BindingPredicate(capabilities=("packet_craft",)).matches(req, tc)
-    assert not BindingPredicate(capabilities=("replay",)).matches(req, tc)
+    assert BindingPredicate(capabilities=("packet.craft",)).matches(req, tc)
+    assert not BindingPredicate(capabilities=("pcap.replay",)).matches(req, tc)
 
 
 def test_binding_predicate_matches_on_control_class_and_family() -> None:

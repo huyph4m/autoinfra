@@ -46,12 +46,12 @@ test_cases:
 """
 
 
-def test_default_catalog_loads_15_cases_and_5_rules(
+def test_default_catalog_loads_17_cases_and_6_rules(
     clock: FixedClock, ids: SequentialIdFactory
 ) -> None:
     catalog = load_default_catalog(clock=clock, ids=ids)
-    assert len(catalog) == 15
-    assert len(catalog.binding_rules) == 5
+    assert len(catalog) == 17
+    assert len(catalog.binding_rules) == 6
     for revision in catalog.latest():
         assert revision.number == 1
         assert revision.content_hash == revision.test_case.compute_hash()

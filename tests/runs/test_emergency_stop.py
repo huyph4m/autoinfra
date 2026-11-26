@@ -11,7 +11,7 @@ from cyberrange.stimulus import engine_status
 
 from .conftest import OPERATOR, OUTSIDER, REQUESTER, TENANT, World
 
-BUNDLE = "tcs_runBundleIpsEdr"  # three adapters running at once
+BUNDLE = "tcs_bundleIpsEdr"  # three adapters running at once
 
 
 def test_operator_stop_halts_every_running_adapter_and_retains_results(world: World) -> None:
@@ -88,7 +88,7 @@ def test_a_second_stop_is_a_no_op(world: World) -> None:
 
 
 def test_stopping_a_closed_run_is_a_no_op(world: World) -> None:
-    record = world.run("tcs_runIpsBaseline")
+    record = world.run("tcs_ipsBaselineHttp")
     receipts = len(world.receipts(record))
     after = world.controller.emergency_stop(record.id, principal=OPERATOR, reason="late")
     assert after == record
@@ -96,7 +96,7 @@ def test_stopping_a_closed_run_is_a_no_op(world: World) -> None:
 
 
 def test_stop_before_the_run_starts_closes_it_without_any_stimulus(world: World) -> None:
-    approved = world.approved_run("tcs_runIpsBaseline")
+    approved = world.approved_run("tcs_ipsBaselineHttp")
     stopped = world.controller.emergency_stop(approved.id, principal=OPERATOR, reason="cancel")
     assert stopped.state is RunState.CLOSED
     assert stopped.end_condition is EndCondition.STOPPED
@@ -110,13 +110,13 @@ def test_stop_before_the_run_starts_closes_it_without_any_stimulus(world: World)
 
 
 def test_stop_of_a_draft_run_is_a_no_op_for_adapters(world: World) -> None:
-    draft = world.controller.request_run(world.request(world.plan("tcs_runIpsBaseline")))
+    draft = world.controller.request_run(world.request(world.plan("tcs_ipsBaselineHttp")))
     stopped = world.controller.emergency_stop(draft.id, principal=OPERATOR, reason="withdrawn")
     assert stopped.state is RunState.CLOSED and world.receipts(stopped) == []
 
 
 def test_only_a_stop_authority_may_stop_a_run(world: World) -> None:
-    record = world.approved_run("tcs_runIpsBaseline")
+    record = world.approved_run("tcs_ipsBaselineHttp")
     with pytest.raises(PolicyDeniedError):
         world.controller.emergency_stop(record.id, principal=OUTSIDER, reason="nope")
     # a trainer needs reservation membership (policy), so without it the stop is refused
@@ -126,7 +126,7 @@ def test_only_a_stop_authority_may_stop_a_run(world: World) -> None:
 
 
 def test_stop_is_never_blocked_by_the_reservation_window(world: World) -> None:
-    record = world.approved_run("tcs_runIpsBaseline")
+    record = world.approved_run("tcs_ipsBaselineHttp")
     world.clock.advance(10 * 86400)  # far outside any window
     stopped = world.controller.emergency_stop(record.id, principal=OPERATOR, reason="late")
     assert stopped.state is RunState.CLOSED
@@ -135,7 +135,7 @@ def test_stop_is_never_blocked_by_the_reservation_window(world: World) -> None:
 def test_cross_tenant_principal_cannot_stop(world: World) -> None:
     from cyberrange.domain import Principal, Role
 
-    record = world.approved_run("tcs_runIpsBaseline")
+    record = world.approved_run("tcs_ipsBaselineHttp")
     foreign = Principal(id="op-b", tenant="tenant-b", roles=(Role.RANGE_OPERATOR,))
     with pytest.raises(PolicyDeniedError):
         world.controller.emergency_stop(record.id, principal=foreign, reason="x")

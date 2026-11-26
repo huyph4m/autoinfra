@@ -17,7 +17,7 @@ Public surface (import from ``cyberrange.testcases``)
     * Result - :class:`Resolution`, :class:`ResolutionStatus`, :class:`StimulusPlan`,
       :class:`RequirementBinding`, :class:`RejectedCandidate`, :class:`PhaseWindow`,
       :class:`UnmetRequirement`, :class:`Rejection`.
-    * Stub manifests for the T11 tools - :mod:`cyberrange.testcases.fixtures`.
+    * Registry of the real T11 manifests for dev and tests - :mod:`cyberrange.testcases.fixtures`.
 """
 
 from cyberrange.testcases.catalog import (

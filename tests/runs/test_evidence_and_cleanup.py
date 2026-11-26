@@ -30,7 +30,7 @@ from cyberrange.stimulus import plant_range_node
 
 from .conftest import TENANT, World
 
-CASE = "tcs_runIpsBaseline"
+CASE = "tcs_ipsBaselineHttp"
 
 
 def package_text(record, name: str) -> str:
@@ -38,7 +38,7 @@ def package_text(record, name: str) -> str:
 
 
 def test_evidence_is_stored_in_t07_and_the_package_matches_it(world: World) -> None:
-    record = world.run("tcs_runBundleIpsEdr")
+    record = world.run("tcs_bundleIpsEdr")
     stored = {a.name: a for a in world.artifacts.list(TENANT, run_id=record.id)}
     assert {
         "run_manifest.json",
@@ -73,7 +73,7 @@ def test_evidence_is_stored_in_t07_and_the_package_matches_it(world: World) -> N
 
 
 def test_ground_truth_is_exported_before_any_engine_is_detached(world: World) -> None:
-    record = world.run("tcs_runBundleIpsEdr")
+    record = world.run("tcs_bundleIpsEdr")
     by_key = {r.idempotency_key: r for r in world.receipts(record)}
     detaches = world.receipts(record, "stimulus.engine.detach")
     assert len(detaches) == 3
@@ -152,7 +152,7 @@ def test_only_range_owned_lab_data_nodes_are_planted(world: World) -> None:
 
 
 def test_requirements_cover_the_whole_timeline_and_are_never_empty(world: World) -> None:
-    plan = world.plan("tcs_runBundleIpsEdr")
+    plan = world.plan("tcs_bundleIpsEdr")
     record = world.controller.request_run(world.request(plan))
     engines = world.controller._engine_specs(record.request, _case(world, plan))
     required = ev.build_requirements(plan, engines)
@@ -224,7 +224,7 @@ def test_an_early_dut_observation_makes_the_run_invalid_not_a_missed_detection(
     world: World,
 ) -> None:
     world.probe.early_observation("req_header_variation-000", seconds_before=5)
-    record = world.run("tcs_runIpsMalformedHeader")
+    record = world.run("tcs_ipsMalformedHeader")
     assert record.result.validity is EvidenceValidity.INVALID
     events = world.package_json(record, "monitor_events.json")
     assert events["rejected_observations"] == ["ips_alert"]
@@ -237,7 +237,7 @@ def test_an_early_dut_observation_makes_the_run_invalid_not_a_missed_detection(
 
 def test_a_missed_detection_is_a_score_not_a_validity_problem(world: World) -> None:
     world.probe.miss("req_header_variation-000")
-    record = world.run("tcs_runIpsMalformedHeader")
+    record = world.run("tcs_ipsMalformedHeader")
     assert record.result.validity is EvidenceValidity.VALID
     card = world.package_json(record, "scorecard.json")
     stimulus = next(p for p in card["phases"] if p["phase"] == "stimulus")
@@ -263,7 +263,7 @@ def test_overlay_marks_only_the_named_phase_invalid() -> None:
 
 
 def test_pins_that_do_not_match_what_is_deployed_are_refused(world: World) -> None:
-    plan = world.plan("tcs_runIpsBaseline")
+    plan = world.plan("tcs_ipsBaselineHttp")
     # the adapter at the site is not the version/manifest the plan pinned
     pin = plan.adapters[0].evolve(manifest_hash="sha256:" + "9" * 64)
     forged = plan.evolve(
@@ -277,7 +277,7 @@ def test_pins_that_do_not_match_what_is_deployed_are_refused(world: World) -> No
 
 
 def test_a_plan_for_another_topology_revision_is_refused(world: World) -> None:
-    plan = world.plan("tcs_runIpsBaseline")
+    plan = world.plan("tcs_ipsBaselineHttp")
     other_hash = "sha256:" + "8" * 64
     changed = plan.evolve(topology_revision=plan.topology_revision.evolve(content_hash=other_hash))
     with pytest.raises(RunPreconditionError) as err:

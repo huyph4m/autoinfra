@@ -18,12 +18,12 @@ from .conftest import World
 
 
 def _manifest(world: World, key: str = "k1", seed: int = 7):
-    plan = world.plan("tcs_runBundleIpsEdr")
+    plan = world.plan("tcs_bundleIpsEdr")
     return world.controller.request_run(world.request(plan, key, seed=seed)).manifest
 
 
 def test_manifest_pins_what_determines_the_run(world: World) -> None:
-    plan = world.plan("tcs_runBundleIpsEdr")
+    plan = world.plan("tcs_bundleIpsEdr")
     record = world.controller.request_run(world.request(plan))
     m = record.manifest
     assert m.stimulus_plan_hash == plan.compute_hash()
@@ -43,7 +43,7 @@ def test_manifest_pins_what_determines_the_run(world: World) -> None:
 
 
 def test_signature_verifies_and_is_keyed_by_a_secret_reference(world: World) -> None:
-    record = world.approved_run("tcs_runIpsBaseline")
+    record = world.approved_run("tcs_ipsBaselineHttp")
     manifest = record.manifest
     verify_manifest(manifest, world.signer)
     assert manifest.signature is not None
@@ -67,7 +67,7 @@ def test_signature_verifies_and_is_keyed_by_a_secret_reference(world: World) -> 
     ],
 )
 def test_any_field_change_breaks_the_signature(world: World, change: dict) -> None:
-    signed = world.approved_run("tcs_runIpsBaseline").manifest
+    signed = world.approved_run("tcs_ipsBaselineHttp").manifest
     # Approvals bind to the content hash, so a changed manifest cannot keep them; the
     # signature is carried over unchanged and must no longer verify.
     tampered = signed.evolve(approvals=(), **change)
@@ -78,7 +78,7 @@ def test_any_field_change_breaks_the_signature(world: World, change: dict) -> No
 
 
 def test_dropping_or_adding_an_approval_breaks_the_signature(world: World) -> None:
-    signed = world.approved_run("tcs_runIpsBaseline").manifest
+    signed = world.approved_run("tcs_ipsBaselineHttp").manifest
     assert len(signed.approvals) >= 1
     with pytest.raises(ManifestIntegrityError):
         verify_manifest(signed.evolve(approvals=signed.approvals[1:]), world.signer)
@@ -110,7 +110,7 @@ def test_same_plan_and_seed_give_identical_manifests_apart_from_ids_and_timestam
 ) -> None:
     first = _manifest(world, "k1")
     world.clock.advance(3600)
-    second_request = world.request(world.plan("tcs_runBundleIpsEdr"), "k2")
+    second_request = world.request(world.plan("tcs_bundleIpsEdr"), "k2")
     second = world.controller.request_run(second_request).manifest
     assert first.run_id != second.run_id
     assert first.correlation_id != second.correlation_id
@@ -133,7 +133,7 @@ def test_a_different_seed_changes_the_manifest(world: World) -> None:
 
 
 def test_build_manifest_is_deterministic_for_one_request(world: World) -> None:
-    plan = world.plan("tcs_runIpsBaseline")
+    plan = world.plan("tcs_ipsBaselineHttp")
     request = world.request(plan)
     ref = world.controller.request_run(request).manifest.test_case
     kwargs = dict(
