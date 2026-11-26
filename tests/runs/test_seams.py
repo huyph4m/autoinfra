@@ -134,7 +134,7 @@ def test_source_isolator_records_sorted_unique_nodes() -> None:
 
 
 def test_a_prohibited_plan_can_never_become_a_run(world: World) -> None:
-    plan = world.plan("tcs_runIpsBaseline")
+    plan = world.plan("tcs_ipsBaselineHttp")
     prohibited = plan.evolve(safety_class=SafetyClass.PROHIBITED)
     with pytest.raises(PolicyDeniedError) as err:
         world.controller.request_run(world.request(prohibited))
@@ -147,7 +147,7 @@ def test_a_run_outside_its_schedule_window_cannot_start(world: World) -> None:
     from cyberrange.runs import RunPreconditionError
 
     future = world.clock.now() + timedelta(hours=2)
-    record = world.approved_run("tcs_runIpsBaseline", starts_at=future)
+    record = world.approved_run("tcs_ipsBaselineHttp", starts_at=future)
     with pytest.raises(RunPreconditionError) as early:
         world.controller.start(record.id)
     assert early.value.code == "run_window_closed"

@@ -15,9 +15,9 @@ from cyberrange.stimulus import engine_status
 
 from .conftest import TENANT, World
 
-# Timeline for tcs_runIpsBaseline (seconds from the clock epoch): health check 0-30,
+# Timeline for tcs_ipsBaselineHttp (seconds from the clock epoch): health check 0-30,
 # baseline 30-90, stimulus 90-210, recovery 210-270, cooldown 270-330.
-CASE = "tcs_runIpsBaseline"
+CASE = "tcs_ipsBaselineHttp"
 
 
 def at(world: World, seconds: int):

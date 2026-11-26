@@ -1,7 +1,7 @@
 """Resolver behaviour and the seven T12 acceptance criteria (plan §6.2, §10.3 steps 1-5).
 
 The resolver never names a tool itself: it resolves each binding-rule candidate against the
-capability manifests in the adapter registry (here the T11 stand-ins), so these tests prove
+capability manifests in the adapter registry (here the real T11 manifests), so these tests prove
 selection, not hard-coded tool choices. Each test's docstring cites the acceptance criterion
 it covers.
 """
@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from cyberrange.adapters import InputKind
 from cyberrange.domain import (
     DEFAULT_EPOCH,
     EgressPolicy,
@@ -26,6 +27,8 @@ from cyberrange.domain import (
 )
 from cyberrange.policy import PolicyDecision
 from cyberrange.testcases import (
+    BindingPredicate,
+    BindingRule,
     ResolutionStatus,
     ResolveRequest,
     StimulusResolver,
@@ -36,7 +39,7 @@ from cyberrange.testcases import (
 from cyberrange.testcases import (
     TestCaseCatalog as Catalog,
 )
-from cyberrange.testcases.fixtures import build_stimulus_registry
+from cyberrange.testcases.fixtures import approve, build_stimulus_registry
 from cyberrange.topology import StaticApprovalLookup
 
 from . import _fixtures as fx
@@ -102,7 +105,7 @@ def test_resolution_is_deterministic(make_resolver) -> None:
 def test_resolution_independent_of_registry_insertion_order(make_resolver) -> None:
     """Acceptance 1: registry insertion order does not change the plan hash."""
     rev = fx.approved(fx.ips_topology())
-    names = ["trex-traffic", "ostinato", "atomic-red-team", "caldera"]
+    names = ["trex", "ostinato", "atomic-red-team", "caldera"]
     reg_a = registry_in_order(names)
     reg_b = registry_in_order(list(reversed(names)))
     h_a = _resolve(make_resolver(registry=reg_a), "tcs_ipsBaselineHttp", rev).plan.compute_hash()
@@ -114,11 +117,12 @@ def test_resolution_independent_of_registry_insertion_order(make_resolver) -> No
 
 # (test case, expected binding rule, expected preferred engine) — one per §6.3 row.
 _ROWS = [
-    ("tcs_ipsBaselineHttp", "br-high-rate-network", "trex-traffic"),  # row 1 (traffic_profile)
+    ("tcs_ipsBaselineHttp", "br-high-rate-network", "trex"),  # row 1 (traffic_profile)
     ("tcs_ipsMalformedHeader", "br-precise-packet-craft", "ostinato"),  # row 2 (crafted_stream)
-    ("tcs_edrDiscoveryT1082", "br-endpoint-behavior", "atomic-red-team"),  # row 3 (endpoint)
-    ("tcs_edrMultistepAdversary", "br-adversary-emulation", "caldera"),  # row 4 (adversary)
-    ("tcs_ipsPcapReplay", "br-replay-universal", "trex-traffic"),  # row 5 (universal/replay)
+    ("tcs_edrDiscovery", "br-endpoint-behavior", "atomic-red-team"),  # row 3 (attack_technique)
+    ("tcs_edrEndpointAction", "br-endpoint-action", "atomic-red-team"),  # row 3 (endpoint_action)
+    ("tcs_edrAdversary", "br-adversary-emulation", "caldera"),  # row 4 (adversary)
+    ("tcs_ipsPcapReplay", "br-replay-universal", "trex"),  # row 5 (universal/replay)
 ]
 
 
@@ -128,7 +132,7 @@ def test_binding_row_selects_preferred_engine(
 ):
     """Acceptance 2: each §6.3 row picks its preferred engine and explains why."""
     tc = catalog.get(case_id).test_case
-    rev = fx.approved(fx.topology_for(tc.scenario_family, tc.control_class.value))
+    rev = fx.approved(fx.topology_for_case(tc))
     res = _resolve(make_resolver(), case_id, rev)
     assert res.status is ResolutionStatus.RESOLVED
     binding = res.plan.bindings[0]
@@ -150,10 +154,10 @@ def test_resolved_plan_has_the_full_timing_and_telemetry_shape(make_resolver) ->
         RunPhase.RECOVERY,
         RunPhase.COOLDOWN,
     )
-    assert plan.limits.max_rate_pps == 50000
+    assert plan.limits.max_rate_pps == 20000
     assert plan.limits.max_duration_seconds == sum(p.duration_seconds for p in plan.phases)
     assert set(plan.expected_telemetry) == {"flow", "ips_alert"}
-    assert [a.name for a in plan.adapters] == ["trex-traffic"]
+    assert [a.name for a in plan.adapters] == ["trex"]
 
 
 def test_multi_requirement_bundle_composes(make_resolver, clock, ids) -> None:
@@ -167,7 +171,7 @@ def test_multi_requirement_bundle_composes(make_resolver, clock, ids) -> None:
                 source_role="generator",
                 destination_role="traffic_sink",
                 require_inspection=True,
-                capabilities=["stateful"],
+                capabilities=["traffic.stateful"],
                 rate_pps=50000,
                 duration_seconds=120,
             ),
@@ -177,7 +181,7 @@ def test_multi_requirement_bundle_composes(make_resolver, clock, ids) -> None:
                 source_role="generator",
                 destination_role="traffic_sink",
                 require_inspection=True,
-                capabilities=["packet_craft"],
+                capabilities=["packet.craft"],
                 rate_pps=2000,
                 duration_seconds=90,
             ),
@@ -188,44 +192,114 @@ def test_multi_requirement_bundle_composes(make_resolver, clock, ids) -> None:
     res = _resolve(make_resolver(catalog=catalog), "tcs_bundle", rev)
     assert res.status is ResolutionStatus.RESOLVED
     assert len(res.plan.bindings) == 2
-    assert {a.name for a in res.plan.adapters} == {"trex-traffic", "ostinato"}
+    assert {a.name for a in res.plan.adapters} == {"trex", "ostinato"}
 
 
 # --- Acceptance 3: no silent fallback; a recorded fallback ------------------------------
+
+
+def _fallback_catalog(
+    case: CaseModel,
+    clock: FixedClock,
+    ids: SequentialIdFactory,
+    *,
+    preferred: str = "trex",
+    fallback: str = "trex-secondary",
+) -> Catalog:
+    """A catalog with one test-local rule ordering the real TRex and a second engine.
+
+    The shipped rules name no fallback (no two shipped tools accept the same input kind),
+    so fallback ordering is exercised with ``fx.secondary_trex`` (the real TRex manifest,
+    renamed) under a rule local to the test.
+    """
+    rule = BindingRule(
+        id="br-test-fallback",
+        predicate=BindingPredicate(input_kind=InputKind.TRAFFIC_PROFILE),
+        preferred=preferred,
+        fallbacks=(fallback,),
+    )
+    catalog = Catalog(binding_rules=[rule])
+    catalog.add(case, clock=clock, ids=ids, created_by="test")
+    return catalog
+
+
+def _two_engine_registry(
+    clock: FixedClock,
+    ids: SequentialIdFactory,
+    *,
+    primary: bool = True,
+    secondary_rate: tuple[int, int] = (0, 1_000_000),
+):
+    registry = build_stimulus_registry(clock=clock, ids=ids, include=("trex",) if primary else ())
+    registry.register(
+        approve(fx.secondary_trex(rate_pps=secondary_rate), clock=clock, ids=ids), site=None
+    )
+    return registry
+
+
+def _stateful_case(*, rate_pps: int = 20000, **kw: Any) -> CaseModel:
+    return _case(
+        id="tcs_fallbackCase",
+        requirements=[
+            _req(
+                id="req_stateful",
+                source_role="generator",
+                destination_role="traffic_sink",
+                require_inspection=True,
+                capabilities=["traffic.stateful"],
+                rate_pps=rate_pps,
+                duration_seconds=120,
+            )
+        ],
+        **kw,
+    )
 
 
 def test_needs_authoring_when_only_eligible_adapter_removed(make_resolver, clock, ids) -> None:
     """Acceptance 3: removing the only eligible adapter yields NEEDS_AUTHORING, no plan."""
     # br-precise-packet-craft has preferred=ostinato with no fallback.
     registry = build_stimulus_registry(
-        clock=clock, ids=ids, include=("trex-traffic", "atomic-red-team", "caldera")
+        clock=clock, ids=ids, include=("trex", "atomic-red-team", "caldera")
     )
     rev = fx.approved(fx.ips_topology())
     res = _resolve(make_resolver(registry=registry), "tcs_ipsMalformedHeader", rev)
     assert res.status is ResolutionStatus.NEEDS_AUTHORING
     assert res.plan is None
     unmet = res.unmet[0]
-    assert unmet.requirement_id == "req_malformed_header"
+    assert unmet.requirement_id == "req_header_variation"
     assert unmet.binding_rule == "br-precise-packet-craft"
     assert any(c.adapter == "ostinato" and c.code == "not_registered" for c in unmet.rejected)
 
 
 def test_fallback_used_and_recorded_when_preferred_removed(make_resolver, clock, ids) -> None:
     """Acceptance 3: removing a preferred engine with an approved fallback uses & records it."""
-    # br-replay-universal: preferred=trex-traffic, fallback=ostinato; the pcap case needs
-    # only the 'replay' capability, which ostinato also declares.
+    catalog = _fallback_catalog(_stateful_case(), clock, ids)
+    registry = _two_engine_registry(clock, ids, primary=False)
+    rev = fx.approved(fx.ips_topology())
+    res = _resolve(make_resolver(catalog=catalog, registry=registry), "tcs_fallbackCase", rev)
+    assert res.status is ResolutionStatus.RESOLVED
+    binding = res.plan.bindings[0]
+    assert binding.adapter.name == "trex-secondary"
+    assert binding.preferred == "trex"
+    assert binding.fallback_used is True
+    assert any(c.adapter == "trex" and c.code == "not_registered" for c in binding.rejected)
+    assert any("fell back" in r for r in binding.rationale)
+
+
+def test_shipped_rules_declare_no_fallback_so_a_missing_engine_needs_authoring(
+    make_resolver, clock, ids
+) -> None:
+    """No silent fallback: with TRex gone the pcap case is NEEDS_AUTHORING, even though
+    Ostinato is registered and approved (it does not accept a PCAP and is never substituted)."""
     registry = build_stimulus_registry(
         clock=clock, ids=ids, include=("ostinato", "atomic-red-team", "caldera")
     )
     rev = fx.approved(fx.ips_topology())
     res = _resolve(make_resolver(registry=registry), "tcs_ipsPcapReplay", rev)
-    assert res.status is ResolutionStatus.RESOLVED
-    binding = res.plan.bindings[0]
-    assert binding.adapter.name == "ostinato"
-    assert binding.preferred == "trex-traffic"
-    assert binding.fallback_used is True
-    assert any(c.adapter == "trex-traffic" and c.code == "not_registered" for c in binding.rejected)
-    assert any("fell back" in r for r in binding.rationale)
+    assert res.status is ResolutionStatus.NEEDS_AUTHORING
+    assert res.plan is None
+    assert res.unmet[0].requirement_id == "req_pcap_replay"
+    assert any(c.adapter == "trex" and c.code == "not_registered" for c in res.unmet[0].rejected)
 
 
 # --- Acceptance 4: a topology lacking the role or inspection path is rejected -----------
@@ -235,7 +309,7 @@ def test_missing_role_rejected(make_resolver) -> None:
     """Acceptance 4: a topology without the required role is rejected with the reason."""
     # The EDR discovery case needs an 'endpoint'; the IPS topology has none.
     rev = fx.approved(fx.ips_topology())
-    res = _resolve(make_resolver(), "tcs_edrDiscoveryT1082", rev)
+    res = _resolve(make_resolver(), "tcs_edrDiscovery", rev)
     assert res.status is ResolutionStatus.REJECTED
     assert res.plan is None
     rejection = next(r for r in res.rejections if r.code == "missing_role")
@@ -267,7 +341,7 @@ def test_override_outside_eligible_set_rejected(make_resolver, audit) -> None:
     rejection = res.rejections[0]
     assert rejection.code == "override_not_eligible"
     assert rejection.details["requested"] == "caldera"
-    assert rejection.details["eligible"] == ("ostinato", "trex-traffic")
+    assert rejection.details["eligible"] == ("trex",)
     events = audit.find(action="testcase.resolve")
     assert len(events) == 1
     assert events[0].details["rejections"] == ("override_not_eligible",)
@@ -291,18 +365,20 @@ def test_override_for_unknown_requirement_rejected(make_resolver, audit) -> None
     assert len(audit.find(action="testcase.resolve")) == 1
 
 
-def test_valid_override_recorded_in_plan(make_resolver) -> None:
+def test_valid_override_recorded_in_plan(make_resolver, clock, ids) -> None:
     """Acceptance 5: a valid override selects from the eligible set and is recorded."""
+    catalog = _fallback_catalog(_stateful_case(), clock, ids)
+    registry = _two_engine_registry(clock, ids)
     rev = fx.approved(fx.ips_topology())
     res = _resolve(
-        make_resolver(),
-        "tcs_ipsPcapReplay",
+        make_resolver(catalog=catalog, registry=registry),
+        "tcs_fallbackCase",
         rev,
-        overrides={"req_pcap_replay": "ostinato"},
+        overrides={"req_stateful": "trex-secondary"},
     )
     assert res.status is ResolutionStatus.RESOLVED
     binding = res.plan.bindings[0]
-    assert binding.adapter.name == "ostinato"
+    assert binding.adapter.name == "trex-secondary"
     assert binding.override_used is True
     assert res.plan.uses_override is True
     assert any("override" in r for r in binding.rationale)
@@ -335,7 +411,7 @@ def test_prohibited_safety_class_refused_by_policy(make_resolver, clock, ids) ->
                 source_role="generator",
                 destination_role="traffic_sink",
                 require_inspection=True,
-                capabilities=["stateful"],
+                capabilities=["traffic.stateful"],
             )
         ],
     )
@@ -406,7 +482,7 @@ def _replay_case(**kw: Any) -> CaseModel:
                 source_role="generator",
                 destination_role="traffic_sink",
                 require_inspection=True,
-                capabilities=["replay"],
+                capabilities=["pcap.replay"],
                 rate_pps=20000,
                 duration_seconds=120,
             )
@@ -415,26 +491,30 @@ def _replay_case(**kw: Any) -> CaseModel:
     )
 
 
-def test_variant_rate_below_preferred_range_falls_back(make_resolver, clock, ids) -> None:
+def test_variant_rate_outside_preferred_range_falls_back(make_resolver, clock, ids) -> None:
     """A variant rate outside the preferred adapter's range uses the recorded fallback."""
-    case = _replay_case(
+    case = _stateful_case(
+        rate_pps=500,
         variants=[
             {"id": "default", "title": "Default"},
-            {"id": "slow", "title": "Slow", "rate_pps": 500},
-        ]
+            {"id": "fast", "title": "Fast", "rate_pps": 20000},
+        ],
     )
-    catalog = _catalog_with(case, clock, ids)
+    # The preferred engine is the narrow-range secondary; real TRex is the fallback.
+    catalog = _fallback_catalog(case, clock, ids, preferred="trex-secondary", fallback="trex")
+    registry = _two_engine_registry(clock, ids, secondary_rate=(0, 1000))
     rev = fx.approved(fx.ips_topology())
-    base = _resolve(make_resolver(catalog=catalog), "tcs_replayVariants", rev)
-    assert base.plan.bindings[0].adapter.name == "trex-traffic"
-    res = _resolve(make_resolver(catalog=catalog), "tcs_replayVariants", rev, variant_id="slow")
+    resolver = make_resolver(catalog=catalog, registry=registry)
+    base = _resolve(resolver, "tcs_fallbackCase", rev)
+    assert base.plan.bindings[0].adapter.name == "trex-secondary"
+    res = _resolve(resolver, "tcs_fallbackCase", rev, variant_id="fast")
     assert res.status is ResolutionStatus.RESOLVED
     binding = res.plan.bindings[0]
-    assert binding.adapter.name == "ostinato"
+    assert binding.adapter.name == "trex"
     assert binding.fallback_used is True
-    assert binding.rate_ceiling_pps == 500
+    assert binding.rate_ceiling_pps == 20000
     assert any(
-        c.adapter == "trex-traffic" and c.code == "rate_unsupported" for c in binding.rejected
+        c.adapter == "trex-secondary" and c.code == "rate_unsupported" for c in binding.rejected
     )
 
 
@@ -454,8 +534,7 @@ def test_variant_rate_above_capacity_needs_authoring(make_resolver, clock, ids) 
     unmet = res.unmet[0]
     assert unmet.requirement_id == "req_replay"
     codes = {c.adapter: c.code for c in unmet.rejected}
-    assert codes["trex-traffic"] in {"rate_unsupported", "capacity_exceeded"}
-    assert codes["ostinato"] in {"rate_unsupported", "capacity_exceeded"}
+    assert codes["trex"] in {"rate_unsupported", "capacity_exceeded"}
 
 
 def test_variant_duration_above_adapter_range_needs_authoring(make_resolver, clock, ids) -> None:
@@ -518,7 +597,7 @@ def test_endpoint_target_not_range_owned_rejected(make_resolver) -> None:
             n.evolve(range_owned=False) if n.role is NodeRole.ENDPOINT else n for n in topo.nodes
         )
     )
-    res = _resolve(make_resolver(), "tcs_edrDiscoveryT1082", fx.approved(topo))
+    res = _resolve(make_resolver(), "tcs_edrDiscovery", fx.approved(topo))
     assert res.status is ResolutionStatus.REJECTED
     assert any(r.code == "target_not_range_owned" for r in res.rejections)
 
@@ -566,7 +645,7 @@ def test_registered_but_ineligible_candidate_is_rejected_with_reason(
                 source_role="generator",
                 destination_role="traffic_sink",
                 require_inspection=True,
-                capabilities=["packet_craft", "stateful"],
+                capabilities=["packet.craft", "traffic.stateful"],
             )
         ],
     )
@@ -642,7 +721,7 @@ def test_safety_subject_hash_equals_final_plan_hash(clock, ids, engine, case_id)
     """The hash the safety decision/approval binds to is exactly the final plan's hash."""
     resolver, spy = _spy_resolver(clock, ids, engine)
     tc = resolver._catalog.get(case_id).test_case
-    rev = fx.approved(fx.topology_for(tc.scenario_family, tc.control_class.value))
+    rev = fx.approved(fx.topology_for_case(tc))
     res = _resolve(resolver, case_id, rev)
     assert res.status is ResolutionStatus.RESOLVED
     assert len(spy.contexts) == 1

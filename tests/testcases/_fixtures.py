@@ -8,6 +8,7 @@ turns one into an approved :class:`TopologyRevision` through the real
 
 from __future__ import annotations
 
+from cyberrange.adapters import CapabilityManifest
 from cyberrange.domain import (
     DEFAULT_EPOCH,
     ControlClass,
@@ -21,6 +22,7 @@ from cyberrange.domain import (
     SequentialIdFactory,
     Topology,
 )
+from cyberrange.stimulus import trex_manifest
 from cyberrange.topology import (
     InMemoryRevisionStore,
     RevisionService,
@@ -287,7 +289,7 @@ def dbfw_topology() -> Topology:
         ),
         _vm(
             "db",
-            "database",
+            "traffic_sink",  # the stimulus adapters map generator traffic to the sink role
             "db",
             node_type="database",
             os="linux",
@@ -320,13 +322,41 @@ def dbfw_topology() -> Topology:
         {
             "id": "f1",
             "source_role": "generator",
-            "target_role": "database",
+            "target_role": "traffic_sink",
             "required_inspection": "dbfw",
         },
     )
     return Topology(
         name="Database firewall", tenant=TENANT, nodes=nodes, links=links, expected_flows=flows
     )
+
+
+def range_topology() -> Topology:
+    """generator -> inline IPS -> traffic sink, plus a range-owned endpoint on the lab
+    segment: serves the multi-tool bundle (traffic, crafted stream and endpoint action)."""
+    base = ips_topology()
+    lan = next(n for n in base.nodes if n.id == "lan")
+    lan = lan.evolve(ports=(*lan.ports, Port(id="d", type=PortType.DATA)))
+    col = next(n for n in base.nodes if n.id == "col")
+    col = col.evolve(
+        ports=(*col.ports, Port(id="e1", type=PortType.TELEMETRY)),
+    )
+    endpoint = _vm(
+        "ep",
+        "endpoint",
+        "endpoint",
+        node_type="endpoint",
+        os="windows",
+        range_owned=True,
+        ports=(Port(id="p0", type=PortType.DATA), Port(id="t", type=PortType.TELEMETRY)),
+    )
+    nodes = tuple(lan if n.id == "lan" else col if n.id == "col" else n for n in base.nodes)
+    links = (
+        *base.links,
+        Link(id="l7", type="l2_segment", endpoints=("lan:d", "ep:p0")),
+        Link(id="l8", type="l2_segment", plane="evidence", endpoints=("ep:t", "col:e1")),
+    )
+    return base.evolve(name="IPS and endpoint range", nodes=(*nodes, endpoint), links=links)
 
 
 def approved(topology: Topology, *, clock: FixedClock | None = None) -> TopologyRevision:
@@ -369,8 +399,33 @@ _FAMILY_TOPOLOGY = {
 }
 
 
-def topology_for(scenario_family: str, control_class: str | None = None) -> Topology:
-    """The matching shipped-style topology for a family (NGFW uses its own inline DUT)."""
+def topology_for(
+    scenario_family: str, control_class: str | None = None, *, roles: tuple[str, ...] = ()
+) -> Topology:
+    """The matching shipped-style topology for a family (NGFW uses its own inline DUT; a case
+    needing both a generator and an endpoint, i.e. a bundle, uses the combined range)."""
+    if "endpoint" in roles and "generator" in roles:
+        return range_topology()
     if control_class == "firewall_ngfw":
         return ngfw_topology()
     return _FAMILY_TOPOLOGY[scenario_family]()
+
+
+def topology_for_case(test_case) -> Topology:
+    """The matching shipped-style topology for one test case (by family, control class and
+    the logical roles its requirements need)."""
+    roles = tuple(r.value for r in test_case.required_roles)
+    return topology_for(test_case.scenario_family, test_case.control_class.value, roles=roles)
+
+
+def secondary_trex(*, name: str = "trex-secondary", rate_pps: tuple[int, int] = (0, 1_000_000)):
+    """A second adapter accepting the same input kinds as the real TRex, derived from the
+    real T11 TRex manifest with only its name (and optionally rate range) changed.
+
+    The four shipped tools accept disjoint input kinds, so a fallback ordering can only be
+    exercised with a second engine for the same kind; this is the real manifest, renamed,
+    never a hand-written stand-in. The shipped binding rules name no fallbacks.
+    """
+    base: CapabilityManifest = trex_manifest()
+    inputs = base.inputs.evolve(rate_pps=rate_pps)
+    return base.evolve(name=name, provider=name, inputs=inputs).sealed()

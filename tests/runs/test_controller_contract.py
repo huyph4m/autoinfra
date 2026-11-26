@@ -13,7 +13,7 @@ from cyberrange.runs import EndCondition, RunController, load_run_catalog
 
 from .conftest import OPERATOR, World
 
-CASE = "tcs_runIpsBaseline"
+CASE = "tcs_ipsBaselineHttp"
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def contexts(world: World, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, W
 def test_every_workload_context_carries_the_opaque_engine_control_reference(
     world: World, contexts: list
 ) -> None:
-    record = world.run("tcs_runBundleIpsEdr")
+    record = world.run("tcs_bundleIpsEdr")
     assert contexts
     for _, ctx in contexts:
         ref = ctx.credentials["engine_control"].ref
@@ -49,7 +49,7 @@ def test_every_workload_context_carries_the_opaque_engine_control_reference(
 
 
 def test_a_settling_call_is_issued_at_every_phase_end(world: World) -> None:
-    record = world.run("tcs_runBundleIpsEdr")
+    record = world.run("tcs_bundleIpsEdr")
     settles = [
         r
         for r in world.receipts(record, "stimulus.results.export")
@@ -78,7 +78,7 @@ def _final_exports(world: World, record):
 def test_stimulus_is_started_once_per_engine_at_the_start_of_the_stimulus_phase(
     world: World,
 ) -> None:
-    record = world.run("tcs_runBundleIpsEdr")
+    record = world.run("tcs_bundleIpsEdr")
     stimulus = record.phase(RunPhase.STIMULUS)
     starts = world.receipts(record, "stimulus.run.start")
     assert {r.started_at for r in starts} == {stimulus.started_at}

@@ -19,7 +19,7 @@ from cyberrange.runs import (
 from .conftest import World, approver
 
 
-def _draft(world: World, test_case: str = "tcs_runIpsBaseline"):
+def _draft(world: World, test_case: str = "tcs_ipsBaselineHttp"):
     return world.controller.request_run(world.request(world.plan(test_case)))
 
 
@@ -36,7 +36,7 @@ def test_a_run_without_approvals_cannot_start(world: World) -> None:
 
 
 def test_partial_approvals_do_not_approve_the_run(world: World) -> None:
-    record = _draft(world, "tcs_runEdrDiscovery")  # controlled validation: two roles
+    record = _draft(world, "tcs_edrDiscovery")  # controlled validation: two roles
     decision = world.controller.approval_decision(record.id)
     assert len(decision.required_approver_roles) >= 2
     first = decision.required_approver_roles[0]
@@ -85,7 +85,7 @@ def test_the_requester_cannot_approve_their_own_run(world: World) -> None:
 
 
 def test_an_approved_run_starts_and_the_manifest_carries_the_approvals(world: World) -> None:
-    approved = world.approved_run("tcs_runIpsBaseline")
+    approved = world.approved_run("tcs_ipsBaselineHttp")
     assert approved.state is RunState.APPROVED
     assert approved.approved_manifest_hash == approved.manifest.compute_hash()
     assert approved.manifest.approvals
@@ -99,7 +99,7 @@ def _tamper(world: World, run_id: str, **changes):
 
 
 def test_a_manifest_changed_after_approval_cannot_start(world: World) -> None:
-    approved = world.approved_run("tcs_runIpsBaseline")
+    approved = world.approved_run("tcs_ipsBaselineHttp")
     # Changing any pinned field voids the approvals and the signature; the old signature
     # is left in place by whoever tampered with the stored record.
     _tamper(world, approved.id, seed=99, approvals=())
@@ -111,7 +111,7 @@ def test_a_manifest_changed_after_approval_cannot_start(world: World) -> None:
 
 
 def test_an_unsigned_or_resigned_changed_manifest_cannot_start(world: World) -> None:
-    approved = world.approved_run("tcs_runIpsBaseline")
+    approved = world.approved_run("tcs_ipsBaselineHttp")
     _tamper(world, approved.id, seed=99, approvals=(), signature=None)
     with pytest.raises(ManifestIntegrityError) as unsigned:
         world.controller.start(approved.id)
@@ -129,7 +129,7 @@ def test_an_unsigned_or_resigned_changed_manifest_cannot_start(world: World) -> 
 
 
 def test_expired_approvals_block_the_start(world: World) -> None:
-    approved = world.approved_run("tcs_runIpsBaseline")
+    approved = world.approved_run("tcs_ipsBaselineHttp")
     world.clock.advance(2 * 86400)  # approvals live 24h in the default bundle
     with pytest.raises(RunNotApprovedError) as err:
         world.controller.start(approved.id)
@@ -138,7 +138,7 @@ def test_expired_approvals_block_the_start(world: World) -> None:
 
 
 def test_a_changed_policy_bundle_blocks_the_start(world: World) -> None:
-    approved = world.approved_run("tcs_runIpsBaseline")
+    approved = world.approved_run("tcs_ipsBaselineHttp")
     bundle = load_bundle(
         default_bundle_text().replace('version: "2026.11.0"', 'version: "2026.11.1"')
     )

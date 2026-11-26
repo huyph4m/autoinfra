@@ -24,7 +24,7 @@ EXPECTED_PATH = [
 
 
 def test_happy_path_goes_draft_to_closed_with_verified_package(world: World) -> None:
-    record = world.run("tcs_runIpsBaseline")
+    record = world.run("tcs_ipsBaselineHttp")
     assert record.state is RunState.CLOSED
     assert [t.to_state for t in record.history] == EXPECTED_PATH
     assert record.end_condition is None
@@ -36,7 +36,7 @@ def test_happy_path_goes_draft_to_closed_with_verified_package(world: World) -> 
 
 
 def test_every_adapter_call_and_artifact_carries_the_one_correlation_id(world: World) -> None:
-    record = world.run("tcs_runIpsBaseline")
+    record = world.run("tcs_ipsBaselineHttp")
     correlation = record.correlation_id
     receipts = [
         r
@@ -59,7 +59,7 @@ def test_every_adapter_call_and_artifact_carries_the_one_correlation_id(world: W
 
 
 def test_timeline_phases_run_in_order_and_are_all_executed(world: World) -> None:
-    record = world.run("tcs_runIpsBaseline")
+    record = world.run("tcs_ipsBaselineHttp")
     phases = [p.phase for p in sorted(record.phases, key=lambda p: p.phase.order)]
     assert phases == [
         RunPhase.HEALTH_CHECK,

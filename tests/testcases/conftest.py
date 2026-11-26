@@ -1,9 +1,9 @@
 """Shared fixtures for the test-case catalog and resolver tests (T12).
 
 The resolver always resolves against the capability manifests in the adapter registry,
-never against hard-coded tool names, so every fixture builds the registry from the real
-:class:`~cyberrange.adapters.CapabilityManifest` model via the T11 stand-in manifests in
-:mod:`cyberrange.testcases.fixtures`.
+never against hard-coded tool names, so every fixture builds the registry from the real T11
+manifests (trex, ostinato, atomic-red-team, caldera) via
+:mod:`cyberrange.testcases.fixtures`; there are no stand-in manifests.
 """
 
 from __future__ import annotations

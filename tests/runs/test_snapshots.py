@@ -19,7 +19,7 @@ from cyberrange.workflow import Checkpoint, InMemoryWorkflowStore, RangeRecord
 
 from .conftest import RESERVATION, TENANT, World, build_world
 
-CASE = "tcs_runEdrPersistence"  # T1547.001: a technique that requires a snapshot first
+CASE = "tcs_edrPersistence"  # T1547.001: a technique that requires a snapshot first
 RANGE = "rng_000001"
 CORRELATION = "cor_000050"
 
