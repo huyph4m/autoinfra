@@ -23,10 +23,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
 | T09 | Component catalog and topology templates | 3 | T04 | in_progress |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
-| T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | in_progress |
+| T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | merged |
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | merged |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
-| T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | pending |
+| T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T07 T11 T12 | in_progress |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
 | T16 | REST API | 5 | T02–T14 | pending |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
@@ -563,6 +563,13 @@ Scope:
   maps to the §9 behaviour: emergency stop + revoke runner identity + isolate source
   while retaining evidence; or pause/mark phase invalid; or flag drift.
 - Operator emergency stop at any point.
+- Driving the merged T11 stimulus adapters (see the `cyberrange.stimulus` package
+  docstring and `docs/reviews/T11.md`): plant the reserved topology's range-owned
+  `lab_data` nodes, tenant-scoped, via `plant_range_node`; put an opaque `secret://`
+  `engine_control` reference in every stimulus `WorkloadContext`; verify the Atomic Red Team
+  snapshot receipt against the T13 reset checkpoint (T11 only checks its format); issue a
+  settling call at each phase end; export ground truth before cleanup; expect
+  `engine_busy` on a mid-run configure.
 - T12 resolves against stand-in manifests in `testcases/fixtures.py`; once T11 is merged,
   resolve against the real T11 manifests and align or retire the stand-ins. Ship or build
   at least one multi-requirement test case so a bundled run is exercised (T12 review).
