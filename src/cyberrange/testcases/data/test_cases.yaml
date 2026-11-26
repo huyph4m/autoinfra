@@ -8,11 +8,12 @@
 # are the dotted manifest tags (traffic.stateful, packet.craft, attack.technique, ...), and
 # every profile, ATT&CK technique ID, adversary profile and planner named here is on the
 # corresponding adapter allowlist. tests/testcases/test_shipped_catalog.py pins that, so
-# content cannot drift from the adapters. The stimulus adapters map generator traffic only
-# to traffic_sink / inline_dut / endpoint destination roles, so the database-firewall cases
-# target the range-owned synthetic database through its traffic_sink role. Each case
-# resolves against a matching topology and runs end to end through the run controller
-# (tests/runs/test_catalog_runs.py), every declared variant included. Rates are sized so
+# content cannot drift from the adapters. The database-firewall cases send generator
+# traffic to the range-owned synthetic database (destination role database, behind the
+# database firewall, plan section 7); the traffic adapters declare that destination role.
+# Each case resolves against a matching topology and runs end to end through the run
+# controller (tests/runs/test_catalog_runs.py), every declared variant included, and
+# resolves and runs on an instantiated shipped template (tests/e2e/test_template_to_run.py). Rates are sized so
 # rate x duration x frame stays inside the adapters' volume budgets (TRex 10 GB, Ostinato
 # 1 GB); an over-budget load is refused by the adapter at configure time, not by the resolver.
 
@@ -482,7 +483,7 @@ test_cases:
       - id: req_dbfw_baseline
         input_kind: traffic_profile
         source_role: generator
-        destination_role: traffic_sink
+        destination_role: database
         protocol: tcp
         ports: [1433, 3306]
         require_inspection: true
@@ -517,7 +518,7 @@ test_cases:
       - id: req_dbfw_variation
         input_kind: crafted_stream
         source_role: generator
-        destination_role: traffic_sink
+        destination_role: database
         protocol: tcp
         ports: [1433]
         require_inspection: true
@@ -548,7 +549,7 @@ test_cases:
       - id: req_dbfw_volume
         input_kind: traffic_profile
         source_role: generator
-        destination_role: traffic_sink
+        destination_role: database
         protocol: tcp
         ports: [3306]
         require_inspection: true

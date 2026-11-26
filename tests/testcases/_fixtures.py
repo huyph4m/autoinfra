@@ -289,7 +289,7 @@ def dbfw_topology() -> Topology:
         ),
         _vm(
             "db",
-            "traffic_sink",  # the stimulus adapters map generator traffic to the sink role
+            "database",  # the traffic adapters declare the database destination role
             "db",
             node_type="database",
             os="linux",
@@ -322,7 +322,7 @@ def dbfw_topology() -> Topology:
         {
             "id": "f1",
             "source_role": "generator",
-            "target_role": "traffic_sink",
+            "target_role": "database",
             "required_inspection": "dbfw",
         },
     )

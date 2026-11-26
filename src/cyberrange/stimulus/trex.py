@@ -50,7 +50,13 @@ def trex_manifest() -> CapabilityManifest:
             "rate_pps": [0, 1_000_000],
             "duration_seconds": [1, 3600],
             "source_roles": ["generator"],
-            "destination_roles": ["traffic_sink", "inline_dut", "endpoint"],
+            "destination_roles": [
+                "traffic_sink",
+                "inline_dut",
+                "endpoint",
+                "application",
+                "database",
+            ],
         },
         safety_class="standard_training",
         safety_limits={
