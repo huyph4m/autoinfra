@@ -20,12 +20,26 @@ Public surface (import from ``cyberrange.compiler``):
   (placement); :func:`build_connectivity`, :func:`segment_specs`,
   :func:`allocation_requests`, :func:`unsupported_operations` (planning).
 
+Site-to-site (T23): ``external_enclave`` nodes and ``encrypted_site_to_site`` links compile to
+access-adapter steps (:mod:`cyberrange.compiler.access_wiring`); the approved route matrix
+comes from an injected :class:`RouteMatrixSource` (``TopologyCompiler(route_matrices=...)``),
+and without one the compile fails closed (``route_matrix_unavailable``). The pre-existing
+``unsupported_element`` rejection is gone: a site without the access adapter is rejected with
+``unsupported_operation`` instead.
+
 ``compile`` rejects, before any reservation, a plan that would ask a bound adapter for an
 operation its manifest does not declare (``unsupported_operation``, fail-closed): a
 container node or routed link on an ESXi site is caught at compile time, not at execution
 after side effects. :func:`unsupported_operations` is the pure check behind that.
 """
 
+from cyberrange.compiler.access_wiring import (
+    AccessAddressSpace,
+    AddressSpace,
+    MissingRouteMatrixSource,
+    RouteMatrixRequest,
+    RouteMatrixSource,
+)
 from cyberrange.compiler.compiler import CompileResult, TopologyCompiler
 from cyberrange.compiler.errors import CompilationError
 from cyberrange.compiler.model import (
@@ -52,14 +66,19 @@ from cyberrange.compiler.planner import (
 )
 
 __all__ = [
+    "AccessAddressSpace",
+    "AddressSpace",
     "AllowedPath",
     "CompilationError",
     "CompileResult",
     "ConnectivityMatrix",
     "ExecutionPlan",
+    "MissingRouteMatrixSource",
     "PlanStage",
     "PlanStep",
     "ProhibitedPath",
+    "RouteMatrixRequest",
+    "RouteMatrixSource",
     "SiteCandidate",
     "SitePlacement",
     "TeardownPlan",

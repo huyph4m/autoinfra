@@ -34,7 +34,7 @@ from cyberrange.inventory import Capacity, Inventory, Site, SiteAvailability
 
 def required_families(topology: Topology) -> frozenset[AdapterFamily]:
     """Adapter families the topology needs realised."""
-    families = {f for f in (node_family(n) for n in topology.nodes) if f is not None}
+    families = {node_family(n) for n in topology.nodes}
     if topology.links:
         families.add(AdapterFamily.NETWORK)
     return frozenset(families)
@@ -113,7 +113,15 @@ def _evaluate(
     elif pinned and site.name not in pinned:
         reasons.append(f"topology pins site {next(iter(pinned))!r}")
 
-    missing = sorted(f.value for f in required_families(topology) if f not in site.adapter_families)
+    # The access family is a preference, not a candidacy test: a site without it is still a
+    # candidate so that, if it is the only one, the T20 operation-support check rejects the
+    # plan with a precise ``unsupported_operation`` instead of a bare ``no_suitable_site``;
+    # ``select_site`` picks an access-capable site first whenever one is acceptable.
+    missing = sorted(
+        f.value
+        for f in required_families(topology)
+        if f not in site.adapter_families and f is not AdapterFamily.ACCESS
+    )
     if missing:
         reasons.append(f"site does not offer adapter families {missing}")
 
@@ -185,12 +193,21 @@ def select_site(
 
     candidates: list[SiteCandidate] = []
     chosen: tuple[str, list[WorkloadPlacement]] | None = None
+    chosen_offers_access = False
+    needs_access = AdapterFamily.ACCESS in required_families(topology)
     for site in inventory.sites:  # already sorted by name
         availability = availabilities[site.name]
         accepted, reasons, placements = _evaluate(site, topology, availability)
         candidates.append(SiteCandidate(site=site.name, accepted=accepted, reasons=reasons))
-        if accepted and chosen is None:
+        if not accepted:
+            continue
+        offers_access = AdapterFamily.ACCESS in site.adapter_families
+        if chosen is None:
             chosen = (site.name, placements)
+            chosen_offers_access = offers_access
+        elif needs_access and offers_access and not chosen_offers_access:
+            chosen = (site.name, placements)
+            chosen_offers_access = True
     if chosen is None:
         raise CompilationError(
             "no site satisfies the topology's constraints",
