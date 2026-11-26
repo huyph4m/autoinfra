@@ -21,7 +21,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T06 | Adapter framework and mock provider | 2 | T01 | merged |
 | T07 | Evidence store and scorecard | 2 | T01 | merged |
 | T08 | Access: user VPN and site-to-site | 2 | T01 | pending |
-| T09 | Component catalog and topology templates | 3 | T04 | in_progress |
+| T09 | Component catalog and topology templates | 3 | T04 | merged |
 | T10 | Topology compiler and execution plan | 3 | T04 T05 T06 | merged |
 | T11 | Stimulus adapters: TRex, Ostinato, Atomic Red Team, Caldera | 3 | T06 | merged |
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | merged |
@@ -33,6 +33,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
+| T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | in_progress |
 
 ---
 
@@ -806,3 +807,33 @@ Acceptance:
 1. Compiling a topology with a container node or routed link against an ESXi site with the T19 adapters registered fails with `unsupported_operation` before any reservation or allocation (inventory unchanged), naming the elements.
 2. The same topology compiles against a mock site whose adapters declare those operations.
 3. Every step, compensation, and teardown step in a successful plan is declared by its bound adapter's manifest (property test over the shipped templates once T09 lands, and over existing compiler fixtures now).
+
+---
+
+## T21 — Telemetry adapter for vCenter (ESXi) sites
+
+**Plan:** §4.4 telemetry family, §9 evidence path; amendment A1. Raised by the T09 review (`docs/reviews/T09.md`, integration finding 1).
+**Owns:** `src/cyberrange/providers/esxi/telemetry.py`, `src/cyberrange/providers/esxi/site.py`, `src/cyberrange/providers/esxi/manifests.py`, `src/cyberrange/providers/esxi/testing.py`, `src/cyberrange/providers/esxi/__init__.py`, `tests/providers/`, `docs/providers/esxi.md`
+**Depends:** T06, T19
+
+Every shipped template has an evidence-collector node, but `build_esxi_adapters` registers
+only compute and network adapters, so every template fails to compile on a vCenter site
+with `adapter_not_registered` (telemetry). On vCenter the collector itself is a VM cloned
+by the compute adapter; what is missing is the telemetry-family adapter that configures
+collection on it.
+
+Scope: an `esxi-telemetry` adapter implementing the T06 telemetry family
+(`telemetry.collector.attach/detach`, `source.configure/remove`, `collection.start/pause/stop`,
+`artifacts.export`) for vCenter sites. It binds to collector VMs and sources that the
+compute/network adapters created for the same reservation (ownership checked against the
+vSphere inventory, fail closed), and records collection configuration and artifact
+references as simulated, provider-neutral state — it never contacts a real collector or
+shells into a guest. `build_esxi_adapters` registers it alongside compute and network, with
+a sealed manifest. Document in `docs/providers/esxi.md` that real collector integration
+(syslog/flow/PCAP agents in the guest) is a later extension.
+
+Acceptance:
+1. The adapter passes the T06 conformance suite against the fake vSphere client.
+2. Every shipped T09 template compiles on the ESXi sample inventory using only `build_esxi_adapters` (no mock adapters registered), and still compiles on the mock site.
+3. Attaching to a collector VM of another reservation, an unowned VM, or a non-collector VM is refused and nothing changes.
+4. No credentials, guest commands, or raw collector configuration text appear in receipts, inventory rows, or audit details.
