@@ -258,14 +258,20 @@ class SiteRoutedBackend:
 
     def add(self, **fields: object) -> ProviderResource:
         site = fields.get("site")
+        reservation_id = fields.get("reservation_id")
         if site is None:
-            reservation_id = fields.get("reservation_id")
             if not isinstance(reservation_id, str):
                 raise DomainValidationError(
                     "a new row needs a site or a reservation to route it",
                     code="unroutable_resource",
                 )
             site = self._site_of(reservation_id)
+        elif isinstance(reservation_id, str) and self._site_of(reservation_id) != site:
+            # a caller-supplied site never overrides the reservation's own site
+            raise DomainValidationError(
+                "the row's site is not its reservation's site",
+                code="unroutable_resource",
+            )
         return self.for_site(str(site)).add(**fields)
 
     def replace(self, resource: ProviderResource) -> ProviderResource:

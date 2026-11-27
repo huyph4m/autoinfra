@@ -227,6 +227,36 @@ client.connect()  # verifies vCenter + VDS, fails closed
 site = build_esxi_adapters(client, clock=clock, ids=ids, audit=audit, approve=approve)
 ```
 
+### Through the API (T30)
+
+The API composition root (`cyberrange.api.create_app`) builds one composition per
+inventory site. An ESXi site uses `FakeVSphereClient` **unless** it is explicitly opted in
+to the real client; there is never a silent fallback either way:
+
+```python
+from cyberrange.api.settings import EsxiSiteSettings, Settings
+
+settings = Settings(
+    inventory_file="/etc/cyberrange/inventory.yaml",   # site entry has provider: esxi
+    esxi_sites={"lab-east": EsxiSiteSettings(client="pyvmomi", allow_real_vcenter=True)},
+)
+```
+
+The environment equivalent is `CYBERRANGE_ESXI_REAL_SITES=lab-east` (comma-separated). The
+`pyvmomi` extra must be installed and the credential variables above must be set. Startup
+refuses, with a stable code, an opt-in without `allow_real_vcenter`
+(`real_vcenter_not_opted_in`), an opt-in for a site that is not ESXi or not in the
+inventory (`not_an_esxi_site`, `unknown_esxi_site`), a credential that is not a `secret://`
+reference (`invalid_credential_reference`), unresolved credentials
+(`credential_unresolved`), and a vCenter without the named VDS (`vds_not_found`). The client
+connects during startup, so the API does not come up until vCenter answers.
+
+Inside a composition, simulated stimulus engines and planted range nodes live in an
+in-memory overlay (`cyberrange.adapters.backend.OverlayBackend`) that can never replace or
+remove a vCenter-backed row; several sites are merged by `SiteRoutedBackend`, which routes
+every new row to its reservation's own site. On ESXi sites the compiler also plans a
+`compute.vm.clone` of the approved `evidence-collector` image for each collector node (T31).
+
 The end-to-end live smoke test is owned by T18 and is gated behind an opt-in environment
 variable; it is the only path that mutates a real vCenter, and it cleans up every object it
 creates. For local development and the whole automated suite, build a `FakeVSphereClient`
