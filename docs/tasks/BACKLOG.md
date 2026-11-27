@@ -29,7 +29,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T04 T06 T07 T11 T12 T13 | merged |
 | T15 | POC charter, blueprints, bake-off | 5 | T03 T07 T08 T09 T10 T12 T13 T14 | merged |
 | T16 | REST API | 5 | T02–T14 | merged |
-| T17 | n8n-style visual topology designer (web) | 6 | T16 | in_progress |
+| T17 | n8n-style visual topology designer (web) | 6 | T16 | merged |
 | T18 | CLI, end-to-end scenarios, runbooks | 7 | T15 T16 T19 T30 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
