@@ -44,7 +44,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | merged |
 | T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | merged |
 | T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | merged |
-| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | pending |
+| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | in_progress |
 
 ---
 
