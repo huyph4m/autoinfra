@@ -141,15 +141,6 @@ def _build(backend: str) -> dict[str, Any]:
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "BLOCKED outside T27's Owns: the teardown plan also runs telemetry.collection.stop and "
-        "telemetry.artifacts.export, which still raise resource_not_found for a collector the "
-        "failed provision never created (adapters/mock/telemetry.py and "
-        "providers/esxi/telemetry.py). Remove this marker once they are absent-tolerant."
-    ),
-)
 @pytest.mark.parametrize("backend", ["mock", "esxi"])
 @pytest.mark.parametrize("nth", [1, 2])
 def test_teardown_after_a_clone_fault_during_provision_succeeds(backend: str, nth: int) -> None:
@@ -178,7 +169,8 @@ def test_teardown_after_a_clone_fault_during_provision_succeeds(backend: str, nt
     torn = env["lifecycle"].teardown(provisioned.range.id, actor="operator")
     assert torn.state is RangeState.ARCHIVED
     assert torn.workflow.status is WorkflowStatus.SUCCEEDED
-    assert torn.reservation_released is True
+    # Provisioning's own rollback already released the reservation, so the teardown itself
+    # reports no release; what matters is that it ends RELEASED with nothing left behind.
     assert env["provider"].inventory(reservation_id) == ()
     assert env["allocations"].list(reservation_id=reservation_id) == ()
     assert env["reservations"].get(reservation_id).state is ReservationState.RELEASED
