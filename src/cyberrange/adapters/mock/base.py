@@ -114,9 +114,18 @@ class MockAdapter(Adapter):
         return found
 
     def find(self, call: Call, kinds: Iterable[str]) -> ProviderResource | None:
+        """Like :meth:`resolve` but ``None`` when a name matches nothing. A ``resource_id``
+        of a kind this operation does not act on is rejected, never acted on."""
+        wanted = tuple(kinds)
         if call.resource is not None:
+            if call.resource.kind not in wanted:
+                raise AdapterRejectedError(
+                    "resource is not of a kind this operation acts on",
+                    code=ErrorCode.INVALID_PARAMETERS,
+                    details={"resource_id": call.resource.id, "kind": call.resource.kind},
+                )
             return call.resource
-        return self.mock.by_name(call.reservation_id, call.target, tuple(kinds))
+        return self.mock.by_name(call.reservation_id, call.target, wanted)
 
     def create(
         self,

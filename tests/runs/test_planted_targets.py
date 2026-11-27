@@ -100,6 +100,19 @@ def test_a_partially_provisioned_target_is_not_a_provisioned_target(tmp_path: Pa
     assert world.planted() == []
 
 
+def test_a_stopped_target_is_not_a_provisioned_target(tmp_path: Path) -> None:
+    """T28 item 3 (T26 nit 1): a VM the provider shows powered off is refused, nothing is
+    planted, and no mirror row claims a running state the provider does not have."""
+    world = build_world(tmp_path, unprovisioned=("sink",))
+    world.provider.add(
+        kind="vm", name="sink", reservation_id=RESERVATION, tenant=TENANT, running=False
+    )
+    record = world.run(CASE)
+    assert [f.code for f in record.failures if f.step == "provision"] == ["target_not_provisioned"]
+    assert record.engines == ()
+    assert world.planted() == []
+
+
 def test_a_same_named_row_of_another_tenant_listed_first_does_not_mask_the_target(
     tmp_path: Path,
 ) -> None:

@@ -67,6 +67,7 @@ from cyberrange.workflow.errors import WorkflowNotFoundError, WorkflowStateError
 from cyberrange.workflow.model import (
     Checkpoint,
     RangeRecord,
+    StepStatus,
     WorkflowRecord,
     WorkflowStatus,
 )
@@ -138,13 +139,25 @@ class ProvisionResult:
 
 @dataclass(frozen=True)
 class TeardownResult:
-    """What a teardown attempt produced."""
+    """What a teardown attempt produced.
+
+    ``reservation_released`` means "the reservation is not held after this teardown": it is
+    ``True`` whether this teardown released it, provisioning's rollback already had, or a
+    repeat request replays the outcome, and ``False`` only while it is still held.
+
+    ``already_absent`` lists the teardown steps (``"<operation>:<target>"``) whose receipt
+    reported nothing there to act on, and ``empty_evidence_exports`` the collectors whose
+    ``telemetry.artifacts.export`` found nothing collected, so an operator can tell an
+    empty evidence export from a clean one.
+    """
 
     range: RangeRecord
     workflow: WorkflowRecord
     state: RangeState
     reservation_released: bool
     reconciliation: ReconciliationReport
+    already_absent: tuple[str, ...] = ()
+    empty_evidence_exports: tuple[str, ...] = ()
 
 
 class RangeLifecycleService:
@@ -438,9 +451,18 @@ class RangeLifecycleService:
         record = self._bind_workflow(record, teardown=workflow.id)
         workflow = self._engine.run(workflow.id)
 
-        released = False
+        absent: tuple[str, ...] = ()
+        empty_exports: tuple[str, ...] = ()
         if workflow.status is WorkflowStatus.SUCCEEDED:
-            released = self._release_reservation(record, actor=actor, reason=reason)
+            self._release_reservation(record, actor=actor, reason=reason)
+            absent, empty_exports = self._absent_steps(record, workflow)
+            if empty_exports:
+                self._emit(
+                    record,
+                    "range.teardown.evidence_export_empty",
+                    AuditOutcome.SUCCESS,
+                    {"workflow": workflow.id, "collectors": list(empty_exports)},
+                )
             self._to(machine, record, RangeState.ARCHIVED, actor=actor, reason="torn down")
         else:
             self._emit(
@@ -459,8 +481,10 @@ class RangeLifecycleService:
             range=self._require_range(record.id),
             workflow=workflow,
             state=self._restore(record.id).state,
-            reservation_released=released,
+            reservation_released=self._reservation_not_held(record),
             reconciliation=reconciliation,
+            already_absent=absent,
+            empty_evidence_exports=empty_exports,
         )
 
     def _existing_teardown_result(self, record: RangeRecord) -> TeardownResult:
@@ -473,14 +497,45 @@ class RangeLifecycleService:
             )
         workflow = self._store.get_workflow(record.teardown_workflow_id)
         assert workflow is not None
-        reservation = self._reservations.get(record.reservation_id)
+        absent, empty_exports = (
+            self._absent_steps(record, workflow)
+            if workflow.status is WorkflowStatus.SUCCEEDED
+            else ((), ())
+        )
         return TeardownResult(
             range=record,
             workflow=workflow,
             state=self._restore(record.id).state,
-            reservation_released=reservation.state is not ReservationState.HELD,
+            reservation_released=self._reservation_not_held(record),
             reconciliation=self.reconcile(record.id),
+            already_absent=absent,
+            empty_evidence_exports=empty_exports,
         )
+
+    def _absent_steps(
+        self, record: RangeRecord, workflow: WorkflowRecord
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Teardown steps whose stored receipt says ``already_absent``, and which of them
+        were evidence exports. A receipt that cannot be found is simply not reported."""
+        adapters = self._resolve(self._plan_of(record))
+        absent: list[str] = []
+        exports: list[str] = []
+        for step in self._store.steps(workflow.id):
+            adapter = adapters.get(step.family)
+            if adapter is None or step.status is not StepStatus.SUCCEEDED:
+                continue
+            receipt = adapter.receipt_store.get(
+                adapter.name, record.reservation_id, step.idempotency_key
+            )
+            if receipt is None or receipt.outputs.get("already_absent") is not True:
+                continue
+            absent.append(f"{step.operation}:{step.target}")
+            if step.operation == "telemetry.artifacts.export" and step.target is not None:
+                exports.append(step.target)
+        return tuple(absent), tuple(exports)
+
+    def _reservation_not_held(self, record: RangeRecord) -> bool:
+        return self._reservations.get(record.reservation_id).state is not ReservationState.HELD
 
     # -- reconcile ------------------------------------------------------------------
 

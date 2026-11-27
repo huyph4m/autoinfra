@@ -284,5 +284,5 @@ def test_a_plan_for_another_topology_revision_is_refused(world: World) -> None:
     other_hash = "sha256:" + "8" * 64
     changed = plan.evolve(topology_revision=plan.topology_revision.evolve(content_hash=other_hash))
     with pytest.raises(RunPreconditionError) as err:
-        world.controller.request_run(world.request(changed))
+        world.controller.request_run(world.request(changed, topology_revision=world.topology))
     assert err.value.code == "topology_revision_mismatch"
