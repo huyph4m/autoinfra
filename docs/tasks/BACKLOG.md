@@ -38,7 +38,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | merged |
 | T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | merged |
 | T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | in_progress |
-| T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | in_progress |
+| T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
+| T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | in_progress |
 
 ---
 
@@ -941,8 +942,8 @@ Acceptance:
 ## T25 — Resolver: control-class, target-OS and volume compatibility
 
 **Plan:** §6.2 step 2 (filter by capability, placement, target OS, …, safety class), §7, §9. Raised by the T24 review (`docs/reviews/T24.md`, finding 1).
-**Owns:** `src/cyberrange/testcases/`, `tests/testcases/`, `tests/e2e/test_template_to_run.py`
-**Depends:** T12, T22, T24
+**Owns:** `src/cyberrange/testcases/`, `tests/testcases/`, `tests/e2e/test_template_to_run.py`, and (rework, after T26 merged) `tests/runs/`
+**Depends:** T12, T22, T24, T26
 
 The resolver never checks the test case's control class against the topology (IDS and NGFW
 cases resolve and score CLOSED/VALID on an IPS range — the wrong control is evaluated) or the
@@ -986,3 +987,28 @@ Acceptance:
 1. After teardown, no planted `range_node` rows remain for the reservation.
 2. A stimulus target that the lifecycle did not provision is refused before any engine starts.
 3. The template-to-run e2e uses a single provider and ends with an empty provider inventory.
+
+---
+
+## T27 — Absent-tolerant power-off; run-controller target hardening
+
+**Plan:** §4.3 step 6, §9 provider-timeout/teardown behaviour; invariant 3. Raised by the T23 and T26 reviews (`docs/reviews/T26.md`, teardown stall and nits 1–4).
+**Owns:** `src/cyberrange/adapters/mock/compute.py`, `src/cyberrange/providers/esxi/compute.py`, `tests/adapters/`, `tests/providers/`, `src/cyberrange/runs/controller.py`, `tests/runs/test_planted_targets.py`, `tests/e2e/test_teardown_after_failed_provision.py`
+**Depends:** T06, T19, T26
+
+1. A range whose provision failed cannot be torn down: `compute.workload.power_off` on a
+   VM that was never created (or is still partial) raises instead of reporting it absent,
+   so the teardown workflow stops. Make `power_off` in the mock and ESXi compute adapters
+   absent-tolerant and idempotent — a missing workload returns `already_absent`, a partial
+   one is powered off or reported as such — matching `delete`. Check
+   `telemetry.collection.stop` and `physical.pdu.power_off` for the same gap.
+2. Run-controller target hardening (T26 review nits 1–4): require a provisioned target row
+   to be running/present; validate the `planted_by` stamp type and treat malformed rows as
+   foreign; match targets by name *and* tenant across the whole inventory, not the first
+   name match; make planted-row removal run in a `finally` so an earlier cleanup failure
+   cannot strand rows.
+
+Acceptance:
+1. Provision with an injected clone fault, then teardown, ends SUCCEEDED/ARCHIVED with the reservation released, on the mock provider and the ESXi fake.
+2. Both compute adapters still pass the T06 conformance suite, and `power_off` on a missing or partial workload is covered by tests.
+3. Each hardening item has a test that fails without the fix.
