@@ -17,6 +17,7 @@ from pydantic import PositiveInt, StringConstraints
 
 from cyberrange.domain import (
     Clock,
+    ConflictError,
     ContentHash,
     DomainModel,
     IdFactory,
@@ -94,6 +95,12 @@ class ReportHistory:
             if report is None:
                 raise NotFoundError(
                     "report not found", code="report_not_found", details={"report_id": report_id}
+                )
+            if report.status is not ReportStatus.DRAFT:
+                raise ConflictError(
+                    "only a draft report can be released; a released version is immutable",
+                    code="report_not_draft",
+                    details={"report_id": report_id, "status": report.status.value},
                 )
             prior = self._latest_released(report.run_id)
             supersedes = prior.id if prior is not None else None
