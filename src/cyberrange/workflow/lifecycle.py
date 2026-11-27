@@ -42,11 +42,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
 
 from cyberrange.adapters import Adapter, AdapterRegistry, WorkloadContext
-from cyberrange.compiler import ExecutionPlan
+from cyberrange.compiler import ExecutionPlan, TeardownStage
 from cyberrange.domain import (
     RANGE_LIFECYCLE,
     AdapterFamily,
@@ -164,6 +164,7 @@ class RangeLifecycleService:
         readiness_gate: ReadinessGate | None = None,
         access_revoker: AccessRevoker | None = None,
         access_sweepers: Sequence[AccessSweeper] = (),
+        expiry_skew: timedelta = timedelta(seconds=5),
         context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
     ) -> None:
         self._store = store
@@ -177,6 +178,7 @@ class RangeLifecycleService:
         self._gate = readiness_gate if readiness_gate is not None else ReadinessGate()
         self._access = access_revoker
         self._sweepers = tuple(access_sweepers)
+        self._skew = expiry_skew
         self._ttl = context_ttl
 
     # -- provision ------------------------------------------------------------------
@@ -298,8 +300,22 @@ class RangeLifecycleService:
         actor = screen_actor(actor)
         reason = screen_reason(reason)
         self.sweep_access(actor=actor)
-        revoked = self._revoke_due_ranges(actor=actor, reason=reason)
+        # One clock read decides who is due; ``expiry_skew`` covers the instant
+        # ``ReservationService.expire_due`` reads next, so a reservation that crosses its
+        # expiry between the two reads is still revoked first (it is cut a moment early,
+        # the safe direction).
+        revoked = self._revoke_due_ranges(
+            self._clock.now() + self._skew, actor=actor, reason=reason
+        )
         expired = {r.id for r in self._reservations.expire_due(actor=actor)}
+        for record in self._store.list_ranges():
+            if record.reservation_id in expired and record.id not in revoked:
+                self._emit(
+                    record,
+                    "range.access.revoke_late",
+                    AuditOutcome.FAILURE,
+                    {"detail": "reservation expired before its access was revoked"},
+                )
         results: list[TeardownResult] = []
         for record in self._store.list_ranges():
             if record.reservation_id not in expired:
@@ -341,11 +357,10 @@ class RangeLifecycleService:
         self._emit_sweep(actor, swept, failures)
         return AccessSweepResult(swept=swept, failures=tuple(failures))
 
-    def _revoke_due_ranges(self, *, actor: str, reason: str) -> set[str]:
+    def _revoke_due_ranges(self, now: datetime, *, actor: str, reason: str) -> set[str]:
         """Revoke access for every live range whose reservation is held and past expiry,
         moving each to Teardown first. Returns the range IDs whose access is now revoked;
         raises after trying all of them if any revocation failed."""
-        now = self._clock.now()
         revoked: set[str] = set()
         failed: dict[str, str] = {}
         for record in self._store.list_ranges():
@@ -558,19 +573,67 @@ class RangeLifecycleService:
         return record
 
     def _revoke_access(self, record: RangeRecord, *, actor: str) -> None:
-        if self._access is None:
-            return
+        """Revoke ALL access of the range: the services' grants and tunnels (the injected
+        revoker) and the access resources the compiled plan created (its ``REVOKE_ACCESS``
+        teardown steps). Any failure raises, so the caller removes and expires nothing."""
         try:
-            revoked = self._access.revoke(
-                reservation_id=record.reservation_id,
-                correlation_id=record.correlation_id,
-                actor=actor,
+            revoked = (
+                list(
+                    self._access.revoke(
+                        reservation_id=record.reservation_id,
+                        correlation_id=record.correlation_id,
+                        actor=actor,
+                    )
+                )
+                if self._access is not None
+                else []
             )
+            steps = self._revoke_plan_access(record)
         except Exception as exc:
             code = exc.code if isinstance(exc, CyberRangeError) else type(exc).__name__
             self._emit(record, "range.access.revoke", AuditOutcome.FAILURE, {"error": code})
             raise
-        self._emit(record, "range.access.revoke", AuditOutcome.SUCCESS, {"revoked": list(revoked)})
+        self._emit(
+            record,
+            "range.access.revoke",
+            AuditOutcome.SUCCESS,
+            {"revoked": revoked, "plan_steps": steps},
+        )
+
+    def _revoke_plan_access(self, record: RangeRecord) -> int:
+        """Run the plan's ``REVOKE_ACCESS`` teardown steps (route withdraw, then tunnel
+        delete) ahead of the rest of the teardown. Each runs under its own idempotency key,
+        so the later full teardown replays the recorded receipt instead of repeating it, and
+        a retry after a failure resumes here. Returns how many steps ran."""
+        plan = self._plan_of(record)
+        steps = plan.teardown.steps_in_stage(TeardownStage.REVOKE_ACCESS)
+        if not steps:
+            return 0
+        adapters = self._resolve(plan)
+        for step in steps:
+            adapter = adapters[step.adapter.family]
+            context = self._context(record, adapter)
+            attempts = 0
+            while True:
+                attempts += 1
+                receipt = adapter.execute(context, step.request)
+                if receipt.ok:
+                    break
+                retryable = receipt.error is not None and receipt.error.retryable
+                if retryable and attempts < step.retry_max_attempts:
+                    self._clock.sleep(step.retry_backoff_seconds)
+                    continue
+                raise WorkflowStateError(
+                    f"access revocation step {step.id} ({step.operation}) failed; nothing "
+                    "was removed",
+                    code="access_revocation_failed",
+                    details={
+                        "step": step.id,
+                        "operation": step.operation,
+                        "error_code": receipt.error_code or "step_failed",
+                    },
+                )
+        return len(steps)
 
     def _emit_sweep(self, actor: str, swept: int, failures: Sequence[str]) -> None:
         self._audit.emit(

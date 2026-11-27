@@ -373,3 +373,79 @@ def test_matrix_context_is_what_the_adapter_validates_against(
     assert "10.20.0.0/20" in context.management_prefixes
     assert context.range_prefixes
     assert context.reservation_window == window()
+
+
+def test_registered_access_adapter_decides_placement(store_factory: StoreFactory) -> None:
+    """Both sites declare the family but only the later one has an adapter registered."""
+    inventory = inventory_of(
+        mock_site("a-site", adapter_families=ALL_FAMILIES),
+        mock_site("b-site", adapter_families=ALL_FAMILIES),
+    )
+    env = make_s2s_env(store_factory(), inventory=inventory, access_sites=("b-site",))
+    assert _compile(env).plan.site == "b-site"
+
+
+def test_address_space_includes_another_tenants_live_subnets(
+    store_factory: StoreFactory,
+) -> None:
+    from cyberrange.domain import QuotaRequest
+    from cyberrange.inventory import StaticQuotaLimits
+
+    big = QuotaRequest(vcpu=100, memory_mb=1_000_000, storage_gb=10_000, access_grants=5)
+    env = make_s2s_env(
+        store_factory(), quotas=StaticQuotaLimits({"tenant-a": big, "tenant-b": big})
+    )
+    mine = _compile(env)
+    theirs = env.compiler.compile(
+        approved(s2s_topology(tenant="tenant-b"), revision_id="rev_t23tb"),
+        window=window(),
+        actor="bob",
+    )
+    other = {a.value for a in theirs.allocations if a.plane and a.plane.value == "lab_data"}
+    own = {a.value for a in mine.allocations if a.plane and a.plane.value == "lab_data"}
+    assert other and own.isdisjoint(other)
+
+    scope = env.space.scope(mine.plan.reservation_id, s2s_topology(), client_pool="10.250.0.0/28")
+    assert other <= set(scope.tenant_prefixes["tenant-b"])
+    assert own <= set(scope.tenant_prefixes["tenant-a"])
+    assert set(scope.range_prefixes) == own, "another tenant's space is never in our range"
+    context = env.space.matrix_context_for(mine.plan.reservation_id)
+    assert other <= set(context.tenant_prefixes["tenant-b"])
+
+
+@pytest.mark.parametrize(
+    ("ports", "protocol"),
+    [((22,), "tcp"), ((443, 8443), "tcp"), ((443,), "udp")],
+)
+def test_matrix_protocol_and_ports_stay_inside_the_declared_egress(
+    store_factory: StoreFactory, ports: tuple[int, ...], protocol: str
+) -> None:
+    from cyberrange.access import RouteEntry
+    from cyberrange.domain import TransportProtocol
+
+    def widened(request: RouteMatrixRequest) -> RouteMatrix:
+        inside = next(ipaddress.ip_network(request.range_prefixes[0]).subnets(new_prefix=28))
+        entry = RouteEntry(
+            source_prefix="198.51.100.0/28",
+            destination_prefix=str(inside),
+            protocol=TransportProtocol(protocol),
+            ports=ports,
+            bandwidth_mbps=10,
+            rate_limit_pps=1000,
+        )
+        return matrix_from_request(request, entries=(entry,))
+
+    env = make_s2s_env(store_factory(), source=FunctionSource(widened))
+    with pytest.raises(CompilationError) as err:
+        _compile(env)
+    assert err.value.code == "route_matrix_outside_declaration"
+    assert err.value.details["entries"][0]["protocol"] == protocol
+    assert _nothing_held(env)
+
+
+def test_only_link_routes_declare_no_protocol_or_ports(store_factory: StoreFactory) -> None:
+    """With no egress allowance covering the remote prefix there is nothing further to
+    bound the matrix by; the matrix validation alone applies."""
+    env = make_s2s_env(store_factory())
+    plan = _compile(env, s2s_topology(egress=False)).plan
+    assert [s for s in plan.steps if s.operation == "access.tunnel.create"]

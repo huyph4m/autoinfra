@@ -194,7 +194,16 @@ class TopologyCompiler:
         exclude_id = existing.id if existing is not None else None
         availabilities = self._availabilities(window, exclude_id)
         try:
-            site_placement = placement_mod.select_site(topology, self._inventory, availabilities)
+            site_placement = placement_mod.select_site(
+                topology,
+                self._inventory,
+                availabilities,
+                access_sites=frozenset(
+                    s.name
+                    for s in self._inventory.sites
+                    if self._registry.find(family=AdapterFamily.ACCESS, site=s.name)
+                ),
+            )
         except CompilationError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise

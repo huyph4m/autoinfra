@@ -251,3 +251,52 @@ def test_a_failing_sweeper_is_audited_and_does_not_block_expiry(backend: Backend
     results = world.lifecycle.expire_due(actor="system")
     assert [r.state for r in results] == [RangeState.ARCHIVED], "teardown still revoked access"
     assert stack.access.active_grants(plan.reservation_id) == ()
+
+
+# -- the clock between the revocation pass and the expiry -------------------------------
+
+
+def _crossing_expiry(world: World, seconds: float) -> None:
+    """Make the reservation cross its expiry between the lifecycle's clock read and the
+    reservation service's: the clock steps ``seconds`` when ``expire_due`` is called."""
+    real = world.reservations.expire_due
+
+    def stepped(**kwargs):  # type: ignore[no-untyped-def]
+        world.clock.advance(seconds)
+        return real(**kwargs)
+
+    world.reservations.expire_due = stepped  # type: ignore[method-assign]
+
+
+def test_a_reservation_crossing_expiry_between_clock_reads_is_still_revoked_first(
+    backend: Backend,
+) -> None:
+    stack = new_stack()
+    world = _world(backend, stack)
+    plan, _, _, tunnel_id = _provisioned(world, stack)
+    world.clock.set(BASE + timedelta(hours=4) - timedelta(seconds=2))  # not yet due
+    _crossing_expiry(world, 3)  # due by the time the reservation service looks
+
+    results = world.lifecycle.expire_due(actor="system")
+
+    assert [r.state for r in results] == [RangeState.ARCHIVED]
+    actions = _audit_actions(world)
+    assert actions.index("range.access.revoke") < actions.index("reservation.expire")
+    assert "range.access.revoke_late" not in actions
+    assert stack.s2s.get_tunnel(tunnel_id).state is TunnelState.CLOSED
+    assert world.reservations.get(plan.reservation_id).state is ReservationState.EXPIRED
+
+
+def test_without_the_skew_the_crossing_is_detected_and_audited(backend: Backend) -> None:
+    """Control: with no skew the race is real, and the lifecycle at least reports it."""
+    stack = new_stack()
+    world = backend.world(expiry_skew=timedelta(0), **stack.lifecycle_kwargs())
+    stack.bind(world)
+    _provisioned(world, stack)
+    world.clock.set(BASE + timedelta(hours=4) - timedelta(seconds=2))
+    _crossing_expiry(world, 3)
+
+    world.lifecycle.expire_due(actor="system")
+
+    late = [e for e in world.audit.events if e.action == "range.access.revoke_late"]
+    assert late and late[0].outcome.value == "failure"

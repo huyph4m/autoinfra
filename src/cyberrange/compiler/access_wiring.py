@@ -39,7 +39,7 @@ from cyberrange.access import (
 )
 from cyberrange.adapters import WorkloadContext
 from cyberrange.compiler.errors import CompilationError
-from cyberrange.domain import Link, Node, Plane, TimeWindow, Topology
+from cyberrange.domain import Link, Node, Plane, TimeWindow, Topology, TransportProtocol
 from cyberrange.inventory import (
     AllocationKind,
     AllocationService,
@@ -245,17 +245,17 @@ class AccessAddressSpace:
 # -- compile-time resolution --------------------------------------------------------
 
 
+def _egress_rules(topology: Topology, enclave: Node, peer: Node) -> list[Any]:
+    return [r for r in topology.egress.allow if r.source_node in {enclave.id, peer.id}]
+
+
 def declared_remote_prefixes(
     topology: Topology, link: Link, enclave: Node, peer: Node
 ) -> list[str]:
     """Remote prefixes the approved topology declares for ``link``: the link's routes and
     the egress allowances sourced at the enclave or its range-side peer."""
     declared = [str(r.destination) for r in link.routes]
-    declared += [
-        str(rule.destination)
-        for rule in topology.egress.allow
-        if rule.source_node in {enclave.id, peer.id}
-    ]
+    declared += [str(rule.destination) for rule in _egress_rules(topology, enclave, peer)]
     return sorted({_canon(p) for p in declared})
 
 
@@ -301,7 +301,56 @@ def resolve_route_matrix(
             source_revision_id=revision_id,
             details={**details, "prefixes": outside, "declared": [str(d) for d in declared]},
         )
+    undeclared = undeclared_flows(
+        matrix, _egress_rules(request.topology, request.enclave, request.peer)
+    )
+    if undeclared:
+        raise CompilationError(
+            f"the route matrix for link {request.link.id!r} carries protocols or ports the "
+            "approved egress allowances do not declare",
+            code="route_matrix_outside_declaration",
+            source_revision_id=revision_id,
+            details={**details, "entries": undeclared},
+        )
     return matrix
+
+
+def undeclared_flows(matrix: RouteMatrix, rules: Sequence[Any]) -> list[dict[str, Any]]:
+    """Matrix entries whose protocol or ports are wider than the egress allowances that
+    cover their remote prefix.
+
+    Mapping (the direction is ambiguous - an egress rule is range-to-remote while a matrix
+    entry is remote-to-range - so this fails closed): an entry is bounded by every egress
+    rule, sourced at the enclave or its range-side peer, whose destination contains the
+    entry's remote (source) prefix. If any such rule exists the entry must fit inside one of
+    them: the same protocol (or a rule for ``any``) and every port inside the rule's ports
+    (a rule without ports declares none narrower). With no covering rule - the remote
+    prefix is declared only by the link's own routes - nothing further is declared and the
+    matrix validation alone applies."""
+    out: list[dict[str, Any]] = []
+    for entry in matrix.entries:
+        src = ipaddress.ip_network(entry.source_prefix)
+        covering = [
+            r
+            for r in rules
+            if src.version == r.destination.version and src.subnet_of(r.destination)
+        ]
+        if not covering:
+            continue
+        fits = any(
+            r.protocol in (entry.protocol, TransportProtocol.ANY)
+            and (not r.ports or set(entry.ports) <= set(r.ports))
+            for r in covering
+        )
+        if not fits:
+            out.append(
+                {
+                    "source_prefix": entry.source_prefix,
+                    "protocol": entry.protocol.value,
+                    "ports": list(entry.ports),
+                }
+            )
+    return out
 
 
 __all__ = [

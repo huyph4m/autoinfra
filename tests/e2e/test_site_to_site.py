@@ -516,3 +516,103 @@ def test_poc_without_a_matrix_source_does_not_compile(poc: Poc) -> None:
     assert err.value.code == "route_matrix_unavailable"
     assert poc.reservations.list(state=ReservationState.HELD) == ()
     assert poc.allocations.list() == ()
+
+
+# -- the plan-created tunnel alone (no hand-made service tunnel) ----------------------
+
+
+def _provision_plan_tunnel_only(poc: Poc) -> tuple[Any, Any]:
+    compiled = poc.compiler.compile(approved_revision(poc_topology()), window=WINDOW, actor="alice")
+    provisioned = poc.lifecycle.provision(compiled.plan, actor="operator")
+    assert provisioned.state is RangeState.ACTIVE
+    kinds = {r.kind for r in poc.provider.inventory(compiled.plan.reservation_id)}
+    assert {"tunnel", "route"} <= kinds
+    return compiled.plan, provisioned.range
+
+
+def _access_kinds(poc: Poc, reservation_id: str) -> set[str]:
+    return {r.kind for r in poc.provider.inventory(reservation_id)} & {"tunnel", "route"}
+
+
+def test_teardown_withdraws_the_plan_tunnel_before_any_removal(poc: Poc) -> None:
+    plan, rng = _provision_plan_tunnel_only(poc)
+    before = len(poc.provider.calls)
+
+    torn = poc.lifecycle.teardown(rng.id, actor="operator")
+
+    assert torn.state is RangeState.ARCHIVED
+    ops = [c.operation for c in poc.provider.calls[before:]]
+    first_removal = min(
+        i for i, o in enumerate(ops) if _is_removal(o) and not o.startswith("access.")
+    )
+    assert ops.index("access.route.withdraw") < ops.index("access.tunnel.delete") < first_removal
+    assert poc.provider.inventory(plan.reservation_id) == ()
+    assert poc.allocations.list(reservation_id=plan.reservation_id) == ()
+
+
+def test_expiry_withdraws_the_plan_tunnel_before_the_reservation_expires(
+    poc: Poc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, _ = _provision_plan_tunnel_only(poc)
+    seen: list[tuple[set[str], int]] = []
+    real = poc.reservations.expire_due
+
+    def spy(**kwargs: Any):  # type: ignore[no-untyped-def]
+        seen.append(
+            (
+                _access_kinds(poc, plan.reservation_id),
+                len(poc.allocations.list(reservation_id=plan.reservation_id)),
+            )
+        )
+        return real(**kwargs)
+
+    monkeypatch.setattr(poc.reservations, "expire_due", spy)
+    poc.clock.set(BASE + timedelta(hours=5))
+
+    results = poc.lifecycle.expire_due(actor="system")
+
+    assert [r.state for r in results] == [RangeState.ARCHIVED]
+    (kinds, allocations) = seen[0]
+    assert kinds == set(), "no tunnel or route exists when the addresses are freed"
+    assert allocations > 0, "the addresses were still held when access was withdrawn"
+    assert poc.provider.inventory(plan.reservation_id) == ()
+    assert poc.reservations.get(plan.reservation_id).state is ReservationState.EXPIRED
+
+
+@pytest.mark.parametrize("path", ["teardown", "expiry"])
+def test_a_failing_plan_tunnel_delete_blocks_everything_and_retries(poc: Poc, path: str) -> None:
+    from cyberrange.adapters.mock import FaultMode
+    from cyberrange.workflow import WorkflowStateError
+
+    plan, rng = _provision_plan_tunnel_only(poc)
+    poc.provider.faults.inject(
+        FaultMode.FAIL,
+        operation="access.tunnel.delete",
+        times=99,
+        reservation_id=plan.reservation_id,
+    )
+    snapshot = poc.provider.snapshot()
+    poc.clock.set(BASE + timedelta(hours=5))
+
+    def run() -> Any:
+        if path == "teardown":
+            return poc.lifecycle.teardown(rng.id, actor="operator")
+        return poc.lifecycle.expire_due(actor="system")
+
+    with pytest.raises(WorkflowStateError) as err:
+        run()
+
+    assert err.value.code == "access_revocation_failed"
+    assert poc.lifecycle.range_state(rng.id) is RangeState.TEARDOWN
+    assert poc.reservations.get(plan.reservation_id).state is ReservationState.HELD
+    assert poc.allocations.list(reservation_id=plan.reservation_id), "addresses still held"
+    removed = [r for r in snapshot.values() if r.id not in poc.provider.snapshot()]
+    assert {r.kind for r in removed} <= {"route"}, "only the withdrawn route went; no workload"
+    assert "tunnel" in {r.kind for r in poc.provider.inventory(plan.reservation_id)}
+
+    poc.provider.faults.clear()
+    result = run()
+    done = result if path == "teardown" else result[0]
+    assert done.state is RangeState.ARCHIVED
+    assert poc.provider.inventory(plan.reservation_id) == ()
+    assert poc.allocations.list(reservation_id=plan.reservation_id) == ()

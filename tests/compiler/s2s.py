@@ -7,6 +7,7 @@ import ipaddress
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from cyberrange.access import (
     AccessPolicy,
@@ -58,6 +59,7 @@ TENANT = "tenant-a"
 
 def s2s_topology(
     *,
+    tenant: str = TENANT,
     link_routes: tuple[dict[str, str], ...] = ({"destination": "198.51.100.0/24"},),
     egress: bool = True,
 ) -> Topology:
@@ -119,7 +121,7 @@ def s2s_topology(
                 }
             ]
         }
-    return Topology(name="poc", tenant=TENANT, nodes=nodes, links=links, **data)  # type: ignore[arg-type]
+    return Topology(name="poc", tenant=tenant, nodes=nodes, links=links, **data)  # type: ignore[arg-type]
 
 
 def matrix_from_request(request: RouteMatrixRequest, **changes: object) -> RouteMatrix:
@@ -182,6 +184,7 @@ def make_s2s_env(
     access_sites: tuple[str, ...] = ("lab-1",),
     source: RouteMatrixSource | None = None,
     policy: AccessPolicy | None = None,
+    quotas: Any = None,
 ) -> S2SEnv:
     """Compiler env whose ``access_sites`` have the T08 simulated access adapter registered
     on the same mock provider as the four mock families."""
@@ -197,7 +200,7 @@ def make_s2s_env(
         clock=clock,
         ids=ids,
         audit=audit,
-        quotas=QUOTAS,
+        quotas=quotas if quotas is not None else QUOTAS,
         approvals=NoApprovalRequired(),
     )
     allocations = AllocationService(

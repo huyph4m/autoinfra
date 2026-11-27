@@ -183,8 +183,12 @@ def select_site(
     topology: Topology,
     inventory: Inventory,
     availabilities: Mapping[str, SiteAvailability],
+    access_sites: frozenset[str] | None = None,
 ) -> SitePlacement:
     """Choose a site deterministically, recording why each candidate was accepted or not.
+
+    A topology that needs the access family prefers an acceptable site that declares it and
+    (when ``access_sites`` is given) has an access adapter registered.
 
     Raises :class:`~cyberrange.compiler.errors.CompilationError` (``no_suitable_site``)
     when no site qualifies.
@@ -201,7 +205,13 @@ def select_site(
         candidates.append(SiteCandidate(site=site.name, accepted=accepted, reasons=reasons))
         if not accepted:
             continue
-        offers_access = AdapterFamily.ACCESS in site.adapter_families
+        # ``access_sites`` are the sites where an access adapter is actually registered;
+        # without it the declared family is all placement can go on.
+        offers_access = (
+            site.name in access_sites
+            if access_sites is not None
+            else AdapterFamily.ACCESS in site.adapter_families
+        ) and AdapterFamily.ACCESS in site.adapter_families
         if chosen is None:
             chosen = (site.name, placements)
             chosen_offers_access = offers_access
