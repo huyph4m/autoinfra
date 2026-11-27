@@ -20,6 +20,7 @@ from cyberrange.adapters.testing import SITE, approve
 from cyberrange.audit import InMemoryAuditStore
 from cyberrange.domain import (
     DEFAULT_EPOCH,
+    ControlClass,
     FixedClock,
     Principal,
     Role,
@@ -68,6 +69,9 @@ class World:
     approvals: ApprovalService
     resolver: StimulusResolver
     topology: object
+    """The default (inline IPS) range; ``topology_for`` picks the range for another case."""
+    revisions: dict
+    """Approved range revisions by control class value (same node ids, different control)."""
     artifacts: InMemoryArtifactStore
     store: RunStore
     probe: SimulatedRangeProbe
@@ -101,11 +105,16 @@ class World:
             if operation is None or r.operation == operation
         ]
 
+    def topology_for(self, test_case_id: str) -> object:
+        """The approved range whose control node matches the test case's control class."""
+        case = self.resolver._catalog.get(test_case_id).test_case
+        return self.revisions[case.control_class.value]
+
     def plan(self, test_case_id: str, variant_id: str | None = None) -> StimulusPlan:
         resolution = self.resolver.resolve(
             ResolveRequest(
                 test_case_id=test_case_id,
-                topology_revision=self.topology,
+                topology_revision=self.topology_for(test_case_id),
                 site=SITE,
                 variant_id=variant_id,
             )
@@ -117,7 +126,14 @@ class World:
             "idempotency_key": key,
             "requested_by": REQUESTER,
             "plan": plan,
-            "topology_revision": self.topology,
+            "topology_revision": next(
+                (
+                    r
+                    for r in self.revisions.values()
+                    if r.content_hash == plan.topology_revision.content_hash
+                ),
+                self.topology,
+            ),
             "reservation_id": RESERVATION,
             "site": SITE,
             "seed": 7,
@@ -187,7 +203,8 @@ def build_world(
         policy.bundle, InMemoryApprovalStore(), clock=clock, ids=ids, audit=audit
     )
     catalog = load_run_catalog(clock=clock, ids=ids)
-    topology = fx.approved(fx.range_topology())
+    revisions = {c.value: fx.approved(fx.range_topology(c)) for c in ControlClass}
+    topology = revisions[ControlClass.IPS.value]
     provision_workloads(provider, topology, RESERVATION, skip=unprovisioned)
     resolver = StimulusResolver(
         catalog=catalog,
@@ -243,6 +260,7 @@ def build_world(
         approvals=approvals,
         resolver=resolver,
         topology=topology,
+        revisions=revisions,
         artifacts=artifacts,
         store=run_store,
         probe=probe,
