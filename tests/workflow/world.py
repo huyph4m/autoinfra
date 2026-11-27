@@ -169,11 +169,16 @@ def build_world(
     inventory_store: InventoryStore,
     *,
     inventory: Inventory | None = None,
+    clock: FixedClock | None = None,
+    ids: SequentialIdFactory | None = None,
+    audit: RecordingAuditSink | None = None,
     **lifecycle_kwargs: Any,
 ) -> World:
-    clock = FixedClock()
-    ids = SequentialIdFactory()
-    audit = RecordingAuditSink()
+    """Wire a world. ``clock``/``ids``/``audit`` may be supplied so services built outside
+    (the access services of T08) share the world's time, IDs and audit trail."""
+    clock = clock if clock is not None else FixedClock()
+    ids = ids if ids is not None else SequentialIdFactory()
+    audit = audit if audit is not None else RecordingAuditSink()
     inventory = inventory if inventory is not None else inventory_of(mock_site("lab-1"))
 
     registry = AdapterRegistry(clock=clock, ids=ids, audit=audit)

@@ -56,6 +56,7 @@ def snap(tmp_path: Path) -> SnapWorld:
     holder: list = []
     world = build_world(
         tmp_path,
+        unprovisioned=("ep",),  # the lifecycle's compute adapter clones it below
         workflow_store=workflow,
         snapshot_stores=(receipts,),
         snapshot_inventory=lambda reservation: holder[0].inventory(reservation),

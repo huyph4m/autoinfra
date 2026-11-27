@@ -33,6 +33,15 @@ Notes for consumers (T13, T16):
   VM-delete do), and a per-family ``lifecycle.cleanup`` sweep runs last. ``network.segment.delete``
   still depends on every workload/device removal that was bound to it, so by the time it runs
   no referrer remains (T06's "segment delete refused while ports bound").
+* **Site-to-site tunnels (T23).** An ``external_enclave`` node and an
+  ``encrypted_site_to_site`` link are realised by the access adapter (``access.tunnel.create``
+  with the approved route matrix, then ``access.route.assign`` per exact prefix; compensations
+  ``access.tunnel.delete`` / ``access.route.withdraw``, which also form the teardown's
+  ``REVOKE_ACCESS`` stage, ahead of every removal). The matrix comes from an injected
+  :class:`~cyberrange.compiler.access_wiring.RouteMatrixSource` (the domain model cannot carry
+  it); without one the compile fails closed with ``route_matrix_unavailable``. A site with no
+  registered access adapter leaves the family unbound and the compile is rejected before any
+  reservation with ``unsupported_operation`` (T20).
 * **Access gateways and jump hosts are realised as plain compute VMs.** The MVP realises only
   the four mock families (compute, network, physical-lab, telemetry; amendment A1). An
   ``access_gateway``/``jump_host``/``traffic_source`` node is cloned as a VM; the per-range VPN
@@ -45,14 +54,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from cyberrange.access import AccessPolicy, RouteMatrix
 from cyberrange.adapters import AdapterRegistry, RegisteredAdapter
 from cyberrange.compiler import placement as placement_mod
 from cyberrange.compiler import planner
+from cyberrange.compiler.access_wiring import (
+    AccessAddressSpace,
+    MissingRouteMatrixSource,
+    RouteMatrixRequest,
+    RouteMatrixSource,
+    resolve_route_matrix,
+)
 from cyberrange.compiler.errors import CompilationError
 from cyberrange.compiler.model import ConnectivityMatrix, ExecutionPlan, TeardownPlan
 from cyberrange.compiler.realize import (
-    UNSUPPORTED_LINK_TYPES,
-    UNSUPPORTED_NODE_TYPES,
+    TUNNEL_LINK_TYPES,
     device_kind,
     device_of,
     is_physical,
@@ -116,7 +132,16 @@ class TopologyCompiler:
         clock: Clock,
         ids: IdFactory,
         audit: AuditSink,
+        route_matrices: RouteMatrixSource | None = None,
+        access_policy: AccessPolicy | None = None,
     ) -> None:
+        self._route_matrices: RouteMatrixSource = (
+            route_matrices if route_matrices is not None else MissingRouteMatrixSource()
+        )
+        self._access_policy = access_policy or AccessPolicy()
+        self._address_space = AccessAddressSpace(
+            inventory=inventory, allocations=allocations, reservations=reservations
+        )
         self._inventory = inventory
         self._reservations = reservations
         self._allocations = allocations
@@ -169,7 +194,16 @@ class TopologyCompiler:
         exclude_id = existing.id if existing is not None else None
         availabilities = self._availabilities(window, exclude_id)
         try:
-            site_placement = placement_mod.select_site(topology, self._inventory, availabilities)
+            site_placement = placement_mod.select_site(
+                topology,
+                self._inventory,
+                availabilities,
+                access_sites=frozenset(
+                    s.name
+                    for s in self._inventory.sites
+                    if self._registry.find(family=AdapterFamily.ACCESS, site=s.name)
+                ),
+            )
         except CompilationError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise
@@ -211,6 +245,7 @@ class TopologyCompiler:
                 reservation_id, planner.allocation_requests(topology), actor=actor
             )
             live_allocations = self._allocations.list(reservation_id=reservation_id)
+            matrices = self._resolve_matrices(revision, topology, site, reservation, window)
             steps, teardown, connectivity, adapters = planner.build_program(
                 topology,
                 site,
@@ -219,6 +254,7 @@ class TopologyCompiler:
                 live_allocations,
                 revision_hash=revision.content_hash,
                 reservation_id=reservation_id,
+                matrices=matrices,
             )
             plan = ExecutionPlan(
                 id=self._ids.new_id(IdPrefix.EXECUTION_PLAN),
@@ -330,19 +366,6 @@ class TopologyCompiler:
                 source_revision_id=revision.id,
                 details={"status": revision.status.value, "diagnostics": diagnostics},
             )
-        topology = revision.topology
-        bad_nodes = sorted(n.id for n in topology.nodes if n.type in UNSUPPORTED_NODE_TYPES)
-        bad_links = sorted(
-            link.id for link in topology.links if link.type in UNSUPPORTED_LINK_TYPES
-        )
-        if bad_nodes or bad_links:
-            raise CompilationError(
-                "the topology uses elements the mock-provider MVP compiler cannot realise "
-                "(external enclaves / site-to-site tunnels need the access adapter, T08/T12)",
-                code="unsupported_element",
-                source_revision_id=revision.id,
-                details={"nodes": bad_nodes, "links": bad_links},
-            )
 
     # -- adapter binding ------------------------------------------------------------
 
@@ -353,6 +376,27 @@ class TopologyCompiler:
                 bound[family] = self._registry.for_provider(
                     family, site.provider.value, site=site.name
                 )
+            elif family is AdapterFamily.ACCESS:
+                # Optional binding: an unregistered or undeclared access adapter leaves the
+                # family unbound so the operation-support check rejects the plan with
+                # ``unsupported_operation`` before any reservation (T20).
+                found = (
+                    self._registry.find(family=family, site=site.name)
+                    if family in site.adapter_families
+                    else []
+                )
+                if len(found) > 1:
+                    raise CompilationError(
+                        f"several access adapters are registered at site {site.name}; "
+                        "a provider binding must choose one",
+                        code="ambiguous_adapter",
+                        details={
+                            "family": family.value,
+                            "candidates": [f"{e.name}@{e.version}" for e in found],
+                        },
+                    )
+                if found:
+                    bound[family] = found[0]
             else:
                 found = self._registry.find(family=family, site=site.name)
                 if not found:
@@ -373,6 +417,44 @@ class TopologyCompiler:
                     )
                 bound[family] = found[0]
         return bound
+
+    # -- site-to-site route matrices ------------------------------------------------
+
+    def _resolve_matrices(
+        self,
+        revision: TopologyRevision,
+        topology: Any,
+        site: Any,
+        reservation: ReservationRecord,
+        window: TimeWindow,
+    ) -> dict[str, RouteMatrix]:
+        """The validated route matrix of every site-to-site link (empty for a topology with
+        none). Runs after allocation so destinations can be checked against the subnets
+        actually allocated; any failure rolls the compile back."""
+        links = [link for link in topology.links if link.type in TUNNEL_LINK_TYPES]
+        if not links:
+            return {}
+        context = self._address_space.matrix_context_for(reservation.id)
+        matrices: dict[str, RouteMatrix] = {}
+        for link in links:
+            enclave, peer = planner.tunnel_ends(topology, link)
+            matrices[link.id] = resolve_route_matrix(
+                self._route_matrices,
+                RouteMatrixRequest(
+                    topology=topology,
+                    link=link,
+                    enclave=enclave,
+                    peer=peer,
+                    reservation=reservation,
+                    window=window,
+                    range_prefixes=context.range_prefixes,
+                    context=context,
+                ),
+                policy=self._access_policy,
+                now=self._clock.now(),
+                revision_id=revision.id,
+            )
+        return matrices
 
     # -- operation support ----------------------------------------------------------
 

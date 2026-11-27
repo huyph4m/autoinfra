@@ -215,7 +215,7 @@ def test_a_substituted_topology_revision_with_a_recomputed_request_hash_is_refus
     with pytest.raises(ManifestIntegrityError) as err:
         world.controller.start(approved.id)
     assert err.value.code == "plan_changed_after_approval"
-    assert world.provider.inventory(approved.reservation_id) == ()  # nothing was planted
+    assert world.planted(approved.reservation_id) == []  # nothing was planted
     assert world.receipts(world.controller.get(approved.id)) == []
 
 

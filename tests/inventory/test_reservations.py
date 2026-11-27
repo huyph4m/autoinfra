@@ -444,6 +444,38 @@ def test_expiry_is_selective(store_factory: StoreFactory) -> None:
     assert env.audit.find(action="reservation.expire", subject_id=mine.record.id)
 
 
+def test_expire_due_only_expires_the_listed_reservations(store_factory: StoreFactory) -> None:
+    env = build_env(store_factory())
+    mine, _ = _two_reservations(env)
+    other = env.reservations.reserve(
+        request(
+            tenant="tenant-b",
+            window=window(0, 4),
+            resources=[{"kind": "physical_dut", "resource_id": "dut-2"}],
+            allocations=[{"kind": "vrf", "purpose": "keep"}],
+        ),
+        actor="b",
+    )
+    env.clock.set(BASE + timedelta(hours=4))
+    # both are due, but only the listed one may be expired
+    expired = env.reservations.expire_due(only=[mine.record.id])
+    assert [r.id for r in expired] == [mine.record.id]
+    assert env.reservations.get(other.record.id).is_held
+    assert env.allocations.list(reservation_id=other.record.id) == other.allocations
+    # an empty list expires nothing
+    assert env.reservations.expire_due(only=[]) == ()
+    assert [r.id for r in env.reservations.expire_due(only=[other.record.id])] == [other.record.id]
+
+
+def test_expire_due_never_expires_a_listed_reservation_that_is_not_due(env: Env) -> None:
+    future = env.reservations.reserve(
+        request(window=window(0, 8), allocations=[LAB_24]), actor="a"
+    ).record
+    env.clock.set(BASE + timedelta(hours=4))
+    assert env.reservations.expire_due(only=[future.id]) == ()
+    assert env.reservations.get(future.id).is_held
+
+
 def test_grace_period_delays_expiry(env: Env) -> None:
     rec = env.reservations.reserve(
         request(expiry={"grace_seconds": 600}, allocations=[LAB_24]), actor="a"
