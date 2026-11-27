@@ -43,7 +43,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
 | T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | merged |
 | T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | merged |
-| T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | in_progress |
+| T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | merged |
 | T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | pending |
 
 ---
@@ -1152,7 +1152,7 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
 ## T32 — POC hardening follow-ups from the T29 review
 
 **Plan:** §7, §10.4. Raised by the T29 review (`docs/reviews/T29.md`).
-**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `src/cyberrange/api/sites.py`, `src/cyberrange/api/services.py`, `tests/api/test_poc_*.py`, `tests/api/test_esxi_composition.py`, `tests/runs/`, `tests/workflow/`
+**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `src/cyberrange/api/sites.py`, `src/cyberrange/api/services.py`, `src/cyberrange/api/context.py`, `src/cyberrange/api/schemas.py`, `src/cyberrange/api/routes/`, `src/cyberrange/poc/`, `src/cyberrange/compiler/`, `tests/compiler/`, `tests/poc/`, `tests/api/`, `docs/openapi.json`, `tests/api/test_esxi_composition.py`, `tests/runs/`, `tests/workflow/`
 **Depends:** T29, T30, T31
 
 1. (F2) Define one `PocSessionRequiredError` in `cyberrange.domain` and use it from both the
@@ -1172,6 +1172,7 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
    reservation state (drop `require_for_record`); add `access_grants` to
    `ReservationCreateRequest` so API-created reservations record grantees; give the charter
    an explicit vendor-operator list instead of reading `agreed_by`; count collector VM
-   capacity in the reservation's compute demand.
+   capacity in the reservation's compute demand; route `RUN_START` in `api/routes/runs.py`
+   through the reservation-state policy check.
 
 Acceptance: each item has a test that fails without the change; all suites pass.
