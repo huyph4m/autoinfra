@@ -1,8 +1,17 @@
 """Topology and resolver fixtures for the run-controller tests (T14).
 
-A single approved range topology that covers every shipped run test case: a generator, an
-inline IPS on the generator-to-sink path, a range-owned traffic sink, a range-owned Windows
-endpoint, a passive sensor and a collector.
+One approved range per control class (T25: the resolver refuses a case whose control class,
+inspection node or target OS the topology does not provide). Every variant has the same
+node ids so one set of provisioned workloads serves all of them: a generator, an inline
+DUT on the generator-to-sink and generator-to-database paths, a range-owned traffic sink and
+database, a range-owned Windows endpoint, a passive sensor and a collector. The variant
+sets the control node:
+
+* IPS / NGFW / database firewall: the inline DUT carries that class and inspects both flows;
+* IDS: the passive sensor is an IDS on the tap and is the required inspection of both flows;
+* EDR: the Windows endpoint runs the EDR agent (``control_class=edr``).
+
+``topology_for_control`` selects the variant for a case's control class.
 """
 
 from __future__ import annotations
@@ -59,7 +68,16 @@ def _vm(node_id: str, role: str, image_key: str, *, node_type: str = "vm", **kw)
     )
 
 
-def range_topology() -> Topology:
+INLINE_CLASSES = (ControlClass.IPS, ControlClass.FIREWALL_NGFW, ControlClass.DATABASE_FIREWALL)
+
+
+def range_topology(control: ControlClass = ControlClass.IPS) -> Topology:
+    """The range whose control node is of class ``control`` (default: inline IPS)."""
+    inline = control in INLINE_CLASSES
+    dut_class = control if inline else ControlClass.IPS
+    inspector = "dut" if inline else "sensor" if control is ControlClass.IDS else "dut"
+    endpoint_class = ControlClass.EDR if control is ControlClass.EDR else None
+    sensor_class = ControlClass.IDS if control is ControlClass.IDS else None
     nodes = (
         _vm("gen", "generator", "gen", ports=(Port(id="g0", type=PortType.DATA),)),
         Node(
@@ -77,7 +95,7 @@ def range_topology() -> Topology:
             id="dut",
             type="security_appliance",
             role="inline_dut",
-            control_class=ControlClass.IPS,
+            control_class=dut_class,
             placement=PlacementConstraints(physical=True, device="mock-dut-01"),
             ports=(Port(id="in0", type=PortType.DATA), Port(id="out0", type=PortType.DATA)),
         ),
@@ -115,6 +133,7 @@ def range_topology() -> Topology:
             "endpoint",
             node_type="endpoint",
             os="windows",
+            control_class=endpoint_class,
             range_owned=True,
             ports=(Port(id="p0", type=PortType.DATA), Port(id="t", type=PortType.TELEMETRY)),
         ),
@@ -123,6 +142,7 @@ def range_topology() -> Topology:
             "passive_sensor",
             "sensor",
             node_type="sensor",
+            control_class=sensor_class,
             ports=(Port(id="m0", type=PortType.MIRROR), Port(id="s1", type=PortType.TELEMETRY)),
         ),
         Node(
@@ -151,16 +171,21 @@ def range_topology() -> Topology:
             "id": "f1",
             "source_role": "generator",
             "target_role": "traffic_sink",
-            "required_inspection": "dut",
+            "required_inspection": inspector,
         },
         {
             "id": "f2",
             "source_role": "generator",
             "target_role": "database",
-            "required_inspection": "dut",
+            "required_inspection": inspector,
         },
     )
-    return Topology(name="Run range", tenant=TENANT, nodes=nodes, links=links, expected_flows=flows)
+    name = "Run range" if control is ControlClass.IPS else f"Run range ({control.value})"
+    return Topology(name=name, tenant=TENANT, nodes=nodes, links=links, expected_flows=flows)
+
+
+def topology_for_control(control: ControlClass) -> Topology:
+    return range_topology(control)
 
 
 def approved(topology: Topology, *, clock: FixedClock | None = None) -> TopologyRevision:

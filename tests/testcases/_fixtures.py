@@ -216,6 +216,7 @@ def edr_topology() -> Topology:
             "endpoint",
             "endpoint",
             node_type="endpoint",
+            control_class="edr",
             os="windows",
             range_owned=True,
             ports=(Port(id="p0", type=PortType.DATA), Port(id="t", type=PortType.TELEMETRY)),
@@ -225,6 +226,7 @@ def edr_topology() -> Topology:
             "endpoint",
             "endpoint",
             node_type="endpoint",
+            control_class="edr",
             os="linux",
             range_owned=True,
             ports=(Port(id="p0", type=PortType.DATA), Port(id="t", type=PortType.TELEMETRY)),
@@ -418,7 +420,12 @@ def topology_for_case(test_case) -> Topology:
     return topology_for(test_case.scenario_family, test_case.control_class.value, roles=roles)
 
 
-def secondary_trex(*, name: str = "trex-secondary", rate_pps: tuple[int, int] = (0, 1_000_000)):
+def secondary_trex(
+    *,
+    name: str = "trex-secondary",
+    rate_pps: tuple[int, int] = (0, 1_000_000),
+    max_volume_bytes: int | None = None,
+):
     """A second adapter accepting the same input kinds as the real TRex, derived from the
     real T11 TRex manifest with only its name (and optionally rate range) changed.
 
@@ -428,4 +435,8 @@ def secondary_trex(*, name: str = "trex-secondary", rate_pps: tuple[int, int] = 
     """
     base: CapabilityManifest = trex_manifest()
     inputs = base.inputs.evolve(rate_pps=rate_pps)
-    return base.evolve(name=name, provider=name, inputs=inputs).sealed()
+    fields = {"name": name, "provider": name, "inputs": inputs}
+    if max_volume_bytes is not None:
+        limits = base.policy.safety_limits.evolve(max_volume_bytes=max_volume_bytes)
+        fields["policy"] = base.policy.evolve(safety_limits=limits)
+    return base.evolve(**fields).sealed()

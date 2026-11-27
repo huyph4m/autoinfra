@@ -65,7 +65,9 @@ def test_every_shipped_test_case_resolves_against_the_real_t11_manifests(world: 
     for revision in catalog.latest():
         resolution = world.resolver.resolve(
             ResolveRequest(
-                test_case_id=revision.test_case_id, topology_revision=world.topology, site="lab-1"
+                test_case_id=revision.test_case_id,
+                topology_revision=world.topology_for(revision.test_case_id),
+                site="lab-1",
             )
         )
         assert resolution.status is ResolutionStatus.RESOLVED, revision.test_case_id

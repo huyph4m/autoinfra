@@ -47,6 +47,7 @@ from cyberrange.domain import (
     IdPrefix,
     InvariantViolationError,
     Name,
+    Node,
     NodeRole,
     NodeType,
     NullAuditSink,
@@ -77,6 +78,7 @@ from cyberrange.testcases.plan import (
     UnmetRequirement,
 )
 from cyberrange.testcases.revisions import TestCaseRevision
+from cyberrange.testcases.volume import implied_volume_bytes
 from cyberrange.topology import (
     ApprovalLookup,
     RevisionStatus,
@@ -177,11 +179,14 @@ class StimulusResolver:
             )
 
         graph = TopologyGraph(topology)
+        stimulus_seconds = self._plan_stimulus_seconds(test_case, variant)
         bindings: list[RequirementBinding] = []
         unmet: list[UnmetRequirement] = []
         for req in test_case.requirements:
             try:
-                binding, gap = self._bind(req, test_case, variant, topology, graph, request)
+                binding, gap = self._bind(
+                    req, test_case, variant, topology, graph, request, stimulus_seconds
+                )
             except _OverrideRejected as refused:
                 return self._audited(
                     Resolution(status=ResolutionStatus.REJECTED, rejections=(refused.rejection,)),
@@ -297,8 +302,11 @@ class StimulusResolver:
                     diagnostics=errors,
                 )
             )
+        rejections.extend(self._control_class_problems(test_case, topology))
         for req in test_case.requirements:
             rejections.extend(self._requirement_topology_problems(req, topology))
+            rejections.extend(self._target_os_problems(req, topology))
+            rejections.extend(self._inspection_class_problems(req, test_case, topology))
         egress_context = request.egress_context or EgressContext(
             tenant=topology.tenant, approved=topology.egress.allow
         )
@@ -357,6 +365,96 @@ class StimulusResolver:
         return problems
 
     @staticmethod
+    def _control_class_problems(test_case: TestCase, topology: Topology) -> list[Rejection]:
+        """The topology must carry a node of the case's control class (plan §7).
+
+        Unknown is a rejection: a topology that declares no control-class node at all cannot
+        host any control-class case.
+        """
+        present = sorted({n.control_class.value for n in topology.nodes if n.control_class})
+        if test_case.control_class.value in present:
+            return []
+        return [
+            Rejection(
+                code="control_class_mismatch",
+                reason=(
+                    f"test case {test_case.id} evaluates a {test_case.control_class.value} "
+                    f"control; the topology's control nodes are "
+                    f"{', '.join(present) if present else 'none'}"
+                ),
+                subject=test_case.id,
+                details={
+                    "required": test_case.control_class.value,
+                    "present": tuple(present),
+                },
+            )
+        ]
+
+    def _inspection_class_problems(
+        self, req: StimulusRequirement, test_case: TestCase, topology: Topology
+    ) -> list[Rejection]:
+        """The node inspecting the required flow must be of the case's control class."""
+        if not req.require_inspection:
+            return []
+        inspection = self._inspection_node(req, topology)
+        if inspection is None:
+            return []  # already reported as missing_inspection_path
+        node = next((n for n in topology.nodes if n.id == inspection), None)
+        found = node.control_class.value if node and node.control_class else None
+        if found == test_case.control_class.value:
+            return []
+        return [
+            Rejection(
+                code="control_class_mismatch",
+                reason=(
+                    f"requirement {req.id} needs its flow inspected by a "
+                    f"{test_case.control_class.value} control; inspection node {inspection} is "
+                    f"{found or 'not a declared control'}"
+                ),
+                subject=req.id,
+                details={
+                    "required": test_case.control_class.value,
+                    "inspection_node": inspection,
+                    "present": (found,) if found else (),
+                },
+            )
+        ]
+
+    @staticmethod
+    def _target_nodes(req: StimulusRequirement, topology: Topology) -> list[Node]:
+        role = req.destination_role if req.destination_role is not None else NodeRole.ENDPOINT
+        return list(topology.nodes_with_role(role))
+
+    def _target_os_problems(self, req: StimulusRequirement, topology: Topology) -> list[Rejection]:
+        """At least one target node must run an OS the requirement allows (fail closed).
+
+        A node with no declared OS never satisfies a requirement that names one.
+        """
+        if not req.target_os:
+            return []
+        targets = self._target_nodes(req, topology)
+        if not targets:
+            return []  # a missing role is reported by missing_role
+        if self._os_eligible(req, targets):
+            return []
+        present = sorted({n.os or "unknown" for n in targets})
+        return [
+            Rejection(
+                code="target_os_mismatch",
+                reason=(
+                    f"requirement {req.id} targets {', '.join(req.target_os)}; the eligible "
+                    f"target node(s) run {', '.join(present)}"
+                ),
+                subject=req.id,
+                details={"required": tuple(req.target_os), "present": tuple(present)},
+            )
+        ]
+
+    @staticmethod
+    def _os_eligible(req: StimulusRequirement, targets: list[Node]) -> list[Node]:
+        return [n for n in targets if n.os is not None and n.os in req.target_os]
+
+    @staticmethod
     def _inspection_node(req: StimulusRequirement, topology: Topology) -> str | None:
         for flow in topology.expected_flows:
             if (
@@ -377,6 +475,7 @@ class StimulusResolver:
         topology: Topology,
         graph: TopologyGraph,
         request: ResolveRequest,
+        stimulus_seconds: int,
     ) -> tuple[RequirementBinding | None, UnmetRequirement | None]:
         rule = self._match_rule(req, test_case)
         if rule is None:
@@ -387,6 +486,7 @@ class StimulusResolver:
             )
         rate = self._effective_rate(req, variant)
         duration = self._effective_duration(req, variant)
+        engine_seconds = duration if duration is not None else stimulus_seconds
         eligible: list[tuple[RegisteredAdapter, bool]] = []
         rejected: list[RejectedCandidate] = []
         for name in rule.candidates:
@@ -401,7 +501,7 @@ class StimulusResolver:
                 )
                 continue
             problem = self._eligibility_problem(
-                entry.manifest, req, rule, test_case, rate, duration
+                entry.manifest, req, rule, test_case, rate, duration, engine_seconds
             )
             if problem is not None:
                 code, reason = problem
@@ -425,7 +525,15 @@ class StimulusResolver:
             )
         entry, is_preferred = selected
         binding = self._make_binding(
-            req, rule, entry, is_preferred, override_name, topology, variant, tuple(rejected)
+            req,
+            test_case,
+            rule,
+            entry,
+            is_preferred,
+            override_name,
+            topology,
+            variant,
+            tuple(rejected),
         )
         return binding, None
 
@@ -453,6 +561,7 @@ class StimulusResolver:
         test_case: TestCase,
         rate_pps: int | None,
         duration_seconds: int | None,
+        engine_seconds: int,
     ) -> tuple[str, str] | None:
         """Eligibility against the *effective* rate/duration (variant override, else req)."""
         if req.input_kind not in manifest.inputs.accepts:
@@ -501,6 +610,9 @@ class StimulusResolver:
                     "duration_unsupported",
                     f"duration {duration_seconds}s is outside the adapter's [{low}, {high}]s",
                 )
+        volume_problem = self._volume_problem(manifest, req, rate_pps, engine_seconds)
+        if volume_problem is not None:
+            return volume_problem
         allowed_rank = test_case.safety_class.rank
         if rule.max_safety_class is not None:
             allowed_rank = min(allowed_rank, rule.max_safety_class.rank)
@@ -510,6 +622,38 @@ class StimulusResolver:
                 f"adapter safety class {manifest.policy.safety_class.value} exceeds what the "
                 "test case authorizes",
             )
+        return None
+
+    @staticmethod
+    def _volume_problem(
+        manifest: CapabilityManifest,
+        req: StimulusRequirement,
+        rate_pps: int | None,
+        engine_seconds: int,
+    ) -> tuple[str, str] | None:
+        """The volume the engine would generate must fit the request and the manifest ceiling."""
+        implied = implied_volume_bytes(
+            manifest.tool.tool_type,
+            input_kind=req.input_kind,
+            rate_pps=rate_pps,
+            duration_seconds=engine_seconds,
+            stream_count=len(req.ports),
+        )
+        if implied is None:
+            return (
+                "volume_unverifiable",
+                f"no volume model for tool type {manifest.tool.tool_type}; the implied volume "
+                "cannot be checked",
+            )
+        ceiling = manifest.policy.safety_limits.max_volume_bytes
+        bounds = ((req.volume_bytes, "requested volume budget"), (ceiling, "adapter ceiling"))
+        for bound, what in bounds:
+            if bound is not None and implied > bound:
+                return (
+                    "volume_exceeded",
+                    f"implied volume {implied} bytes (rate x {engine_seconds}s x frame size) "
+                    f"exceeds the {what} of {bound} bytes",
+                )
         return None
 
     @staticmethod
@@ -564,6 +708,7 @@ class StimulusResolver:
     def _make_binding(
         self,
         req: StimulusRequirement,
+        test_case: TestCase,
         rule: BindingRule,
         entry: RegisteredAdapter,
         is_preferred: bool,
@@ -574,6 +719,9 @@ class StimulusResolver:
     ) -> RequirementBinding:
         source_nodes = self._role_nodes(topology, req.source_role)
         dest_nodes = self._role_nodes(topology, req.destination_role)
+        if req.target_os:
+            eligible_nodes = self._os_eligible(req, self._target_nodes(req, topology))
+            dest_nodes = tuple(sorted(n.id for n in eligible_nodes))
         inspection = self._inspection_node(req, topology) if req.require_inspection else None
         rate = self._effective_rate(req, variant)
         duration = self._effective_duration(req, variant)
@@ -601,6 +749,11 @@ class StimulusResolver:
         rationale.append(
             f"accepts {req.input_kind.value}; capabilities {', '.join(wanted_caps) or 'none'} met"
         )
+        if req.target_os:
+            rationale.append(
+                f"target OS {', '.join(req.target_os)} satisfied by node(s) {', '.join(dest_nodes)}"
+            )
+        rationale.append(f"control class {test_case.control_class.value} matches the topology")
         return RequirementBinding(
             requirement_id=req.id,
             input_kind=req.input_kind,
@@ -740,6 +893,18 @@ class StimulusResolver:
         """Isolated only with no egress allowances and no external enclave (fail closed)."""
         has_enclave = any(n.type is NodeType.EXTERNAL_ENCLAVE for n in topology.nodes)
         return not topology.egress.allow and not has_enclave
+
+    def _plan_stimulus_seconds(self, test_case: TestCase, variant: TestCaseVariant) -> int:
+        """The stimulus window the plan will carry (same rule as :meth:`_stimulus_seconds`)."""
+        override = getattr(variant, "duration_seconds", None)
+        if override is not None:
+            return int(override)
+        durations = [
+            d
+            for d in (self._effective_duration(r, variant) for r in test_case.requirements)
+            if d is not None
+        ]
+        return max(durations) if durations else DEFAULT_STIMULUS_SECONDS
 
     @staticmethod
     def _stimulus_seconds(bindings: list[RequirementBinding], variant: TestCaseVariant) -> int:
