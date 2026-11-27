@@ -134,20 +134,19 @@ def test_cleanup_acts_only_on_engines_the_run_attached(world: World) -> None:
     assert [r.name for r in world.site.trex.provider_inventory(other_reservation)] == [
         "foreign-engine"
     ]
-    # the run's own engines are gone; the planted lab-data nodes are the range's, not the run's
+    # the run's own engines and the rows it planted are gone; another reservation's survive
     assert world.site.trex.provider_inventory(record.reservation_id) == ()
-    nodes = [r.name for r in world.provider.inventory(record.reservation_id, kinds=["range_node"])]
-    assert nodes == ["db", "ep", "sink"]
+    assert world.planted(record.reservation_id) == []
+    assert [r.name for r in world.planted(other_reservation)] == ["sink"]
 
 
 def test_only_range_owned_lab_data_nodes_are_planted(world: World) -> None:
-    record = world.run(CASE)
-    planted = world.provider.inventory(record.reservation_id, kinds=["range_node"])
-    assert {r.name for r in planted} == {
-        "db",
-        "ep",
-        "sink",
-    }  # gen, dut, sensor, ... are not targets
+    seen: list[list] = []
+    world.on_tick(lambda *_: seen.append(world.planted()))
+    world.run(CASE)
+    planted = seen[0]
+    # gen, dut, sensor, ... are not targets
+    assert {r.name for r in planted} == {"db", "ep", "sink"}
     assert {r.tenant for r in planted} == {TENANT}
     assert all(r.attributes["plane"] == "lab_data" and r.attributes["range_owned"] for r in planted)
 

@@ -46,6 +46,7 @@ from cyberrange.adapters import (
 from cyberrange.adapters.contract import Adapter
 from cyberrange.adapters.manifest import InputKind
 from cyberrange.adapters.mock.provider import MockProvider
+from cyberrange.adapters.model import ProviderResource
 from cyberrange.adapters.store import ReceiptStore
 from cyberrange.audit import AuditStore
 from cyberrange.domain import (
@@ -152,6 +153,8 @@ _TIMELINE = (RunPhase.BASELINE, RunPhase.STIMULUS, RunPhase.RECOVERY, RunPhase.C
 _ENDPOINT_KINDS = {InputKind.ENDPOINT_ACTION, InputKind.ATTACK_TECHNIQUE}
 _TRAFFIC_MODES = {"stl": "stl", "astf": "astf", "pcap": "pcap"}
 _SERVICE = "run-controller"
+_PLANTED_BY = "planted_by"  # attribute stamped on a range_node row a run planted (its owners)
+_WORKLOAD_KINDS = ("vm", "container")  # what the compute adapter provisions per topology node
 _CONTAINMENT_OPS = frozenset(
     {
         "lifecycle.stop",
@@ -754,8 +757,9 @@ class RunController:
                 run_id=run_id, tenant=record.tenant, reservation_id=record.reservation_id
             )
             self._mutate(run_id, identity=identity.name)
-            self._plant_targets(record)
             specs = self._engine_specs(record.request, work.test_case)
+            self._verify_targets_provisioned(record, specs)
+            self._plant_targets(record)
             self._verify_snapshots(record, specs)
             for spec in specs:
                 with self._lock:
@@ -770,24 +774,81 @@ class RunController:
             return False
         return self._dry_health_check(run_id, work)
 
-    def _plant_targets(self, record: RunRecord) -> None:
-        """Plant the reserved topology's range-owned ``lab_data`` nodes (tenant-scoped).
+    def _provisioned_workload(self, record: RunRecord, node_id: str) -> bool:
+        """True when the range lifecycle created a VM/container named ``node_id`` for this
+        reservation and tenant (the provider's truth, not the topology's intent)."""
+        found = self._provider.by_name(record.reservation_id, node_id, _WORKLOAD_KINDS)
+        return found is not None and found.tenant == record.tenant
 
-        Only nodes the topology marks range-owned on the lab-data plane are planted; any
-        other node stays absent, so a stimulus aimed at it is rejected by the adapter.
-        Planted nodes are the range lifecycle's, never the run's: cleanup leaves them."""
-        for node in record.request.topology_revision.topology.nodes:
-            if not node.range_owned or node.plane is not Plane.LAB_DATA:
-                continue
-            existing = self._provider.by_name(record.reservation_id, node.id, (RANGE_NODE_KIND,))
-            if existing is None:
-                plant_range_node(
-                    self._provider,
-                    record.reservation_id,
-                    node.id,
-                    tenant=record.tenant,
-                    os=node.os,
+    def _verify_targets_provisioned(self, record: RunRecord, specs: Sequence[EngineRecord]) -> None:
+        """Refuse, before anything is planted or attached, a stimulus target the lifecycle
+        did not provision for this reservation (fail closed, invariant 1)."""
+        missing = sorted(
+            {t for spec in specs for t in spec.targets if not self._provisioned_workload(record, t)}
+        )
+        if missing:
+            raise RunPreconditionError(
+                "a stimulus target is not a node the range lifecycle provisioned for this "
+                "reservation",
+                code="target_not_provisioned",
+                details={"targets": missing, "reservation_id": record.reservation_id},
+            )
+
+    def _plant_targets(self, record: RunRecord) -> None:
+        """Plant the reserved topology's provisioned, range-owned ``lab_data`` nodes.
+
+        Only nodes the topology marks range-owned on the lab-data plane *and* that the
+        lifecycle provisioned are planted; any other node stays absent, so a stimulus aimed
+        at it is rejected by the adapter. A row this run plants is stamped with the run id
+        (``planted_by``); a run that finds a row planted by another live run co-owns it. A
+        row planted by anyone else is never stamped, and so never removed
+        (:meth:`_unplant_targets`; invariant 3)."""
+        with self._lock:
+            for node in record.request.topology_revision.topology.nodes:
+                if not node.range_owned or node.plane is not Plane.LAB_DATA:
+                    continue
+                if not self._provisioned_workload(record, node.id):
+                    continue
+                existing = self._provider.by_name(
+                    record.reservation_id, node.id, (RANGE_NODE_KIND,)
                 )
+                if existing is None:
+                    planted = plant_range_node(
+                        self._provider,
+                        record.reservation_id,
+                        node.id,
+                        tenant=record.tenant,
+                        os=node.os,
+                    )
+                    self._set_planters(planted, (record.id,))
+                elif existing.attributes.get(_PLANTED_BY):
+                    owners = tuple(existing.attributes[_PLANTED_BY])
+                    if record.id not in owners:
+                        self._set_planters(existing, (*owners, record.id))
+
+    def _set_planters(self, resource: ProviderResource, owners: tuple[str, ...]) -> None:
+        self._provider.replace(
+            resource.evolve(attributes={**resource.attributes, _PLANTED_BY: sorted(owners)})
+        )
+
+    def _unplant_targets(self, record: RunRecord) -> list[str]:
+        """Remove the range-node rows this run planted, in this run's reservation only.
+
+        A row co-owned by another live run only loses this run's claim; a row carrying no
+        ``planted_by`` stamp (not planted by a run) is left alone. Returns removed names."""
+        removed: list[str] = []
+        with self._lock:
+            for row in self._provider.inventory(record.reservation_id, kinds=(RANGE_NODE_KIND,)):
+                owners = list(row.attributes.get(_PLANTED_BY) or ())
+                if record.id not in owners:
+                    continue
+                owners.remove(record.id)
+                if owners:
+                    self._set_planters(row, tuple(owners))
+                else:
+                    self._provider.remove(row.id)
+                    removed.append(row.name)
+        return removed
 
     def _engine_specs(self, request: RunRequest, test_case: TestCase) -> list[EngineRecord]:
         """One engine per binding (one per target for a snapshot-before technique, so each
@@ -1962,12 +2023,17 @@ class RunController:
                 target=engine.name,
                 tolerate=True,
             )
+        unplanted = self._unplant_targets(record)
         self._revoke_identity(run_id, reason="run closed")
         self._emit(
             self.get(run_id),
             "run.cleanup",
             actor=_SERVICE,
-            details={"retained_engines": retained, "engines": [e.name for e in record.engines]},
+            details={
+                "retained_engines": retained,
+                "engines": [e.name for e in record.engines],
+                "removed_target_rows": unplanted,
+            },
         )
 
     # ==================================================================================

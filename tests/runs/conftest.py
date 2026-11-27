@@ -82,6 +82,10 @@ class World:
         """Run ``hook(run_id, phase, seconds_in_phase)`` at every monitor tick."""
         self.hooks.append(hook)
 
+    def planted(self, reservation_id: str = RESERVATION) -> list:
+        """The ``range_node`` rows at the provider for a reservation."""
+        return list(self.provider.inventory(reservation_id, kinds=["range_node"]))
+
     def package_json(self, record: RunRecord, name: str) -> dict:
         """A JSON artifact of the run's exported evidence package."""
         assert record.result is not None and record.result.package_dir is not None
@@ -147,11 +151,25 @@ class World:
         return self.controller.start(record.id)
 
 
+def provision_workloads(
+    provider: MockProvider, revision: object, reservation_id: str, *, skip: tuple[str, ...] = ()
+) -> None:
+    """What the range lifecycle leaves at the provider: one VM per software node, named by
+    node id, owned by the reservation (the controller only targets provisioned nodes)."""
+    for node in revision.topology.nodes:  # type: ignore[attr-defined]
+        if node.type in ("network", "collector", "security_appliance") or node.id in skip:
+            continue
+        provider.add(
+            kind="vm", name=node.id, reservation_id=reservation_id, tenant=TENANT, running=True
+        )
+
+
 def build_world(
     tmp_path: Path,
     *,
     store: RunStore | None = None,
     tick_hook: Callable[[str, object, int], None] | None = None,
+    unprovisioned: tuple[str, ...] = (),
     **controller_kwargs: object,
 ) -> World:
     clock = FixedClock(DEFAULT_EPOCH)
@@ -170,6 +188,7 @@ def build_world(
     )
     catalog = load_run_catalog(clock=clock, ids=ids)
     topology = fx.approved(fx.range_topology())
+    provision_workloads(provider, topology, RESERVATION, skip=unprovisioned)
     resolver = StimulusResolver(
         catalog=catalog,
         registry=registry,

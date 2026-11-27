@@ -32,7 +32,8 @@ def test_a_run_without_approvals_cannot_start(world: World) -> None:
     assert err.value.details["missing_roles"]
     after = world.controller.get(record.id)
     assert after.state is RunState.DRAFT and not after.engines and not after.phases
-    assert not world.provider.inventory(record.reservation_id)  # nothing was created
+    assert not world.planted(record.reservation_id)  # nothing was planted or attached
+    assert {r.kind for r in world.provider.inventory(record.reservation_id)} == {"vm"}
 
 
 def test_partial_approvals_do_not_approve_the_run(world: World) -> None:
