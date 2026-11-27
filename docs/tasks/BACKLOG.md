@@ -36,7 +36,9 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
 | T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | merged |
 | T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | in_progress |
-| T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | in_progress |
+| T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | merged |
+| T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | in_progress |
+| T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | pending |
 
 ---
 
@@ -933,3 +935,49 @@ Acceptance:
 2. The template-to-run e2e test passes for every template with at least one compatible case, ending with an empty provider inventory and released allocations.
 3. Database-firewall cases target a `database`-role node between application and database.
 4. All T09, T11 and T22 acceptance tests still pass.
+
+---
+
+## T25 — Resolver: control-class, target-OS and volume compatibility
+
+**Plan:** §6.2 step 2 (filter by capability, placement, target OS, …, safety class), §7, §9. Raised by the T24 review (`docs/reviews/T24.md`, finding 1).
+**Owns:** `src/cyberrange/testcases/`, `tests/testcases/`, `tests/e2e/test_template_to_run.py`
+**Depends:** T12, T22, T24
+
+The resolver never checks the test case's control class against the topology (IDS and NGFW
+cases resolve and score CLOSED/VALID on an IPS range — the wrong control is evaluated) or the
+target OS against the target node (a Windows-only technique resolves on a Linux endpoint and
+only fails at adapter configure time), and it does not check `max_volume_bytes`.
+
+Scope: reject with explainable, stable codes when the topology's inspection node(s) do not
+match the case's control class, when no eligible target node satisfies the requirement's
+target OS, and when a binding's implied volume exceeds the adapter's volume budget (fall
+through to the next candidate or NEEDS_AUTHORING as for other capacity limits). Then make
+`tests/e2e/test_template_to_run.py` use the resolver's own verdicts instead of its
+hand-written compatibility table, and assert that incompatible cases are rejected with the
+right codes.
+
+Acceptance:
+1. An IDS or NGFW case on an IPS-only topology, and vice versa, is rejected with a control-class code; compatible pairs still resolve.
+2. A Windows-only requirement on a Linux-only target set is rejected (or NEEDS_AUTHORING) with an OS code before any run.
+3. An over-volume binding never reaches a plan; it falls through or is NEEDS_AUTHORING.
+4. The template-to-run e2e uses only the resolver to decide compatibility and still passes for every template.
+
+---
+
+## T26 — Remove planted range nodes at teardown; single-provider e2e
+
+**Plan:** §4.3 step 6, §12 orphaned-resource target; invariant 3. Raised by the T24 review (finding 2).
+**Owns:** `src/cyberrange/runs/`, `tests/runs/`, `tests/e2e/test_template_to_run.py`
+**Depends:** T14, T24
+
+The run controller plants `range_node` rows for stimulus targets and nothing removes them;
+the template-to-run e2e hides this by using separate providers for the lifecycle and the
+stimulus adapters. Remove (or never create) planted target rows when a run's range is torn
+down, verify stimulus targets correspond to nodes the lifecycle actually provisioned, and
+make the e2e use one shared provider ending with an empty inventory.
+
+Acceptance:
+1. After teardown, no planted `range_node` rows remain for the reservation.
+2. A stimulus target that the lifecycle did not provision is refused before any engine starts.
+3. The template-to-run e2e uses a single provider and ends with an empty provider inventory.
