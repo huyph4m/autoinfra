@@ -1,0 +1,133 @@
+"""The designer consumes the real T16 contract and nothing else (T17).
+
+Static checks over the frontend sources: every request path in the API client exists in
+``docs/openapi.json`` with that method, and the compatibility rules the canvas applies at drag
+time are the server's.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from cyberrange.domain import LinkType, NodeType, Plane, PortType
+from cyberrange.topology import compat
+
+ROOT = Path(__file__).resolve().parents[2]
+CLIENT = ROOT / "frontend" / "src" / "api" / "client.ts"
+RULES = ROOT / "frontend" / "src" / "model" / "compat-rules.json"
+OPENAPI = ROOT / "docs" / "openapi.json"
+FRONTEND_SRC = ROOT / "frontend" / "src"
+
+REQUEST = re.compile(r"request<[^()]*?>\(\s*'(GET|POST|PUT|DELETE)',\s*([`'])(.+?)\2", re.S)
+
+
+def _client_calls() -> set[tuple[str, str]]:
+    calls: set[tuple[str, str]] = set()
+    for method, _quote, path in REQUEST.findall(CLIENT.read_text()):
+        calls.add((method.lower(), re.sub(r"\$\{[^}]+\}", "{}", path)))
+    return calls
+
+
+def _api_operations() -> set[tuple[str, str]]:
+    spec = json.loads(OPENAPI.read_text())
+    ops: set[tuple[str, str]] = set()
+    for path, methods in spec["paths"].items():
+        assert path.startswith("/api/v1")
+        generic = re.sub(r"\{[^}]+\}", "{}", path.removeprefix("/api/v1"))
+        for method in methods:
+            ops.add((method, generic))
+    return ops
+
+
+def test_client_only_calls_documented_endpoints() -> None:
+    calls = _client_calls()
+    assert len(calls) >= 12, "the request pattern no longer matches the client"
+    unknown = calls - _api_operations()
+    assert not unknown, f"the designer calls endpoints that are not in docs/openapi.json: {unknown}"
+
+
+def test_client_covers_the_endpoints_the_spec_needs() -> None:
+    needed = {
+        ("get", "/catalog/components"),
+        ("get", "/catalog/templates"),
+        ("post", "/catalog/templates/{}/instantiate"),
+        ("post", "/topologies/validate"),
+        ("post", "/topologies"),
+        ("get", "/topologies/{}/revisions"),
+        ("post", "/topologies/{}/revisions"),
+        ("get", "/revisions/{}"),
+        ("put", "/revisions/{}"),
+        ("get", "/revisions/{}/diff"),
+        ("post", "/revisions/{}/approve"),
+    }
+    assert needed <= _client_calls()
+
+
+def test_frontend_makes_no_external_requests_by_construction() -> None:
+    offenders: list[str] = []
+    for path in FRONTEND_SRC.rglob("*"):
+        if path.suffix not in {".ts", ".vue", ".css", ".html"}:
+            continue
+        text = path.read_text()
+        for match in re.finditer(r"""(?:https?:)?//[A-Za-z0-9.-]+\.[a-z]{2,}""", text):
+            token = match.group(0)
+            context = text[max(0, match.start() - 12) : match.start()]
+            if "w3.org" in token or "xmlns" in context or "reference" in context:
+                continue
+            offenders.append(f"{path.relative_to(ROOT)}: {token}")
+    assert not offenders, offenders
+    index = (ROOT / "frontend" / "index.html").read_text()
+    assert "http://" not in index and "https://" not in index
+
+
+def test_compat_rules_in_sync_with_the_server_tables() -> None:
+    rules = json.loads(RULES.read_text())
+    assert {k: sorted(v) for k, v in rules["link_port_types"].items()} == {
+        lt.value: sorted(p.value for p in ports) for lt, ports in compat.LINK_PORT_TYPES.items()
+    }
+    assert {k: sorted(v) for k, v in rules["port_planes"].items()} == {
+        pt.value: sorted(p.value for p in planes) for pt, planes in compat.PORT_PLANES.items()
+    }
+    assert sorted(rules["evidence_port_types"]) == sorted(
+        p.value for p in compat.EVIDENCE_PORT_TYPES
+    )
+
+
+def test_default_planes_in_sync_with_the_domain() -> None:
+    from cyberrange.domain.topology import DEFAULT_LINK_PLANE, DEFAULT_NODE_PLANE
+
+    rules = json.loads(RULES.read_text())
+    assert rules["default_link_plane"] == {k.value: v.value for k, v in DEFAULT_LINK_PLANE.items()}
+    assert rules["default_node_plane"] == {k.value: v.value for k, v in DEFAULT_NODE_PLANE.items()}
+
+
+def test_frontend_vocabularies_match_the_domain_enums() -> None:
+    source = (FRONTEND_SRC / "model" / "types.ts").read_text()
+
+    def listed(name: str) -> list[str]:
+        block = re.search(rf"export const {name} = \[(.*?)\] as const", source, re.S)
+        assert block, name
+        return re.findall(r"'([a-z0-9_]+)'", block.group(1))
+
+    assert sorted(listed("PORT_TYPES")) == sorted(p.value for p in PortType)
+    assert sorted(listed("LINK_TYPES")) == sorted(p.value for p in LinkType)
+    assert sorted(listed("PLANES")) == sorted(p.value for p in Plane)
+    roles = sorted(listed("NODE_ROLES"))
+    from cyberrange.domain import NodeRole
+
+    assert roles == sorted(r.value for r in NodeRole)
+
+
+def test_icon_set_covers_every_node_type() -> None:
+    icons = (FRONTEND_SRC / "components" / "Icon.vue").read_text()
+    missing = [t.value for t in NodeType if f"{t.value}:" not in icons]
+    assert not missing, f"no icon for node types: {missing}"
+
+
+@pytest.mark.parametrize("name", ["compat-rules.json"])
+def test_rules_file_is_valid_json(name: str) -> None:
+    assert isinstance(json.loads((FRONTEND_SRC / "model" / name).read_text()), dict)
