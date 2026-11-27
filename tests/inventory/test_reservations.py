@@ -462,9 +462,18 @@ def test_expire_due_only_expires_the_listed_reservations(store_factory: StoreFac
     assert [r.id for r in expired] == [mine.record.id]
     assert env.reservations.get(other.record.id).is_held
     assert env.allocations.list(reservation_id=other.record.id) == other.allocations
-    # an empty list expires nothing; a listed reservation that is not due is not expired
+    # an empty list expires nothing
     assert env.reservations.expire_due(only=[]) == ()
     assert [r.id for r in env.reservations.expire_due(only=[other.record.id])] == [other.record.id]
+
+
+def test_expire_due_never_expires_a_listed_reservation_that_is_not_due(env: Env) -> None:
+    future = env.reservations.reserve(
+        request(window=window(0, 8), allocations=[LAB_24]), actor="a"
+    ).record
+    env.clock.set(BASE + timedelta(hours=4))
+    assert env.reservations.expire_due(only=[future.id]) == ()
+    assert env.reservations.get(future.id).is_held
 
 
 def test_grace_period_delays_expiry(env: Env) -> None:

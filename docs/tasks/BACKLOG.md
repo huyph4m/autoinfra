@@ -35,10 +35,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
 | T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | merged |
-| T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | in_progress |
+| T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | merged |
 | T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | merged |
 | T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | in_progress |
-| T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | pending |
+| T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | in_progress |
 
 ---
 
@@ -976,6 +976,11 @@ the template-to-run e2e hides this by using separate providers for the lifecycle
 stimulus adapters. Remove (or never create) planted target rows when a run's range is torn
 down, verify stimulus targets correspond to nodes the lifecycle actually provisioned, and
 make the e2e use one shared provider ending with an empty inventory.
+
+Also (T23 review): a manual teardown of a range left INVALID by a failed provision stalls
+on `compute.workload.power_off` of a VM that was never created. Teardown steps for
+resources that do not exist must complete as already-absent (idempotent, recorded), never
+stall — if the fix belongs in `workflow/`, report it rather than changing it.
 
 Acceptance:
 1. After teardown, no planted `range_node` rows remain for the reservation.
