@@ -1,0 +1,130 @@
+"""Every route of the API with a valid request, for the authorization and tenancy sweeps."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from .conftest import World, window
+
+
+@dataclass(frozen=True)
+class Route:
+    method: str
+    path: str
+    body: Callable[[World], Any] | None = None
+    params: Callable[[World], dict[str, str]] | None = None
+    resource: bool = True
+    """True when the path names a tenant-owned resource (must be 404 across tenants)."""
+    filtered_list: bool = False
+    """A list route: it answers 200 with only what the caller may see."""
+
+    def target(self, w: World) -> str:
+        ids = {
+            "{revision}": w.ids["revision"],
+            "{draft}": w.ids["draft"],
+            "{topology}": w.ids["topology"],
+            "{reservation}": w.ids["reservation"],
+            "{sandbox}": w.ids["sandbox_reservation"],
+            "{range}": w.ids["range"],
+            "{run}": w.ids["run"],
+            "{job}": w.ids["job"],
+            "{grant}": w.ids["grant"],
+            "{component}": w.ids["component"],
+        }
+        path = self.path
+        for key, value in ids.items():
+            path = path.replace(key, value)
+        return path
+
+
+def _doc(w: World) -> dict[str, Any]:
+    return {"topology": w.document}
+
+
+ROUTES: tuple[Route, ...] = (
+    # governance and catalog
+    Route("GET", "/policy", resource=False),
+    Route("GET", "/audit", resource=False),
+    Route("GET", "/catalog/components", resource=False),
+    Route("GET", "/catalog/components/{component}", resource=False),
+    Route("GET", "/catalog/templates", resource=False),
+    Route("GET", "/catalog/templates/inline-dut", resource=False),
+    Route("POST", "/catalog/templates/inline-dut/instantiate", lambda w: {}, resource=False),
+    # topologies
+    Route("POST", "/topologies/validate", _doc, resource=False),
+    Route("POST", "/topologies", _doc, resource=False),
+    Route("GET", "/topologies", resource=False),
+    Route("GET", "/topologies/{topology}/revisions"),
+    Route("POST", "/topologies/{topology}/revisions", _doc),
+    Route("GET", "/revisions/{revision}"),
+    Route("PUT", "/revisions/{draft}", _doc),
+    Route("GET", "/revisions/{revision}/diagnostics"),
+    Route("POST", "/revisions/{draft}/approve", lambda w: {}),
+    Route("POST", "/revisions/{draft}/reject", lambda w: {}),
+    Route("GET", "/revisions/{revision}/diff", params=lambda w: {"against": w.ids["revision"]}),
+    # reservations
+    Route(
+        "POST",
+        "/reservations",
+        lambda w: {"revision_id": w.ids["revision"], "window": window(w.env, days=3)},
+    ),
+    Route("GET", "/reservations", resource=False, filtered_list=True),
+    Route("GET", "/reservations/{reservation}"),
+    Route("GET", "/reservations/{reservation}/plan"),
+    Route("POST", "/reservations/{reservation}/approve"),
+    Route("POST", "/reservations/{reservation}/reject", lambda w: {"reason": "no"}),
+    Route(
+        "POST",
+        "/reservations/{reservation}/extend",
+        lambda w: {"new_end": "2026-01-02T08:00:00Z"},
+    ),
+    Route("POST", "/reservations/{reservation}/cancel"),
+    # ranges and jobs
+    Route("POST", "/ranges", lambda w: {"reservation_id": w.ids["reservation"]}),
+    Route("GET", "/ranges", resource=False, filtered_list=True),
+    Route("GET", "/ranges/{range}"),
+    Route("POST", "/ranges/{range}/reset"),
+    Route("POST", "/ranges/{range}/teardown", lambda w: {}),
+    Route("POST", "/ranges/{range}/reconcile"),
+    Route("GET", "/jobs/{job}"),
+    # test cases
+    Route("GET", "/testcases", resource=False),
+    Route("GET", "/testcases/tcs_ipsBaselineHttp", resource=False),
+    Route(
+        "POST",
+        "/testcases/tcs_ipsBaselineHttp/resolve",
+        lambda w: {"reservation_id": w.ids["reservation"]},
+    ),
+    # runs and evidence
+    Route(
+        "POST",
+        "/runs",
+        lambda w: {"stimulus_plan_id": w.ids["plan"], "range_id": w.ids["range"]},
+    ),
+    Route("GET", "/runs", resource=False, filtered_list=True),
+    Route("GET", "/runs/{run}"),
+    Route(
+        "POST",
+        "/runs/{run}/approve",
+        lambda w: {"role": "template_owner", "manifest_hash": "sha256:" + "0" * 64},
+    ),
+    Route("POST", "/runs/{run}/start"),
+    Route("POST", "/runs/{run}/stop", lambda w: {"reason": "test"}),
+    Route("GET", "/runs/{run}/timeline"),
+    Route("GET", "/runs/{run}/evidence"),
+    Route("GET", "/runs/{run}/scorecard"),
+    Route("GET", "/runs/{run}/evidence/export"),
+    # access
+    Route(
+        "POST",
+        "/reservations/{sandbox}/access-grants",
+        lambda w: {"protocol": "wireguard", "targets": ["seg-1"]},
+    ),
+    Route("GET", "/reservations/{sandbox}/access-grants"),
+    Route("GET", "/access-grants/{grant}/config"),
+    Route("DELETE", "/access-grants/{grant}"),
+)
+
+PUBLIC_PATHS = frozenset({"/health"})
