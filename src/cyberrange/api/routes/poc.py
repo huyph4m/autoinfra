@@ -22,9 +22,11 @@ in the charter (``stop_authority_mismatch``).
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
+from pydantic import Field
 
 from cyberrange.api import lookups
 from cyberrange.api import poc_schemas as p
@@ -38,7 +40,12 @@ from cyberrange.api.context import (
     run_idempotent,
 )
 from cyberrange.api.routes.evidence import load_package
-from cyberrange.api.routes.ranges import job_location, job_view
+from cyberrange.api.routes.ranges import (
+    decide_for_record,
+    job_location,
+    job_view,
+    require_for_record,
+)
 from cyberrange.api.routes.reservations import require_provisionable
 from cyberrange.api.routes.runs import render_run, snapshot_receipts
 from cyberrange.api.views import provision_result, teardown_result
@@ -57,7 +64,7 @@ from cyberrange.domain import (
 )
 from cyberrange.evidence import Scorecard
 from cyberrange.evidence.package import ARTIFACT_DIR, SCORECARD_NAME
-from cyberrange.inventory import ReservationState
+from cyberrange.inventory import ReservationRecord, ReservationState
 from cyberrange.poc import (
     BakeOffCandidate,
     BusinessBaselineResult,
@@ -77,6 +84,7 @@ from cyberrange.poc import (
 )
 from cyberrange.poc.records import BaselineReading
 from cyberrange.poc.session import K_SESSION
+from cyberrange.poc.vendor import VendorMember
 from cyberrange.policy import Action
 from cyberrange.runs import RunNotApprovedError, RunRequest
 from cyberrange.topology import RevisionStatus, TopologyRevision
@@ -743,20 +751,22 @@ def start_run(run_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep)
 )
 def request_vendor_access(reservation_id: str, body: p.VendorAccessRequestBody, g: GateDep):
     ctx = lookups.poc_session(g, reservation_id)
-    res = ctx.reservation
-    decision = g.decide(
+    res = _with_vendor_members(g, ctx.reservation)
+    decision = decide_for_record(
+        g,
         Action.VENDOR_MANAGEMENT_ACCESS,
+        res,
         resource_type="vendor_access",
         resource_id=res.id,
-        reservation=res.reservation,
         site=res.reservation.site,
     )
     if decision.denied:  # approval_required is the expected effect; anything else is refused
-        g.require(
+        require_for_record(
+            g,
             Action.VENDOR_MANAGEMENT_ACCESS,
+            res,
             resource_type="vendor_access",
             resource_id=res.id,
-            reservation=res.reservation,
             site=res.reservation.site,
         )
     grant = g.s.poc_vendor.request_access(
@@ -767,6 +777,97 @@ def request_vendor_access(reservation_id: str, body: p.VendorAccessRequestBody, 
         duration_seconds=body.duration_seconds,
     )
     return _grant_view(grant)
+
+
+class VendorMemberRequest(m.StrictRequest):
+    principal: str = Field(
+        min_length=1, max_length=128, description="A party the approved charter names."
+    )
+    targets: list[str] = Field(
+        min_length=1, description="DUT nodes the charter approves (never wider)."
+    )
+
+
+class VendorMemberView(m.View):
+    id: str
+    reservation_id: str
+    principal: str
+    targets: list[str]
+    recorded_by: str
+    recorded_at: datetime
+    revoked_at: datetime | None
+
+
+class VendorMemberList(m.View):
+    items: list[VendorMemberView]
+    count: int
+
+
+def _with_vendor_members(g: Gate, record: ReservationRecord) -> ReservationRecord:
+    """The stored reservation with the recorded vendor members overlaid (for the vendor
+    flow's policy checks only; nothing is written)."""
+    return record.evolve(reservation=g.s.poc_vendor.with_members(record.reservation))
+
+
+def _member_view(member: VendorMember) -> VendorMemberView:
+    return VendorMemberView(
+        id=member.id,
+        reservation_id=member.reservation_id,
+        principal=member.principal,
+        targets=list(member.targets),
+        recorded_by=member.recorded_by,
+        recorded_at=member.recorded_at,
+        revoked_at=member.revoked_at,
+    )
+
+
+@router.post(
+    "/reservations/{reservation_id}/vendor-members",
+    status_code=201,
+    response_model=VendorMemberView,
+    summary="Record a vendor operator as a member of the POC reservation (an approver)",
+    description=(
+        "Names the party that may later request just-in-time management access. The caller "
+        "must hold an approver role (``poc.charter_approve``) and cannot record themselves; "
+        "the party must be one the approved charter names, and the targets DUT nodes it "
+        "approves. Tenant-scoped and audited. It grants nothing by itself: the vendor still "
+        "requests access, an approver approves it, and the vendor activates it. Closeout ends "
+        "the membership with the vendor grants."
+    ),
+)
+def record_vendor_member(
+    reservation_id: str, body: VendorMemberRequest, g: GateDep
+) -> VendorMemberView:
+    ctx = lookups.poc_session(g, reservation_id)
+    res = ctx.reservation
+    g.require(Action.POC_CHARTER_APPROVE, resource_type="vendor_access", resource_id=res.id)
+    if res.state is not ReservationState.HELD:
+        raise ConflictError(
+            f"reservation {res.id} is {res.state.value}",
+            code="reservation_closed",
+            details={"state": res.state.value},
+        )
+    member = g.s.poc_vendor.record_member(
+        actor=g.principal,
+        reservation=res.reservation,
+        principal=body.principal,
+        targets=body.targets,
+    )
+    return _member_view(member)
+
+
+@router.get(
+    "/reservations/{reservation_id}/vendor-members",
+    response_model=VendorMemberList,
+    summary="The vendor members recorded on the POC reservation",
+)
+def list_vendor_members(reservation_id: str, g: GateDep) -> VendorMemberList:
+    ctx = _view_session(g, reservation_id)
+    items = [
+        _member_view(member)
+        for member in g.s.poc_vendor.members_for(ctx.reservation.id, tenant=g.principal.tenant)
+    ]
+    return VendorMemberList(items=items, count=len(items))
 
 
 @router.get(
@@ -796,18 +897,18 @@ def approve_vendor_grant(grant_id: str, body: p.VendorApproveRequest, g: GateDep
 
 
 def _require_grantee_action(g: Gate, grant: VendorGrant) -> None:
-    """Using vendor access is the vendor operator's: a member of the reservation, inside its
-    window (the effect is ``approval_required``, which is the expected one; the grant itself
-    carries the approval)."""
-    res = lookups.reservation_of(g, grant.reservation_id)
+    """Using vendor access is the vendor operator's: a member of the reservation (recorded
+    at compile time or by :func:`record_vendor_member`), inside its window while it is held
+    (the effect is ``approval_required``, which is the expected one; the grant itself carries
+    the approval)."""
+    res = _with_vendor_members(g, lookups.reservation_of(g, grant.reservation_id))
     kwargs: dict[str, Any] = {
         "resource_type": "vendor_access",
         "resource_id": grant.id,
-        "reservation": res.reservation,
         "site": res.reservation.site,
     }
-    if g.decide(Action.VENDOR_MANAGEMENT_ACCESS, **kwargs).denied:
-        g.require(Action.VENDOR_MANAGEMENT_ACCESS, **kwargs)
+    if decide_for_record(g, Action.VENDOR_MANAGEMENT_ACCESS, res, **kwargs).denied:
+        require_for_record(g, Action.VENDOR_MANAGEMENT_ACCESS, res, **kwargs)
 
 
 @router.post(

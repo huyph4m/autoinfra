@@ -41,6 +41,7 @@ from cyberrange.compiler.model import (
 )
 from cyberrange.compiler.realize import (
     device_of,
+    is_collector,
     is_compute,
     is_enclave,
     is_physical,
@@ -400,6 +401,30 @@ class _Builder:
                         summary=f"clone VM {node.id} from {template}",
                     )
                 )
+        # On an ESXi site the telemetry adapter attaches a collector to a VM named after the
+        # collector node that the reservation owns, so the compiler clones it from the
+        # approved collector image first. The clone has a compensation like every other
+        # clone, so teardown and reconcile cover it. (The mock collector is a pure record.)
+        if self.site.esxi is not None:
+            for node in self.topology.nodes:
+                if not is_collector(node):
+                    continue
+                template = self._image_of(node)
+                self._add(
+                    _Raw(
+                        ref=f"collector-vm:{node.id}",
+                        stage=PlanStage.COMPUTE,
+                        family=family,
+                        operation="compute.vm.clone",
+                        target=node.id,
+                        params={
+                            "template": template,
+                            **self._sizing(node),
+                            **self._placement_hints(node.id),
+                        },
+                        summary=f"clone collector VM {node.id} from {template}",
+                    )
+                )
         # Physical devices are reserved first (RESERVE stage).
         lab = self._family(AdapterFamily.PHYSICAL_LAB) if self.physical_nodes else None
         for node in self.topology.nodes:
@@ -583,6 +608,9 @@ class _Builder:
                         family=tele,
                         operation="telemetry.collector.attach",
                         target=node.id,
+                        depends=(
+                            (f"collector-vm:{node.id}",) if self.site.esxi is not None else ()
+                        ),
                         covers_nodes=frozenset({node.id}),
                         summary=f"attach collector {node.id}",
                     )
@@ -923,6 +951,9 @@ def _teardown_raws(
         depends: tuple[str, ...] = ()
         if comp in ("compute.workload.delete", "physical.device.release"):
             depends = (f"stop:{raw.target}",) if f"stop:{raw.target}" in stop_refs else ()
+            if raw.ref.startswith("collector-vm:"):
+                # The collector VM goes only after its collector is detached.
+                depends = (*depends, f"telemetry.collector.detach:{raw.target}")
         elif comp == "telemetry.collector.detach":
             depends = (f"export:{raw.target}",) if f"export:{raw.target}" in export_refs else ()
         elif comp == "network.segment.delete":

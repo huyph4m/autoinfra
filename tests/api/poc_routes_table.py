@@ -87,6 +87,12 @@ POC_ROUTES: tuple[PocRoute, ...] = (
         lambda w: {"targets": ["dut"], "duration_seconds": 60},
     ),
     PocRoute("GET", "/poc/reservations/{reservation}/vendor-access"),
+    PocRoute(
+        "POST",
+        "/poc/reservations/{reservation}/vendor-members",
+        lambda w: {"principal": "vendor-1", "targets": ["dut"]},
+    ),
+    PocRoute("GET", "/poc/reservations/{reservation}/vendor-members"),
     PocRoute("POST", "/poc/vendor-grants/{grant}/approve", lambda w: {"role": "security_approver"}),
     PocRoute("POST", "/poc/vendor-grants/{grant}/activate"),
     PocRoute("POST", "/poc/vendor-grants/{grant}/check", lambda w: {"target": "dut"}),

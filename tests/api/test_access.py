@@ -137,7 +137,8 @@ def test_teardown_revokes_access_before_the_reservation_is_released(world: World
     assert grant.status is GrantStatus.REVOKED and grant.credentials_revoked
     # after the reservation is released nothing new can be issued on it, even in the window
     again = api.post(path(world), TRAINER, BODY)
-    assert again.status_code == 409 and again.json()["code"] == "reservation_closed"
+    assert again.status_code == 403 and again.json()["code"] == "policy_denied"
+    assert "released" in again.json()["detail"]  # refused by the policy, not by the route
 
 
 def test_access_needs_an_active_range(env: Env) -> None:
