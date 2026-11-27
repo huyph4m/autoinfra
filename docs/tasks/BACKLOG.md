@@ -27,7 +27,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | merged |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T04 T06 T07 T11 T12 T13 | merged |
-| T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | pending |
+| T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | in_progress |
 | T16 | REST API | 5 | T02–T14 | pending |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
@@ -37,7 +37,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T22 | Align shipped test-case catalog with the real stimulus adapters | 5 | T11 T12 T14 | merged |
 | T23 | Access integration: revoke before teardown, compiler site-to-site wiring | 5 | T08 T10 T13 T20 | merged |
 | T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | merged |
-| T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | in_progress |
+| T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | merged |
 | T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | in_progress |
 
@@ -613,6 +613,12 @@ bake-off: N candidates each get the **same pinned manifest inputs in separate ra
 compare runs whose pins differ or whose evidence is not valid; vendor JIT management
 access scoped to a separate management boundary (no generator, cross-tenant,
 control-plane, or unapproved target access); closeout checklist.
+
+Also (from T23/T25 reviews): the approved charter is the source of the site-to-site route
+matrix — implement a production `RouteMatrixSource` (the compiler's injectable source in
+`compiler/access_wiring.py`) that reads the matrix from the approved charter bound to the
+reservation, fails closed when none is approved, and never invents defaults. Bake-off
+candidates must each resolve with no control-class or OS mismatch (T25 resolver codes).
 
 Acceptance:
 1. A POC cannot be provisioned without an approved charter; test cases outside the charter are refused.

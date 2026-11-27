@@ -227,6 +227,20 @@ def test_over_volume_binding_is_needs_authoring_never_a_plan(make_resolver, cloc
     assert "150000000000" in rejected.reason
 
 
+def test_tool_type_without_a_volume_model_fails_closed(
+    make_resolver, clock, ids, monkeypatch
+) -> None:
+    from cyberrange.testcases import volume
+
+    monkeypatch.delitem(volume.VOLUME_MODELS, "traffic_generator")
+    case = _traffic_case(rate_pps=1000, duration_seconds=60)
+    resolver = make_resolver(catalog=_catalog(case, clock, ids, preferred="trex"))
+    res = _resolve(resolver, "tcs_volumeCase", fx.ips_topology())
+    assert res.status is ResolutionStatus.NEEDS_AUTHORING
+    assert res.plan is None
+    assert res.unmet[0].rejected[0].code == "volume_unverifiable"
+
+
 def test_requested_volume_budget_below_the_implied_volume_is_rejected(
     make_resolver, clock, ids
 ) -> None:
