@@ -44,6 +44,7 @@ from cyberrange.api.schemas import Problem
 from cyberrange.api.services import Services, build_services
 from cyberrange.api.settings import Settings
 from cyberrange.domain import Clock, IdFactory
+from cyberrange.web import mount_designer
 
 LOG = logging.getLogger("cyberrange.api")
 API_PREFIX = "/api/v1"
@@ -128,6 +129,8 @@ def create_app(
     install_error_handlers(app)
     for router in _ROUTERS:
         app.include_router(router, prefix=API_PREFIX)
+    # static designer bundle at /designer (GET only, outside the API schema and its auth)
+    mount_designer(app)
 
     if not identity_provider.production_ready:
 
