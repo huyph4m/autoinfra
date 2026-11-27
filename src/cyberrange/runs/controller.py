@@ -776,9 +776,13 @@ class RunController:
 
     def _provisioned_workload(self, record: RunRecord, node_id: str) -> bool:
         """True when the range lifecycle created a VM/container named ``node_id`` for this
-        reservation and tenant (the provider's truth, not the topology's intent)."""
-        found = self._provider.by_name(record.reservation_id, node_id, _WORKLOAD_KINDS)
-        return found is not None and found.tenant == record.tenant
+        reservation and tenant and it is completely provisioned (a partial row is refused).
+        Every row of the reservation is considered, not the first name match, so a
+        same-named row of another tenant cannot mask it (the provider's truth, not intent)."""
+        return any(
+            row.name == node_id and row.tenant == record.tenant and row.state == "present"
+            for row in self._provider.inventory(record.reservation_id, kinds=_WORKLOAD_KINDS)
+        )
 
     def _verify_targets_provisioned(self, record: RunRecord, specs: Sequence[EngineRecord]) -> None:
         """Refuse, before anything is planted or attached, a stimulus target the lifecycle
@@ -821,9 +825,9 @@ class RunController:
                         os=node.os,
                     )
                     self._set_planters(planted, (record.id,))
-                elif existing.attributes.get(_PLANTED_BY):
-                    owners = tuple(existing.attributes[_PLANTED_BY])
-                    if record.id not in owners:
+                else:
+                    owners = _planters(existing)
+                    if owners and record.id not in owners:
                         self._set_planters(existing, (*owners, record.id))
 
     def _set_planters(self, resource: ProviderResource, owners: tuple[str, ...]) -> None:
@@ -839,7 +843,7 @@ class RunController:
         removed: list[str] = []
         with self._lock:
             for row in self._provider.inventory(record.reservation_id, kinds=(RANGE_NODE_KIND,)):
-                owners = list(row.attributes.get(_PLANTED_BY) or ())
+                owners = list(_planters(row))
                 if record.id not in owners:
                     continue
                 owners.remove(record.id)
@@ -1995,20 +1999,7 @@ class RunController:
         )
         self._mutate(run_id, result=result)
 
-    def _cleanup(self, run_id: str, work: _RunWork) -> None:
-        """Stop adapters, detach this run's engines (only after their ground truth is
-        exported), revoke the runner identity. Never touches resources outside the run."""
-        record = self.get(run_id)
-        for name in sorted({e.adapter for e in record.engines}):
-            self._call(
-                record,
-                self._adapters[name],
-                "lifecycle.stop",
-                ("cleanup-stop", name),
-                parameters={"reason": "cleanup"},
-                tolerate=True,
-            )
-        retained: list[str] = []
+    def _detach_engines(self, record: RunRecord, work: _RunWork, retained: list[str]) -> None:
         for engine in record.engines:
             if engine.name not in work.exported:
                 # Its ground truth was never exported (or confirmed absent): detaching would
@@ -2023,7 +2014,25 @@ class RunController:
                 target=engine.name,
                 tolerate=True,
             )
-        unplanted = self._unplant_targets(record)
+
+    def _cleanup(self, run_id: str, work: _RunWork) -> None:
+        """Stop adapters, detach this run's engines (only after their ground truth is
+        exported), revoke the runner identity. Never touches resources outside the run."""
+        record = self.get(run_id)
+        for name in sorted({e.adapter for e in record.engines}):
+            self._call(
+                record,
+                self._adapters[name],
+                "lifecycle.stop",
+                ("cleanup-stop", name),
+                parameters={"reason": "cleanup"},
+                tolerate=True,
+            )
+        retained: list[str] = []
+        try:
+            self._detach_engines(record, work, retained)
+        finally:
+            unplanted = self._unplant_targets(record)
         self._revoke_identity(run_id, reason="run closed")
         self._emit(
             self.get(run_id),
@@ -2341,6 +2350,18 @@ class RunController:
 
 def _json(value: Any) -> bytes:
     return canonical_json(value).encode("utf-8")
+
+
+def _planters(row: ProviderResource) -> tuple[str, ...]:
+    """The run IDs stamped on a planted row. A missing, empty or malformed stamp (anything
+    but a list/tuple of non-empty strings) yields ``()``: the row is foreign, so it is never
+    stamped and never removed (invariants 1 and 3)."""
+    value = row.attributes.get(_PLANTED_BY)
+    if not isinstance(value, (list, tuple)):
+        return ()
+    if not all(isinstance(owner, str) and owner for owner in value):
+        return ()
+    return tuple(value)
 
 
 def _requirement(test_case: TestCase, requirement_id: str) -> StimulusRequirement:

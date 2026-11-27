@@ -549,11 +549,21 @@ class EsxiTelemetryAdapter(EsxiAdapter, TelemetryAdapter):
             call.record_affected(collector)
 
     def do_telemetry_collection_stop(self, call: Call) -> None:
-        collector = self._collector(call)
+        """Absent-tolerant like ``delete``: a collector that was never attached is
+        ``already_absent``; a partial one is stopped. Ownership is still proven."""
+        collector = self._find_row(call, COLLECTOR)
+        if collector is None:
+            call.outputs["already_absent"] = True
+            return
         self._attached_vm(call, collector)
         self._set(call, collector, running=False, attributes={"collection": "stopped"})
 
     def do_telemetry_artifacts_export(self, call: Call) -> None:
+        if self._find_row(call, COLLECTOR) is None:
+            # Nothing was collected: succeed with no artifacts (never synthesize one), so
+            # the evidence layer sees an empty export (invariant 5).
+            call.outputs["already_absent"] = True
+            return
         call.artifacts.extend(self._artifacts_of(self._collector(call)))
 
     def do_telemetry_source_remove(self, call: Call) -> None:

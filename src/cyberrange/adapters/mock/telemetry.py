@@ -68,7 +68,12 @@ class MockTelemetryAdapter(MockAdapter, TelemetryAdapter):
         self.update(call, self._collector(call), running=False)
 
     def do_telemetry_collection_stop(self, call: Call) -> None:
-        self.update(call, self._collector(call), running=False)
+        """Absent-tolerant like ``delete``; ownership is still enforced by ``update``."""
+        collector = self.find(call, ("collector",))
+        if collector is None:
+            call.outputs["already_absent"] = True
+            return
+        self.update(call, collector, running=False)
 
     def _artifacts_of(self, collector: ProviderResource) -> list[ArtifactRef]:
         out = []
@@ -94,7 +99,13 @@ class MockTelemetryAdapter(MockAdapter, TelemetryAdapter):
         return out
 
     def do_telemetry_artifacts_export(self, call: Call) -> None:
-        call.artifacts.extend(self._artifacts_of(self._collector(call)))
+        collector = self.find(call, ("collector",))
+        if collector is None:
+            # Nothing was collected: succeed with no artifacts (never synthesize one), so
+            # the evidence layer sees an empty export (invariant 5).
+            call.outputs["already_absent"] = True
+            return
+        call.artifacts.extend(self._artifacts_of(self.resolve(call, ("collector",))))
 
     def do_telemetry_source_remove(self, call: Call) -> None:
         found = self.find(call, ("telemetry_source",))

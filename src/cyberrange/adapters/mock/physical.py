@@ -114,6 +114,10 @@ class MockPhysicalLabAdapter(MockAdapter, PhysicalLabAdapter):
         self._pdu(call, True, cycle=True)
 
     def do_physical_pdu_power_off(self, call: Call) -> None:
+        """Absent-tolerant like ``delete``; ownership is still enforced by ``update``."""
+        if self.find(call, ("device_lease",)) is None:
+            call.outputs["already_absent"] = True
+            return
         self._pdu(call, False)
 
     def _remove(self, call: Call, kind: str) -> None:

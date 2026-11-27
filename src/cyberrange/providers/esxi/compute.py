@@ -232,7 +232,14 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
         self._power(call, True, "on")
 
     def do_compute_workload_power_off(self, call: Call) -> None:
-        self._power(call, False, "off")
+        """Absent-tolerant and idempotent, like ``delete``: a VM that was never created is
+        ``already_absent``; a partial one is powered off. Ownership is still enforced by
+        ``update`` (another reservation's VM is refused)."""
+        vm = self.find(call, ("vm",))
+        if vm is None:
+            call.outputs["already_absent"] = True
+            return
+        self.update(call, vm, lambda: self.client.set_power(vm.id, running=False, power="off"))
 
     def do_compute_workload_delete(self, call: Call) -> None:
         vm = self.find(call, ("vm",))
