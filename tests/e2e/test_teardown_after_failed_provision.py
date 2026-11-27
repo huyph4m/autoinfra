@@ -183,8 +183,7 @@ def test_teardown_after_a_clone_fault_during_provision_succeeds(backend: str, nt
     # teardown says so instead of looking like a clean export.
     assert torn.already_absent, "the workloads the failed provision never created are absent"
     assert torn.empty_evidence_exports, "an empty evidence export must be surfaced"
-    assert set(torn.empty_evidence_exports) <= {
-        entry.split(":", 1)[1]
-        for entry in torn.already_absent
-        if entry.startswith("telemetry.artifacts.export:")
-    }
+    assert {
+        n.target for n in torn.already_absent if n.operation == "telemetry.artifacts.export"
+    } == set(torn.empty_evidence_exports)
+    assert torn.unverified_steps == ()

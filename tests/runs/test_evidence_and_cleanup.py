@@ -171,9 +171,7 @@ def test_requirements_cover_the_whole_timeline_and_are_never_empty(world: World)
 
 
 def _case(world: World, plan):
-    return world.controller._catalog.get(
-        plan.test_case.test_case_id, plan.test_case.number
-    ).test_case
+    return world.catalog.get(plan.test_case.test_case_id, plan.test_case.number).test_case
 
 
 def test_qualification_inputs_that_would_enforce_nothing_are_refused() -> None:
