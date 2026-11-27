@@ -25,11 +25,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from cyberrange.adapters.backend import SimulatedBackend
 from cyberrange.adapters.contract import Call, TrafficAttackAdapter
 from cyberrange.adapters.errors import AdapterRejectedError, ErrorCode
 from cyberrange.adapters.manifest import CapabilityManifest, InputKind
 from cyberrange.adapters.mock.base import MockAdapter
-from cyberrange.adapters.mock.provider import MockProvider
 from cyberrange.adapters.model import ArtifactRef, ProviderResource, WorkloadContext
 from cyberrange.domain import (
     AuditSink,
@@ -83,7 +83,7 @@ class StimulusAdapter(MockAdapter, TrafficAttackAdapter):
     def __init__(
         self,
         *,
-        provider: MockProvider,
+        provider: SimulatedBackend,
         driver: StimulusDriver,
         manifest: CapabilityManifest,
         clock: Clock,

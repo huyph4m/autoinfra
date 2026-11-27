@@ -30,7 +30,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T15 | POC charter, blueprints, bake-off | 5 | T03 T07 T08 T09 T10 T12 T13 T14 | merged |
 | T16 | REST API | 5 | T02–T14 | merged |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | merged |
-| T18 | CLI, end-to-end scenarios, runbooks | 7 | T15 T16 T19 T30 | pending |
+| T18 | CLI, end-to-end scenarios, runbooks | 7 | T15 T16 T19 T30 | in_progress |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
@@ -42,7 +42,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
 | T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | merged |
-| T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | in_progress |
+| T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | merged |
 | T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | in_progress |
 | T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | pending |
 
@@ -718,7 +718,7 @@ Acceptance:
 ## T18 — CLI, end-to-end scenarios, runbooks
 
 **Plan:** §10 (all five scenarios), §12 runbooks and service targets, §13 acceptance gates, §14 first-30-days mock exercise.
-**Owns:** `src/cyberrange/cli.py`, `tests/e2e/`, `tests/cli/`, `docs/runbooks/`, `docs/acceptance.md`
+**Owns:** `src/cyberrange/cli.py`, `tests/e2e/`, `tests/cli/`, `docs/runbooks/`, `docs/acceptance.md`, `src/cyberrange/evidence/` and `tests/evidence/` (T07 gaps only)
 **Depends:** T15, T16, T19, T30
 
 Scope:
@@ -1152,7 +1152,7 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
 ## T32 — POC hardening follow-ups from the T29 review
 
 **Plan:** §7, §10.4. Raised by the T29 review (`docs/reviews/T29.md`).
-**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_poc_*.py`, `tests/runs/`, `tests/workflow/`
+**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `src/cyberrange/api/sites.py`, `src/cyberrange/api/services.py`, `tests/api/test_poc_*.py`, `tests/api/test_esxi_composition.py`, `tests/runs/`, `tests/workflow/`
 **Depends:** T29, T30, T31
 
 1. (F2) Define one `PocSessionRequiredError` in `cyberrange.domain` and use it from both the
@@ -1162,5 +1162,10 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
 3. (nits 2, 4, 5) Keyed-replay tests for POC run start, release, provision and bake-off
    create; a test pinning the compile-time charter binding; an API-level
    `stop_authority_mismatch` test. Document per-candidate `starts_at` in the route.
+4. (T29 nit 1, strict half) Make `poc_guard` a required constructor argument of
+   `RunController` and `RangeLifecycleService` (no allow-all default).
+5. (T30 nits 5–7) Remove the unreachable `unsupported_site_provider` branch in
+   `api/sites.py`; give startup `connect()` a timeout and disconnect already-connected
+   clients when composition fails part-way; add a mixed-inventory run on the mock site.
 
 Acceptance: each item has a test that fails without the change; all suites pass.

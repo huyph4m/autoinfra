@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from cyberrange.adapters import AdapterRejectedError
-from cyberrange.adapters.mock import MockProvider
+from cyberrange.adapters.backend import ProviderInventory
 from cyberrange.adapters.model import ProviderResource
 from cyberrange.domain import RunLimits
 
@@ -153,7 +153,7 @@ def enforce_implied_volume(implied_bytes: int, requested: int | None, limits: Ru
 
 
 def resolve_target(
-    mock: MockProvider, reservation_id: str, name: str, tenant: str
+    mock: ProviderInventory, reservation_id: str, name: str, tenant: str
 ) -> ProviderResource:
     """The range-owned lab-data topology node named ``name`` in ``reservation_id``.
 
@@ -193,7 +193,7 @@ def resolve_target(
 
 
 def resolve_targets(
-    mock: MockProvider, reservation_id: str, names: Iterable[str], tenant: str
+    mock: ProviderInventory, reservation_id: str, names: Iterable[str], tenant: str
 ) -> list[ProviderResource]:
     return [resolve_target(mock, reservation_id, name, tenant) for name in names]
 
