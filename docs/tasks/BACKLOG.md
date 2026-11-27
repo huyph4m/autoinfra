@@ -30,7 +30,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T15 | POC charter, blueprints, bake-off | 5 | T03 T07 T08 T09 T10 T12 T13 T14 | merged |
 | T16 | REST API | 5 | T02–T14 | in_progress |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
-| T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
+| T18 | CLI, end-to-end scenarios, runbooks | 7 | T15 T16 T19 T30 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
 | T21 | Telemetry adapter for vCenter (ESXi) sites | 4 | T06 T19 | merged |
@@ -42,6 +42,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
 | T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | pending |
+| T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 | pending |
+| T31 | Policy and compiler follow-ups from the T16 review | 6 | T16 | pending |
 
 ---
 
@@ -716,7 +718,7 @@ Acceptance:
 
 **Plan:** §10 (all five scenarios), §12 runbooks and service targets, §13 acceptance gates, §14 first-30-days mock exercise.
 **Owns:** `src/cyberrange/cli.py`, `tests/e2e/`, `tests/cli/`, `docs/runbooks/`, `docs/acceptance.md`
-**Depends:** T15, T16
+**Depends:** T15, T16, T19, T30
 
 Scope:
 - Known T07 gaps to close here or in a follow-up before `verify` ships:
@@ -1081,3 +1083,49 @@ Acceptance:
 1. Requesting, starting or provisioning a run for a charter-bound reservation outside the POC services is refused.
 2. The POC routes drive a charter from creation through closeout in an API test, with RBAC and tenant scoping as in T16.
 3. No POC route accepts a run record, receipt, scorecard or reservation from the request body.
+
+---
+
+## T30 — API composition for ESXi (vCenter + VDS) sites
+
+**Plan:** amendment A1, §6. Raised by the T16 review (`docs/reviews/T16.md`).
+**Owns:** `src/cyberrange/api/`, `tests/api/`, `docs/openapi.json`, `src/cyberrange/runs/`, `tests/runs/`, `src/cyberrange/stimulus/`, `tests/stimulus/`, `src/cyberrange/adapters/`, `tests/adapters/`
+**Depends:** T16, T19, T21
+
+The T16 composition root refuses any site whose provider is not mock
+(`unsupported_site_provider`), so the project owner's vCenter cannot be driven through the
+API. Make ESXi sites composable:
+- Per site, build the adapters with `build_esxi_adapters(client, ...)` and register them in
+  the workflow `AdapterRegistry` with `site=`; support several sites (the root currently
+  requires exactly one).
+- An explicit setting chooses `FakeVSphereClient` (the default) or
+  `PyVmomiClient(EsxiSiteConfig, site=...)`. The real client is used only for a site whose
+  inventory entry is `provider: esxi` and only when enabled for that site; there is never a
+  silent fallback between them, and a misconfigured site refuses to start.
+- Credentials only via `VCenterEndpoint.credentials` (a `SecretRef`) resolved inside
+  `PyVmomiClient`; no secret values in settings, logs or tests.
+- Introduce a provider-inventory protocol so `RunController`, `SimulatedRangeProbe`, the
+  snapshot inventory and the stimulus adapters stop depending on `MockProvider` concretely,
+  with mock and ESXi implementations.
+
+Acceptance:
+1. An API test provisions, runs and tears down a range on an ESXi site backed by `FakeVSphereClient`, with evidence export.
+2. Settings that would select `PyVmomiClient` without an explicit per-site opt-in, or with a non-`secret://` credential, are refused at startup with a stable code.
+3. Mixed mock + ESXi inventories compose; existing mock-only behaviour is unchanged.
+4. No test contacts a real vCenter.
+
+---
+
+## T31 — Policy and compiler follow-ups from the T16 review
+
+**Plan:** §9, §10.2. Raised by the T16 review (`docs/reviews/T16.md`).
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `tests/api/test_access.py`
+**Depends:** T16
+
+1. Policy treats a released (or expired/cancelled) reservation as approved; make it fail
+   closed at the source and drop the API route workaround once covered.
+2. The compiler never records requested access grants on the reservation/plan, so the API can
+   grant VPN access only to the reservation owner. Record requested grantees (trainees,
+   plan §10.2) at compile time and let the grant route issue grants to recorded grantees only.
+
+Acceptance: each item has a test that fails without the fix; all suites pass.
