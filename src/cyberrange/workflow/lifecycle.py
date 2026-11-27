@@ -164,7 +164,6 @@ class RangeLifecycleService:
         readiness_gate: ReadinessGate | None = None,
         access_revoker: AccessRevoker | None = None,
         access_sweepers: Sequence[AccessSweeper] = (),
-        expiry_skew: timedelta = timedelta(seconds=5),
         context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
     ) -> None:
         self._store = store
@@ -178,7 +177,6 @@ class RangeLifecycleService:
         self._gate = readiness_gate if readiness_gate is not None else ReadinessGate()
         self._access = access_revoker
         self._sweepers = tuple(access_sweepers)
-        self._skew = expiry_skew
         self._ttl = context_ttl
 
     # -- provision ------------------------------------------------------------------
@@ -300,14 +298,17 @@ class RangeLifecycleService:
         actor = screen_actor(actor)
         reason = screen_reason(reason)
         self.sweep_access(actor=actor)
-        # One clock read decides who is due; ``expiry_skew`` covers the instant
-        # ``ReservationService.expire_due`` reads next, so a reservation that crosses its
-        # expiry between the two reads is still revoked first (it is cut a moment early,
-        # the safe direction).
-        revoked = self._revoke_due_ranges(
-            self._clock.now() + self._skew, actor=actor, reason=reason
-        )
-        expired = {r.id for r in self._reservations.expire_due(actor=actor)}
+        # One clock read decides who is due, and exactly that set is handed on: access is
+        # revoked for the due ranges and only those reservations (plus due ones that have no
+        # range, so no access) are expired. A reservation that crosses its expiry after this
+        # read is not expired in this pass; the next pass revokes it first.
+        due = self._due_reservations(self._clock.now())
+        revoked = self._revoke_due_ranges(due, actor=actor, reason=reason)
+        with_range = {r.reservation_id for r in self._store.list_ranges()}
+        only = {rid for rid in due if rid not in with_range} | {
+            r.reservation_id for r in self._store.list_ranges() if r.id in revoked
+        }
+        expired = {r.id for r in self._reservations.expire_due(actor=actor, only=only)}
         for record in self._store.list_ranges():
             if record.reservation_id in expired and record.id not in revoked:
                 self._emit(
@@ -357,7 +358,16 @@ class RangeLifecycleService:
         self._emit_sweep(actor, swept, failures)
         return AccessSweepResult(swept=swept, failures=tuple(failures))
 
-    def _revoke_due_ranges(self, now: datetime, *, actor: str, reason: str) -> set[str]:
+    def _due_reservations(self, now: datetime) -> frozenset[str]:
+        """IDs of held reservations past their expiry or approval deadline at ``now``."""
+        return frozenset(
+            r.id
+            for r in self._reservations.list(state=ReservationState.HELD)
+            if r.reservation.is_expired_at(now)
+            or (r.approval_deadline is not None and now >= r.approval_deadline)
+        )
+
+    def _revoke_due_ranges(self, due: frozenset[str], *, actor: str, reason: str) -> set[str]:
         """Revoke access for every live range whose reservation is held and past expiry,
         moving each to Teardown first. Returns the range IDs whose access is now revoked;
         raises after trying all of them if any revocation failed."""
@@ -367,8 +377,7 @@ class RangeLifecycleService:
             machine = self._restore(record.id)
             if machine.state in RANGE_LIFECYCLE.terminal:
                 continue
-            held = self._reservations.get(record.reservation_id)
-            if held.state is not ReservationState.HELD or not held.reservation.is_expired_at(now):
+            if record.reservation_id not in due:
                 continue
             if machine.state is RangeState.ACTIVE:
                 machine = self._to(

@@ -256,29 +256,38 @@ def test_a_failing_sweeper_is_audited_and_does_not_block_expiry(backend: Backend
 # -- the clock between the revocation pass and the expiry -------------------------------
 
 
-def _crossing_expiry(world: World, seconds: float) -> None:
+def _crossing_expiry(world: World, seconds: float, *, ignore_only: bool = False) -> None:
     """Make the reservation cross its expiry between the lifecycle's clock read and the
     reservation service's: the clock steps ``seconds`` when ``expire_due`` is called."""
     real = world.reservations.expire_due
 
     def stepped(**kwargs):  # type: ignore[no-untyped-def]
         world.clock.advance(seconds)
+        if ignore_only:
+            kwargs.pop("only", None)
         return real(**kwargs)
 
     world.reservations.expire_due = stepped  # type: ignore[method-assign]
 
 
-def test_a_reservation_crossing_expiry_between_clock_reads_is_still_revoked_first(
+def test_a_reservation_crossing_expiry_between_clock_reads_waits_for_the_next_pass(
     backend: Backend,
 ) -> None:
     stack = new_stack()
     world = _world(backend, stack)
-    plan, _, _, tunnel_id = _provisioned(world, stack)
+    plan, range_id, _, tunnel_id = _provisioned(world, stack)
     world.clock.set(BASE + timedelta(hours=4) - timedelta(seconds=2))  # not yet due
     _crossing_expiry(world, 3)  # due by the time the reservation service looks
 
-    results = world.lifecycle.expire_due(actor="system")
+    # Pass 1: not due at the one clock read, so not revoked and, with the exact set handed
+    # on, not expired even though the clock has since moved past its expiry.
+    assert world.lifecycle.expire_due(actor="system") == ()
+    assert world.reservations.get(plan.reservation_id).state is ReservationState.HELD
+    assert world.lifecycle.range_state(range_id) is RangeState.ACTIVE
+    assert "reservation.expire" not in _audit_actions(world)
 
+    # Pass 2: due at the read, so access is revoked first and then it expires.
+    results = world.lifecycle.expire_due(actor="system")
     assert [r.state for r in results] == [RangeState.ARCHIVED]
     actions = _audit_actions(world)
     assert actions.index("range.access.revoke") < actions.index("reservation.expire")
@@ -287,14 +296,14 @@ def test_a_reservation_crossing_expiry_between_clock_reads_is_still_revoked_firs
     assert world.reservations.get(plan.reservation_id).state is ReservationState.EXPIRED
 
 
-def test_without_the_skew_the_crossing_is_detected_and_audited(backend: Backend) -> None:
-    """Control: with no skew the race is real, and the lifecycle at least reports it."""
+def test_an_unrevoked_expiry_is_still_detected_and_audited(backend: Backend) -> None:
+    """Safety net: if the reservation service expired something it was not asked to (here it
+    ignores ``only``), the lifecycle reports the late revocation."""
     stack = new_stack()
-    world = backend.world(expiry_skew=timedelta(0), **stack.lifecycle_kwargs())
-    stack.bind(world)
+    world = _world(backend, stack)
     _provisioned(world, stack)
     world.clock.set(BASE + timedelta(hours=4) - timedelta(seconds=2))
-    _crossing_expiry(world, 3)
+    _crossing_expiry(world, 3, ignore_only=True)
 
     world.lifecycle.expire_due(actor="system")
 
