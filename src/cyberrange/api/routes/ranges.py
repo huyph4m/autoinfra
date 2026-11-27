@@ -77,6 +77,8 @@ def provision_range(body: m.ProvisionRequest, request: Request, g: GateDep, key:
     actor = g.principal.id
 
     def work() -> dict[str, Any]:
+        # The reservation may have been cancelled since the request was accepted.
+        require_provisionable(g.s.reservations.get(record.id))
         return provision_result(g.s.lifecycle.provision(plan, actor=actor))
 
     def submit() -> m.JobView:

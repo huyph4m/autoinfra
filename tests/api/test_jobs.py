@@ -168,3 +168,45 @@ def test_jobs_left_running_by_a_dead_process_are_marked_interrupted(env: Env) ->
         assert job is not None and job.status is JobStatus.FAILED
         assert job.error is not None and job.error["code"] == "interrupted"
     assert runner.recover_interrupted() == 0
+
+
+def test_cancel_is_refused_while_a_provision_is_running(env: Env, monkeypatch: Any) -> None:
+    api = env.api
+    held = prepared(env)
+    entered, release = threading.Event(), threading.Event()
+    real = env.services.lifecycle.provision
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        assert release.wait(20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(env.services.lifecycle, "provision", slow)
+    job = api.post("/ranges", TRAINER, {"reservation_id": held["id"]}).json()
+    assert entered.wait(10)
+    refused = api.post(f"/reservations/{held['id']}/cancel", TRAINER)
+    assert refused.status_code == 409 and refused.json()["code"] == "reservation_busy"
+    assert refused.json()["details"]["jobs"] == [job["id"]]
+    assert api.get(f"/reservations/{held['id']}", TRAINER).json()["state"] == "held"
+    assert env.services.allocations.list(reservation_id=held["id"])
+    release.set()
+    assert api.wait_job(job["id"], TRAINER)["status"] == "succeeded"
+
+
+def test_a_cancel_that_wins_the_race_fails_the_provision_job(env: Env, monkeypatch: Any) -> None:
+    api = env.api
+    held = prepared(env)
+    deferred: list[Any] = []
+    monkeypatch.setattr(
+        env.services.jobs._executor, "submit", lambda fn, *a, **k: deferred.append((fn, a, k))
+    )
+    job = api.post("/ranges", TRAINER, {"reservation_id": held["id"]}).json()
+    assert job["status"] == "queued" and len(deferred) == 1
+    # the cancel lands between acceptance and the job body (bypassing the busy check)
+    env.services.reservations.release(held["id"], actor="test", reason="cancelled")
+    fn, args, kwargs = deferred[0]
+    fn(*args, **kwargs)
+    done = api.get(f"/jobs/{job['id']}", TRAINER).json()
+    assert done["status"] == "failed" and done["error"]["code"] == "reservation_closed"
+    assert env.services.workflow_store.list_ranges() == ()
+    assert env.services.provider.inventory() == ()

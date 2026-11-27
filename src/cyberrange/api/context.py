@@ -61,9 +61,7 @@ PrincipalDep = Annotated[Principal, Depends(get_principal)]
 
 def not_found(kind: str, resource_id: str) -> NotFoundError:
     """The one 404 for 'missing' and 'belongs to another tenant'."""
-    return NotFoundError(
-        f"{kind} {resource_id[:80]} not found", code=f"{kind}_not_found", details={}
-    )
+    return NotFoundError(f"{kind} not found", code=f"{kind}_not_found", details={})
 
 
 def entity_id(kind: str, raw: str, prefix: IdPrefix) -> str:

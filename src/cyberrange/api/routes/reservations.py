@@ -206,6 +206,17 @@ def cancel_reservation(reservation_id: str, request: Request, g: GateDep, key: I
     record = _admin(g, Action.RESERVATION_CANCEL, reservation_id)
 
     def work() -> m.ReservationView:
+        # Never free addresses under work in flight: a queued or running provision, reset,
+        # teardown or run start on this reservation must finish (or fail) first. Provisioning
+        # also re-checks the reservation when it starts, so a cancel that wins a race fails
+        # the job instead of leaving a range on a released reservation.
+        busy = [j for j in g.s.api_store.active_jobs() if j.reservation_id == record.id]
+        if busy:
+            raise ConflictError(
+                "an operation on this reservation is still queued or running",
+                code="reservation_busy",
+                details={"jobs": sorted(j.id for j in busy)},
+            )
         # Never free addresses behind a range that still exists (invariant 3 and 7).
         for held in g.s.workflow_store.list_ranges():
             if held.reservation_id == record.id and (
