@@ -1,4 +1,4 @@
-// Regenerates docs/designer/*.png: the four views the orchestrator reviews for n8n-like UX.
+// Regenerates docs/designer/*.png (only when DESIGNER_SCREENSHOTS=1): the four views the orchestrator reviews for n8n-like UX.
 import { test } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { node, openDesigner } from './helpers'
@@ -6,6 +6,7 @@ import { node, openDesigner } from './helpers'
 const OUT = fileURLToPath(new URL('../../docs/designer', import.meta.url))
 
 test('capture designer screenshots', async ({ page }) => {
+  test.skip(!process.env.DESIGNER_SCREENSHOTS, 'set DESIGNER_SCREENSHOTS=1 to regenerate docs/designer/*.png')
   await openDesigner(page)
   await page.waitForTimeout(400)
   await page.screenshot({ path: `${OUT}/01-empty-canvas.png` })

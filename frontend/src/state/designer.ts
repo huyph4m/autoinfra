@@ -597,7 +597,7 @@ async function submitForReview() {
     toast('error', 'Fix the validation errors before submitting for review.')
     return
   }
-  toast('success', 'Submitted: the draft is valid and waits for an approver.')
+  toast('success', 'Saved and valid. An approver can approve this draft from the Revisions dialog.')
 }
 
 async function approveCurrent() {

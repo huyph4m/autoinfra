@@ -312,7 +312,7 @@ test.describe('editing, history, persistence', () => {
 
     // submit for review validates, then approve from the revisions dialog
     await page.getByTestId('submit').click()
-    await expect(page.getByTestId('toast').filter({ hasText: 'Submitted' })).toBeVisible()
+    await expect(page.getByTestId('toast').filter({ hasText: 'Saved and valid' })).toBeVisible()
     await page.getByTestId('open-revisions').click()
     await page.getByTestId('approve').click()
     await expect(page.getByTestId('revision-tag')).toHaveText('Approved r1')
