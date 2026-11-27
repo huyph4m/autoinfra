@@ -6,11 +6,13 @@ compatible shipped test case against it (no fallback, no override), runs each th
 T14 controller to a CLOSED, VALID run with a verified evidence package, and tears the range
 down to an empty provider inventory with its allocations released.
 
-"Compatible" is decided from the test case's own data and the instantiated topology, not
-from the resolver: the case's control class is one the scenario exercises, every logical
-role it needs exists in the instance, and its target operating systems include the
-instance's endpoint OS. The resolver must then resolve every compatible case, and must
-refuse (never substitute) a case whose control class matches but whose roles are missing.
+"Compatible" is decided only by the resolver (T25): a case is compatible with an instance
+when the resolver resolves it, with no fallback and no override. Every other shipped case
+must be REJECTED (never substituted, never NEEDS_AUTHORING) with the stable code the
+scenario predicts from the case's own data: ``control_class_mismatch`` when the instance
+does not exercise the case's control class, else ``missing_role`` or
+``missing_inspection_path`` when a logical role is absent, else ``target_os_mismatch`` when
+no target runs an allowed operating system. The pinned table below records the verdicts.
 
 Two simulated providers are used on purpose. The lifecycle's mock provider holds what the
 workflow provisions and must be empty after teardown; the stimulus provider holds the
@@ -329,16 +331,44 @@ def approver(role: Role) -> Principal:
     return Principal(id=f"approver-{role.value}", tenant=TENANT, roles=(role,))
 
 
-def is_compatible(case: ShippedCase, scenario: Scenario, roles: set[str]) -> bool:
-    """Decided from the case's data and the instance, independent of the resolver."""
+def expected_rejection_code(case: ShippedCase, scenario: Scenario, roles: set[str]) -> str:
+    """The code the resolver must give a case it does not resolve, predicted from the case's
+    data and the instance (used only to check rejections, never to decide compatibility)."""
     if case.control_class.value not in scenario.control_classes:
-        return False
+        return "control_class_mismatch"
     if not {r.value for r in case.required_roles} <= roles:
-        return False
-    for req in case.requirements:
-        if req.target_os and scenario.endpoint_os not in {str(o) for o in req.target_os}:
-            return False
-    return True
+        return "missing_role"
+    return "target_os_mismatch"
+
+
+def resolve_all(resolver: Any, revision: Any, site: str) -> dict[str, Any]:
+    """The resolver's verdict for every shipped case against one approved revision."""
+    return {
+        rev.test_case_id: resolver.resolve(
+            ResolveRequest(test_case_id=rev.test_case_id, topology_revision=revision, site=site)
+        )
+        for rev in SHIPPED.latest()
+    }
+
+
+def assert_verdicts(scenario: Scenario, roles: set[str], verdicts: dict[str, Any]) -> list[str]:
+    """Every case is RESOLVED (plain) or REJECTED with the predicted code; returns the
+    resolved ids, sorted."""
+    resolved: list[str] = []
+    for case_id, resolution in sorted(verdicts.items()):
+        case = SHIPPED.get(case_id).test_case
+        if resolution.status is ResolutionStatus.RESOLVED:
+            plan = resolution.plan
+            assert not plan.uses_fallback and not plan.uses_override, case_id
+            resolved.append(case_id)
+            continue
+        assert resolution.status is ResolutionStatus.REJECTED, (scenario.id, case_id, resolution)
+        assert resolution.plan is None
+        codes = {r.code for r in resolution.rejections}
+        wanted = expected_rejection_code(case, scenario, roles)
+        accepted = {wanted} | ({"missing_inspection_path"} if wanted == "missing_role" else set())
+        assert codes & accepted, (scenario.id, case_id, wanted, sorted(codes))
+    return resolved
 
 
 def run_case(env: Env, revision: Any, plan: Any, case: ShippedCase, range_id: str, key: str):
@@ -381,7 +411,6 @@ def run_case(env: Env, revision: Any, plan: Any, case: ShippedCase, range_id: st
 class Outcome:
     scenario: Scenario
     compatible: list[str]
-    refused: list[str]
 
 
 @dataclass(frozen=True)
@@ -417,29 +446,12 @@ def execute(env: Env, scenario: Scenario) -> Outcome:
     assert env.workflow_provider.inventory(reservation_id), "provisioning created resources"
     range_id = provisioned.range.id
 
-    # 5. resolve every compatible case, with no fallback and no override; a case whose
-    #    control class matches but whose roles are missing is refused, never substituted
+    # 5. resolve every shipped case: the resolver alone decides which are compatible; the
+    #    rest are rejected with the predicted code (never substituted)
     roles = {n.role.value for n in topology.nodes}
-    compatible: list[str] = []
-    refused: list[str] = []
-    plans: dict[str, _Plan] = {}
-    for rev in SHIPPED.latest():
-        case = rev.test_case
-        resolution = env.resolver.resolve(
-            ResolveRequest(test_case_id=case.id, topology_revision=revision, site=env.site)
-        )
-        if is_compatible(case, scenario, roles):
-            assert resolution.status is ResolutionStatus.RESOLVED, (case.id, resolution)
-            plan = resolution.plan
-            assert not plan.uses_fallback and not plan.uses_override, case.id
-            plans[case.id] = _Plan(plan, reservation_id)
-            compatible.append(case.id)
-        elif (
-            case.control_class.value in scenario.control_classes
-            and not {r.value for r in case.required_roles} <= roles
-        ):
-            assert resolution.status is not ResolutionStatus.RESOLVED, case.id
-            refused.append(case.id)
+    verdicts = resolve_all(env.resolver, revision, env.site)
+    compatible = assert_verdicts(scenario, roles, verdicts)
+    plans = {case_id: _Plan(verdicts[case_id].plan, reservation_id) for case_id in compatible}
 
     # 6. run every compatible case to a CLOSED, VALID, hash-verified package
     for index, case_id in enumerate(compatible):
@@ -462,7 +474,7 @@ def execute(env: Env, scenario: Scenario) -> Outcome:
     assert env.workflow_provider.inventory(reservation_id) == ()
     assert env.allocations.list(reservation_id=reservation_id) == ()
     assert env.reservations.get(reservation_id).state is ReservationState.RELEASED
-    return Outcome(scenario, compatible, refused)
+    return Outcome(scenario, compatible)
 
 
 # ------------------------------------------------------------------------------ tests
@@ -486,17 +498,54 @@ def test_every_shipped_template_is_exercised() -> None:
     assert {s.template for s in SCENARIOS} == templates
 
 
-def _compatible_cases(scenario: Scenario) -> set[str]:
-    env_topology, _ = TemplateCatalog.load_default().instantiate_validated(
+def _verdicts(scenario: Scenario) -> tuple[set[str], dict[str, Any]]:
+    """Instantiate and approve the scenario's template and ask only the resolver."""
+    clock = FixedClock(DEFAULT_EPOCH)
+    ids = SequentialIdFactory()
+    components = ComponentCatalog.load_default()
+    topology, _ = TemplateCatalog.load_default(components).instantiate_validated(
         scenario.template, scenario.variables, tenant=TENANT
     )
-    roles = {n.role.value for n in env_topology.nodes}
-    return {r.test_case_id for r in SHIPPED.latest() if is_compatible(r.test_case, scenario, roles)}
+    revisions = RevisionService(
+        store=InMemoryRevisionStore(),
+        approvals=components,
+        clock=clock,
+        ids=ids,
+        audit=RecordingAuditSink(),
+    )
+    revision = revisions.approve(revisions.submit(topology, actor="author").id, actor="approver")
+    provider = MockProvider(site="mock-site", ids=ids)
+    audit = InMemoryAuditStore()
+    stimulus = build_stimulus_adapters(
+        provider,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        approve=lambda m: approve_manifest(m, clock, ids),
+    )
+    registry = AdapterRegistry(clock=clock, ids=ids, audit=audit)
+    for adapter in stimulus.adapters:
+        registry.register(adapter.manifest, adapter, site="mock-site")
+    resolver = StimulusResolver(
+        catalog=SHIPPED,
+        registry=registry,
+        policy=PolicyEngine.default(),
+        clock=clock,
+        ids=ids,
+        approvals=components,
+        audit=audit,
+    )
+    return {n.role.value for n in topology.nodes}, resolve_all(resolver, revision, "mock-site")
+
+
+def _compatible_cases(scenario: Scenario) -> set[str]:
+    roles, verdicts = _verdicts(scenario)
+    return set(assert_verdicts(scenario, roles, verdicts))
 
 
 def test_every_shipped_test_case_is_compatible_with_an_instantiated_shipped_template() -> None:
-    """T24 acceptance 1: each shipped case is compatible with (and, in the scenario test,
-    resolves on) at least one instantiated shipped template, with no fallback or override."""
+    """T24 acceptance 1: each shipped case resolves on at least one instantiated shipped
+    template, with no fallback or override (T25: decided by the resolver alone)."""
     covered: set[str] = set()
     for scenario in SCENARIOS:
         covered |= _compatible_cases(scenario)
@@ -562,3 +611,26 @@ EXPECTED_COMPATIBLE = {
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=[s.id for s in SCENARIOS])
 def test_compatible_cases_per_scenario_are_the_documented_table(scenario: Scenario) -> None:
     assert sorted(_compatible_cases(scenario)) == EXPECTED_COMPATIBLE[scenario.id]
+
+
+def test_incompatible_pairs_are_rejected_with_the_right_codes() -> None:
+    """T25 acceptance 1, 2 and 4: the resolver itself refuses wrong-control, missing-role and
+    wrong-OS pairs, each with its own stable code, before any run."""
+    by_scenario = {s.id: _verdicts(s)[1] for s in SCENARIOS}
+
+    def codes(scenario_id: str, case_id: str) -> set[str]:
+        resolution = by_scenario[scenario_id][case_id]
+        assert resolution.status is ResolutionStatus.REJECTED, (scenario_id, case_id)
+        return {r.code for r in resolution.rejections}
+
+    # IDS and NGFW cases on an IPS range, and an IPS case on IDS and NGFW ranges
+    assert "control_class_mismatch" in codes("inline-ips", "tcs_idsBaselineVisibility")
+    assert "control_class_mismatch" in codes("inline-ips", "tcs_ngfwAppidMix")
+    assert "control_class_mismatch" in codes("inline-ngfw-transparent", "tcs_ipsBaselineHttp")
+    assert "control_class_mismatch" in codes("passive-ids", "tcs_ipsBaselineHttp")
+    # a case for a control that is absent also lacks the roles its flows need
+    dbfw_on_ips = codes("inline-ips", "tcs_dbfwBaselineSql")
+    assert {"control_class_mismatch", "missing_role"} <= dbfw_on_ips
+    # a Windows-only technique on a Linux-only target set
+    assert codes("edr-linux", "tcs_edrPersistence") == {"target_os_mismatch"}
+    assert by_scenario["edr-windows"]["tcs_edrPersistence"].status is ResolutionStatus.RESOLVED
