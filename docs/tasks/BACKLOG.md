@@ -718,7 +718,7 @@ Acceptance:
 ## T18 — CLI, end-to-end scenarios, runbooks
 
 **Plan:** §10 (all five scenarios), §12 runbooks and service targets, §13 acceptance gates, §14 first-30-days mock exercise.
-**Owns:** `src/cyberrange/cli.py`, `tests/e2e/`, `tests/cli/`, `docs/runbooks/`, `docs/acceptance.md`
+**Owns:** `src/cyberrange/cli.py`, `tests/e2e/`, `tests/cli/`, `docs/runbooks/`, `docs/acceptance.md`, `src/cyberrange/evidence/` and `tests/evidence/` (T07 gaps only)
 **Depends:** T15, T16, T19, T30
 
 Scope:
