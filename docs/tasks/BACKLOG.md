@@ -28,7 +28,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T04 T06 T07 T11 T12 T13 | merged |
 | T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | in_progress |
-| T16 | REST API | 5 | T02–T14 | pending |
+| T16 | REST API | 5 | T02–T14 | in_progress |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
@@ -40,7 +40,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | merged |
 | T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
-| T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | in_progress |
+| T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
 
 ---
 
@@ -650,6 +650,15 @@ idempotency via `Idempotency-Key` header on mutating routes. OpenAPI schema expo
 `docs/openapi.json` by a test-checked script.
 
 **Also owns:** `docs/openapi.json`
+
+Integration notes for T16 (from reviews): expose `TeardownResult` fields
+(`reservation_released`, `already_absent`, `empty_evidence_exports`, `unverified_steps`)
+truthfully; a POC reservation's runs must go through `cyberrange.poc.PocSessionService`
+(T15, merging separately) — until T15 merges, refuse run requests on reservations bound to a
+charter rather than calling the run controller directly, and leave POC routes for a
+follow-up; enforce RBAC before calling access services (T08) and pass the same parameters on
+grant repeats; `RangeLifecycleService` re-exports (`AccessSweeper`, `AccessSweepResult`,
+`StepNote`) may be imported from `cyberrange.workflow.lifecycle`.
 
 Acceptance:
 1. An API test walks template → topology → validate → approve → reserve → provision → resolve → run → evidence → teardown end to end.
