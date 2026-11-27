@@ -12,6 +12,11 @@
   ESXi provider is not wired by this root (follow-up). The mock provider's infrastructure is
   always in memory, so after a restart durable range records describe resources the provider
   no longer has; teardown then reports ``already_absent``/``unverified_steps`` truthfully.
+* **POC (T29)** - one POC store (in memory or sqlite ``poc.db``), the charter service and the
+  T15 session, vendor, closeout and bake-off services. A :class:`PocReservationGuard` is
+  handed to the run controller and the range lifecycle, which then refuse a charter-bound
+  reservation unless the call comes through the POC session service or provisioner. The
+  compiler reads site-to-site route matrices from the approved charter only.
 * **Bootstrap approvals** - registering an adapter needs an approved capability manifest. This
   root approves the shipped simulated manifests as ``bootstrap-security-approver``; a real
   deployment approves manifests through the T06 workflow instead.
@@ -77,6 +82,19 @@ from cyberrange.inventory import (
     load_inventory,
     sample_inventory,
 )
+from cyberrange.poc import (
+    BakeOffService,
+    CharterRouteMatrixSource,
+    CharterService,
+    CloseoutService,
+    InMemoryPocStore,
+    PocProvisioner,
+    PocSessionService,
+    PocStore,
+    SqlitePocStore,
+    VendorAccessService,
+)
+from cyberrange.poc.session import PocReservationGuard
 from cyberrange.policy import (
     ApprovalService,
     InMemoryApprovalStore,
@@ -136,6 +154,14 @@ class Services:
     package_root: Path
     api_store: ApiStore
     jobs: JobRunner
+    poc_store: PocStore
+    poc_guard: PocReservationGuard
+    charters: CharterService
+    poc_sessions: PocSessionService
+    poc_provisioner: PocProvisioner
+    poc_vendor: VendorAccessService
+    poc_closeout: CloseoutService
+    poc_bakeoff: BakeOffService
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -221,6 +247,13 @@ def build_services(
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
     )
     policy = PolicyEngine.default()
+    approvals = ApprovalService(
+        policy.bundle,
+        track(SqliteApprovalStore(root / "approvals.db")) if sqlite else InMemoryApprovalStore(),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
     components = ComponentCatalog.load_default()
     templates = TemplateCatalog.load_default(components)
     revisions = RevisionService(
@@ -300,6 +333,16 @@ def build_services(
         inventory=inventory, allocations=allocations, reservations=reservations
     )
 
+    # POC: charters, their reservation bindings and every POC service share one store. The
+    # guard is handed to the lifecycle and the controller so a charter-bound reservation
+    # cannot be provisioned or run except through the POC services (task T29); the compiler
+    # reads site-to-site route matrices from the approved charter only.
+    poc_store: PocStore = track(SqlitePocStore(root / "poc.db")) if sqlite else InMemoryPocStore()
+    charters = CharterService(
+        store=poc_store, policy=policy, approvals=approvals, clock=clock, ids=ids, audit=audit
+    )
+    poc_guard = PocReservationGuard(charters=charters, store=poc_store)
+
     compiler = TopologyCompiler(
         inventory=inventory,
         reservations=reservations,
@@ -308,6 +351,7 @@ def build_services(
         clock=clock,
         ids=ids,
         audit=audit,
+        route_matrices=CharterRouteMatrixSource(charters),
     )
     workflow_store = (
         track(SqliteWorkflowStore(root / "workflow.db")) if sqlite else InMemoryWorkflowStore()
@@ -326,6 +370,7 @@ def build_services(
         audit=audit,
         access_revoker=ReservationAccessRevoker(access),
         access_sweepers=(access,),
+        poc_guard=poc_guard,
     )
 
     test_cases = load_default_catalog(clock=clock, ids=ids)
@@ -336,13 +381,6 @@ def build_services(
         clock=clock,
         ids=ids,
         approvals=components,
-        audit=audit,
-    )
-    approvals = ApprovalService(
-        policy.bundle,
-        track(SqliteApprovalStore(root / "approvals.db")) if sqlite else InMemoryApprovalStore(),
-        clock=clock,
-        ids=ids,
         audit=audit,
     )
     package_root = root / "packages"
@@ -371,6 +409,48 @@ def build_services(
         snapshot_stores=(mock_site.compute.receipt_store,),
         snapshot_inventory=lambda reservation: provider.inventory(reservation),
         tick_hook=tick_hook,
+        poc_guard=poc_guard,
+    )
+
+    poc_sessions = PocSessionService(
+        store=poc_store,
+        charters=charters,
+        approvals=approvals,
+        policy=policy,
+        runs=controller,
+        guard=poc_guard,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    poc_provisioner = PocProvisioner(sessions=poc_sessions, lifecycle=lifecycle)
+    poc_vendor = VendorAccessService(
+        store=poc_store,
+        charters=charters,
+        sessions=poc_sessions,
+        policy=policy,
+        approvals=approvals,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    poc_closeout = CloseoutService(
+        store=poc_store,
+        charters=charters,
+        sessions=poc_sessions,
+        vendor=poc_vendor,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    poc_bakeoff = BakeOffService(
+        store=poc_store,
+        charters=charters,
+        sessions=poc_sessions,
+        resolver=resolver,
+        clock=clock,
+        ids=ids,
+        audit=audit,
     )
 
     api_store: ApiStore = track(SqliteApiStore(root / "api.db")) if sqlite else InMemoryApiStore()
@@ -412,5 +492,13 @@ def build_services(
         package_root=package_root,
         api_store=api_store,
         jobs=jobs,
+        poc_store=poc_store,
+        poc_guard=poc_guard,
+        charters=charters,
+        poc_sessions=poc_sessions,
+        poc_provisioner=poc_provisioner,
+        poc_vendor=poc_vendor,
+        poc_closeout=poc_closeout,
+        poc_bakeoff=poc_bakeoff,
         _closers=closers,
     )

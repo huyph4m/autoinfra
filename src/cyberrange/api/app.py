@@ -33,6 +33,7 @@ from cyberrange.api.routes import (
     catalog,
     evidence,
     governance,
+    poc,
     ranges,
     reservations,
     runs,
@@ -49,8 +50,8 @@ API_PREFIX = "/api/v1"
 
 _DESCRIPTION = """\
 REST API of the cyber range platform: catalog and templates, topologies and revisions,
-reservations, ranges, test cases and stimulus-plan resolution, runs, evidence, access grants
-and audit.
+reservations, ranges, test cases and stimulus-plan resolution, runs, evidence, access grants,
+POC charters/sessions/bake-offs/closeout (`/poc`) and audit.
 
 * **Errors** are `application/problem+json` with a stable `code` (see `Problem`).
 * **Identity** is pluggable. The MVP ships a header-based test provider that is **not for
@@ -71,6 +72,7 @@ _ROUTERS = (
     runs.router,
     evidence.router,
     access.router,
+    poc.router,
 )
 
 

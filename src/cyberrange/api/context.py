@@ -36,6 +36,7 @@ from cyberrange.domain import (
     is_entity_id,
 )
 from cyberrange.policy import Action, PolicyDecision, ResourceContext, decision_audit_event
+from cyberrange.runs.controller import PocSessionRequiredError
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 _KEY_PATTERN_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:/-")
@@ -131,6 +132,17 @@ class Gate:
             site=site,
             reservation=reservation,
         )
+
+    def refuse_charter_bound(self, reservation_id: str) -> None:
+        """409 ``poc_session_required`` for a reservation bound to a POC charter.
+
+        The run controller and range lifecycle refuse such a reservation themselves; this
+        fails the request up front, before any job is queued (task T29)."""
+        if self.s.poc_guard.refuses(reservation_id):
+            raise PocSessionRequiredError(
+                "the reservation is bound to a POC charter: use the /poc routes",
+                details={"reservation_id": reservation_id},
+            )
 
     def decide(
         self,

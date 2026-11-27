@@ -43,6 +43,7 @@ from cyberrange.domain import (
     PolicyDeniedError,
     UnauthenticatedError,
 )
+from cyberrange.poc import PocError
 from cyberrange.runs import (
     AdapterCallError,
     RunError,
@@ -79,7 +80,9 @@ def status_for(exc: CyberRangeError) -> int:
         return 422
     if isinstance(exc, CompilationError):
         return 422 if "unsupported" in exc.code or exc.code == "revision_invalid" else 409
-    if isinstance(exc, WorkflowError | RunError) and not isinstance(exc, AdapterCallError):
+    if isinstance(exc, WorkflowError | RunError | PocError) and not isinstance(
+        exc, AdapterCallError
+    ):
         return 409
     if isinstance(exc, AdapterCallError | AdapterError | CredentialRevocationFailed):
         return 502

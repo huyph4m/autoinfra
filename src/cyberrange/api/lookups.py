@@ -9,6 +9,10 @@ from cyberrange.api.context import Gate, entity_id, not_found
 from cyberrange.api.store import JobRecord
 from cyberrange.domain import IdPrefix, NotFoundError
 from cyberrange.inventory import ReservationRecord
+from cyberrange.poc import BakeOffSpec, CharterNotFoundError, CharterRecord, PocSession, VendorGrant
+from cyberrange.poc.bakeoff import K_BAKEOFF
+from cyberrange.poc.session import K_SESSION
+from cyberrange.poc.vendor import K_VENDOR_GRANT
 from cyberrange.runs import RunNotFoundError, RunRecord
 from cyberrange.topology import TopologyRevision
 from cyberrange.workflow import RangeRecord, WorkflowNotFoundError
@@ -90,4 +94,50 @@ def grant(g: Gate, raw: str) -> AccessGrant:
     except NotFoundError:
         raise not_found("access_grant", gid) from None
     g.visible(found.tenant, "access_grant", gid)
+    return found
+
+
+def charter(g: Gate, raw: str) -> CharterRecord:
+    """A charter of the caller's tenant (another tenant's looks exactly like a missing one)."""
+    cid = entity_id("charter", raw, IdPrefix.POC)
+    try:
+        found = g.s.charters.stored(cid)
+    except CharterNotFoundError:
+        raise not_found("charter", cid) from None
+    g.visible(found.tenant, "charter", cid)
+    return found
+
+
+@dataclass(frozen=True)
+class SessionContext:
+    reservation: ReservationRecord
+    session: PocSession
+    charter: CharterRecord
+
+
+def poc_session(g: Gate, raw: str) -> SessionContext:
+    """The POC session of a reservation the caller can see; 404 when it has none."""
+    res = reservation(g, raw)
+    found = g.s.poc_store.fetch(K_SESSION, res.id, PocSession)
+    if found is None:
+        raise not_found("poc_session", res.id)
+    g.visible(found.tenant, "poc_session", res.id)
+    return SessionContext(res, found, g.s.charters.stored(found.charter_id))
+
+
+def vendor_grant(g: Gate, raw: str) -> VendorGrant:
+    gid = entity_id("vendor_grant", raw, IdPrefix.ACCESS_GRANT)
+    found = g.s.poc_store.fetch(K_VENDOR_GRANT, gid, VendorGrant)
+    if found is None:
+        raise not_found("vendor_grant", gid)
+    g.visible(found.tenant, "vendor_grant", gid)
+    return found
+
+
+def bakeoff(g: Gate, raw: str) -> BakeOffSpec:
+    bid = entity_id("bakeoff", raw, IdPrefix.POC)
+    found = g.s.poc_store.fetch(K_BAKEOFF, bid, BakeOffSpec)
+    if found is None:
+        raise not_found("bakeoff", bid)
+    g.visible(found.tenant, "bakeoff", bid)
     return found

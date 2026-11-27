@@ -63,7 +63,7 @@ from cyberrange.domain import (
 )
 from cyberrange.inventory import AllocationService, ReservationService, ReservationState
 from cyberrange.workflow.engine import DEFAULT_CONTEXT_TTL, WorkflowEngine
-from cyberrange.workflow.errors import WorkflowNotFoundError, WorkflowStateError
+from cyberrange.workflow.errors import WorkflowError, WorkflowNotFoundError, WorkflowStateError
 from cyberrange.workflow.model import (
     Checkpoint,
     RangeRecord,
@@ -75,6 +75,27 @@ from cyberrange.workflow.readiness import ReadinessGate, ReadinessResult
 from cyberrange.workflow.reconcile import Reconciler, ReconciliationReport
 from cyberrange.workflow.screening import screen_actor, screen_reason
 from cyberrange.workflow.store import WorkflowStore
+
+POC_SESSION_REQUIRED = "poc_session_required"
+
+
+class PocSessionRequiredError(WorkflowError):
+    """The reservation is bound to a POC charter, and this provision did not come through the
+    POC provisioner (task T29): the charter, safety and design-gate checks live there. Fail
+    closed: nothing is provisioned."""
+
+    default_code = POC_SESSION_REQUIRED
+
+
+@runtime_checkable
+class PocGuard(Protocol):
+    """Whether a reservation may be provisioned by a direct (non-POC) caller."""
+
+    def refuses(self, reservation_id: str) -> bool:
+        """True when ``reservation_id`` is charter-bound (or cannot be shown not to be) and
+        the current call is not inside the POC provisioner's passage."""
+        ...
+
 
 RESET_SNAPSHOT = "ready"
 """The snapshot name the compiler's bootstrap step records and reset reverts to."""
@@ -196,7 +217,9 @@ class RangeLifecycleService:
         access_revoker: AccessRevoker | None = None,
         access_sweepers: Sequence[AccessSweeper] = (),
         context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
+        poc_guard: PocGuard | None = None,
     ) -> None:
+        self._poc_guard = poc_guard
         self._store = store
         self._engine = engine
         self._registry = registry
@@ -221,6 +244,7 @@ class RangeLifecycleService:
         creates no new resources, and advances the range only as far as it has not already
         gone (safety invariant 4; acceptance 4). A range that already failed stays failed."""
         actor = screen_actor(actor)
+        self._refuse_poc(plan, actor)
         record = self._range_for(plan)
         machine = self._restore(record.id)
         workflow = self._engine.create_provision(
@@ -266,6 +290,31 @@ class RangeLifecycleService:
             record, "range.readiness", AuditOutcome.SUCCESS, {"checks": len(readiness.checks)}
         )
         return ProvisionResult(record, workflow, readiness, state)
+
+    def _refuse_poc(self, plan: ExecutionPlan, actor: str) -> None:
+        """Refuse (and audit) a direct provision of a charter-bound reservation (task T29)."""
+        guard = self._poc_guard
+        if guard is None or not guard.refuses(plan.reservation_id):
+            return
+        self._audit.emit(
+            AuditEvent.new(
+                clock=self._clock,
+                ids=self._ids,
+                actor=actor,
+                action="range.provision",
+                subject_type="reservation",
+                subject_id=plan.reservation_id,
+                tenant=plan.tenant,
+                correlation_id=plan.correlation_id,
+                outcome=AuditOutcome.DENIED,
+                details={"reason": POC_SESSION_REQUIRED},
+            )
+        )
+        raise PocSessionRequiredError(
+            "the reservation is bound to a POC charter: it is provisioned through the POC "
+            "provisioner only",
+            details={"reservation_id": plan.reservation_id},
+        )
 
     # -- reset ----------------------------------------------------------------------
 

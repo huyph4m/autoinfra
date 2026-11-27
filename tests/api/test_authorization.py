@@ -47,7 +47,11 @@ def test_table_covers_every_route_in_the_openapi_document(world: World) -> None:
         return re.sub(r"\{[a-z_]+\}", "{}", path)
 
     tabled = {(r.method, normalise(r.path)) for r in ROUTES}
-    in_doc = {(m, normalise(p)) for m, p in documented if p not in PUBLIC_PATHS}
+    in_doc = {
+        (m, normalise(p))
+        for m, p in documented
+        if p not in PUBLIC_PATHS and not p.startswith("/poc/")  # /poc: test_poc_api.py
+    }
     # concrete ids in the table (inline-dut, tcs_...) stand for the template parameters
     concrete = {(m, re.sub(r"\{\}", "X", p)) for m, p in in_doc}
     tabled_x = {
