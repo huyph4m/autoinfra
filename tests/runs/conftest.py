@@ -68,6 +68,8 @@ class World:
     policy: PolicyEngine
     approvals: ApprovalService
     resolver: StimulusResolver
+    catalog: object
+    """The run catalog the resolver was built from (public ``get``; no private access)."""
     topology: object
     """The default (inline IPS) range; ``topology_for`` picks the range for another case."""
     revisions: dict
@@ -107,7 +109,7 @@ class World:
 
     def topology_for(self, test_case_id: str) -> object:
         """The approved range whose control node matches the test case's control class."""
-        case = self.resolver._catalog.get(test_case_id).test_case
+        case = self.catalog.get(test_case_id).test_case
         return self.revisions[case.control_class.value]
 
     def plan(self, test_case_id: str, variant_id: str | None = None) -> StimulusPlan:
@@ -121,18 +123,24 @@ class World:
         )
         return resolution.require_plan()
 
+    def revision_of(self, plan: StimulusPlan) -> object:
+        """The stored revision the plan was resolved against; raises when none matches (a
+        wrong-range request must fail loudly, never fall back to the default range)."""
+        wanted = plan.topology_revision.content_hash
+        for revision in self.revisions.values():
+            if revision.content_hash == wanted:  # type: ignore[attr-defined]
+                return revision
+        raise LookupError(f"no stored topology revision has content hash {wanted}")
+
     def request(self, plan: StimulusPlan, key: str = "key-1", **overrides) -> RunRequest:
         data = {
             "idempotency_key": key,
             "requested_by": REQUESTER,
             "plan": plan,
-            "topology_revision": next(
-                (
-                    r
-                    for r in self.revisions.values()
-                    if r.content_hash == plan.topology_revision.content_hash
-                ),
-                self.topology,
+            "topology_revision": (
+                overrides["topology_revision"]
+                if "topology_revision" in overrides
+                else self.revision_of(plan)
             ),
             "reservation_id": RESERVATION,
             "site": SITE,
@@ -259,6 +267,7 @@ def build_world(
         policy=policy,
         approvals=approvals,
         resolver=resolver,
+        catalog=catalog,
         topology=topology,
         revisions=revisions,
         artifacts=artifacts,

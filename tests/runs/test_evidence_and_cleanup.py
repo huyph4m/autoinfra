@@ -171,9 +171,7 @@ def test_requirements_cover_the_whole_timeline_and_are_never_empty(world: World)
 
 
 def _case(world: World, plan):
-    return world.controller._catalog.get(
-        plan.test_case.test_case_id, plan.test_case.number
-    ).test_case
+    return world.catalog.get(plan.test_case.test_case_id, plan.test_case.number).test_case
 
 
 def test_qualification_inputs_that_would_enforce_nothing_are_refused() -> None:
@@ -284,5 +282,5 @@ def test_a_plan_for_another_topology_revision_is_refused(world: World) -> None:
     other_hash = "sha256:" + "8" * 64
     changed = plan.evolve(topology_revision=plan.topology_revision.evolve(content_hash=other_hash))
     with pytest.raises(RunPreconditionError) as err:
-        world.controller.request_run(world.request(changed))
+        world.controller.request_run(world.request(changed, topology_revision=world.topology))
     assert err.value.code == "topology_revision_mismatch"

@@ -169,8 +169,21 @@ def test_teardown_after_a_clone_fault_during_provision_succeeds(backend: str, nt
     torn = env["lifecycle"].teardown(provisioned.range.id, actor="operator")
     assert torn.state is RangeState.ARCHIVED
     assert torn.workflow.status is WorkflowStatus.SUCCEEDED
-    # Provisioning's own rollback already released the reservation, so the teardown itself
-    # reports no release; what matters is that it ends RELEASED with nothing left behind.
+    # Provisioning's own rollback already released the reservation; the teardown result
+    # still reports it as not held (T28 item 2), the same value a repeat request replays.
+    assert torn.reservation_released is True
     assert env["provider"].inventory(reservation_id) == ()
     assert env["allocations"].list(reservation_id=reservation_id) == ()
     assert env["reservations"].get(reservation_id).state is ReservationState.RELEASED
+    replay = env["lifecycle"].teardown(provisioned.range.id, actor="operator")
+    assert replay.reservation_released is True
+    assert replay.already_absent == torn.already_absent
+    assert replay.empty_evidence_exports == torn.empty_evidence_exports
+    # T28 item 5: nothing was collected for a range that never finished provisioning, and the
+    # teardown says so instead of looking like a clean export.
+    assert torn.already_absent, "the workloads the failed provision never created are absent"
+    assert torn.empty_evidence_exports, "an empty evidence export must be surfaced"
+    assert {
+        n.target for n in torn.already_absent if n.operation == "telemetry.artifacts.export"
+    } == set(torn.empty_evidence_exports)
+    assert torn.unverified_steps == ()

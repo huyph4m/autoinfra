@@ -776,11 +776,15 @@ class RunController:
 
     def _provisioned_workload(self, record: RunRecord, node_id: str) -> bool:
         """True when the range lifecycle created a VM/container named ``node_id`` for this
-        reservation and tenant and it is completely provisioned (a partial row is refused).
+        reservation and tenant, is completely provisioned (a partial row is refused) and is
+        powered on (a stopped workload is not a usable stimulus target).
         Every row of the reservation is considered, not the first name match, so a
         same-named row of another tenant cannot mask it (the provider's truth, not intent)."""
         return any(
-            row.name == node_id and row.tenant == record.tenant and row.state == "present"
+            row.name == node_id
+            and row.tenant == record.tenant
+            and row.state == "present"
+            and row.running
             for row in self._provider.inventory(record.reservation_id, kinds=_WORKLOAD_KINDS)
         )
 

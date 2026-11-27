@@ -72,6 +72,8 @@ def snap(tmp_path: Path) -> SnapWorld:
     )
     ctx = make_context(world.clock, RESERVATION, CORRELATION, tenant=TENANT)
     site.compute.clone_vm(ctx, "c1", "ep", template="windows-2022").raise_for_status()
+    # A stopped VM is not a provisioned stimulus target: the endpoint is powered on.
+    site.compute.power_on(ctx, "p1", "ep").raise_for_status()
     snapshot = site.compute.snapshot(ctx, "s1", "ep", snapshot="ready").raise_for_status()
     checkpoint = Checkpoint(
         id="chk_000001", snapshot="ready", workloads=("ep",), created_at=world.clock.now()

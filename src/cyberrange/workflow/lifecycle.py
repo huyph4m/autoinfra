@@ -67,6 +67,7 @@ from cyberrange.workflow.errors import WorkflowNotFoundError, WorkflowStateError
 from cyberrange.workflow.model import (
     Checkpoint,
     RangeRecord,
+    StepStatus,
     WorkflowRecord,
     WorkflowStatus,
 )
@@ -137,14 +138,44 @@ class ProvisionResult:
 
 
 @dataclass(frozen=True)
+class StepNote:
+    """An (operation, target) pair naming one teardown step in a report."""
+
+    operation: str
+    target: str | None
+
+
+@dataclass(frozen=True)
 class TeardownResult:
-    """What a teardown attempt produced."""
+    """What a teardown attempt produced.
+
+    ``reservation_released`` means "the reservation is not held after this teardown": it is
+    ``True`` whether this teardown released it, provisioning's rollback already had, or a
+    repeat request replays the outcome, and ``False`` only while it is still held.
+
+    ``already_absent`` lists the teardown steps whose receipt reported nothing there to act
+    on, and ``empty_evidence_exports`` the collectors whose ``telemetry.artifacts.export``
+    found nothing collected, so an operator can tell an empty evidence export from a clean
+    one. ``unverified_steps`` lists succeeded steps whose receipt could not be retrieved
+    (for example a lost receipt store): their outputs are unknown, so an export among them
+    must not be read as clean (fail closed).
+    """
 
     range: RangeRecord
     workflow: WorkflowRecord
     state: RangeState
     reservation_released: bool
     reconciliation: ReconciliationReport
+    already_absent: tuple[StepNote, ...] = ()
+    empty_evidence_exports: tuple[str, ...] = ()
+    unverified_steps: tuple[StepNote, ...] = ()
+
+
+@dataclass(frozen=True)
+class _TeardownNotes:
+    absent: tuple[StepNote, ...] = ()
+    empty_exports: tuple[str, ...] = ()
+    unverified: tuple[StepNote, ...] = ()
 
 
 class RangeLifecycleService:
@@ -438,9 +469,27 @@ class RangeLifecycleService:
         record = self._bind_workflow(record, teardown=workflow.id)
         workflow = self._engine.run(workflow.id)
 
-        released = False
+        notes = _TeardownNotes()
         if workflow.status is WorkflowStatus.SUCCEEDED:
-            released = self._release_reservation(record, actor=actor, reason=reason)
+            # Computed before the reservation is released: a failure here leaves the range
+            # in Teardown with the reservation held, so a retry can finish.
+            notes = self._teardown_notes(record, workflow)
+            self._release_reservation(record, actor=actor, reason=reason)
+            if notes.empty_exports or notes.unverified:
+                self._emit(
+                    record,
+                    "range.teardown.evidence_export_empty"
+                    if notes.empty_exports
+                    else "range.teardown.report_incomplete",
+                    AuditOutcome.SUCCESS if not notes.unverified else AuditOutcome.FAILURE,
+                    {
+                        "workflow": workflow.id,
+                        "collectors": list(notes.empty_exports),
+                        "unverified_steps": [
+                            [n.operation, n.target or ""] for n in notes.unverified
+                        ],
+                    },
+                )
             self._to(machine, record, RangeState.ARCHIVED, actor=actor, reason="torn down")
         else:
             self._emit(
@@ -459,8 +508,11 @@ class RangeLifecycleService:
             range=self._require_range(record.id),
             workflow=workflow,
             state=self._restore(record.id).state,
-            reservation_released=released,
+            reservation_released=self._reservation_not_held(record),
             reconciliation=reconciliation,
+            already_absent=notes.absent,
+            empty_evidence_exports=notes.empty_exports,
+            unverified_steps=notes.unverified,
         )
 
     def _existing_teardown_result(self, record: RangeRecord) -> TeardownResult:
@@ -473,14 +525,53 @@ class RangeLifecycleService:
             )
         workflow = self._store.get_workflow(record.teardown_workflow_id)
         assert workflow is not None
-        reservation = self._reservations.get(record.reservation_id)
+        notes = (
+            self._teardown_notes(record, workflow)
+            if workflow.status is WorkflowStatus.SUCCEEDED
+            else _TeardownNotes()
+        )
         return TeardownResult(
             range=record,
             workflow=workflow,
             state=self._restore(record.id).state,
-            reservation_released=reservation.state is not ReservationState.HELD,
+            reservation_released=self._reservation_not_held(record),
             reconciliation=self.reconcile(record.id),
+            already_absent=notes.absent,
+            empty_evidence_exports=notes.empty_exports,
+            unverified_steps=notes.unverified,
         )
+
+    def _teardown_notes(self, record: RangeRecord, workflow: WorkflowRecord) -> _TeardownNotes:
+        """Steps whose stored receipt says ``already_absent``, which of them were evidence
+        exports, and succeeded steps whose receipt cannot be retrieved (``unverified``)."""
+        adapters = self._resolve(self._plan_of(record))
+        absent: list[StepNote] = []
+        unverified: list[StepNote] = []
+        exports: list[str] = []
+        for step in self._store.steps(workflow.id):
+            if step.status is not StepStatus.SUCCEEDED:
+                continue
+            note = StepNote(step.operation, step.target)
+            adapter = adapters.get(step.family)
+            receipt = (
+                None
+                if adapter is None or step.receipt_id is None
+                else adapter.receipt_store.get(
+                    adapter.name, record.reservation_id, step.idempotency_key
+                )
+            )
+            if receipt is None or receipt.id != step.receipt_id:
+                unverified.append(note)
+                continue
+            if receipt.outputs.get("already_absent") is not True:
+                continue
+            absent.append(note)
+            if step.operation == "telemetry.artifacts.export" and step.target is not None:
+                exports.append(step.target)
+        return _TeardownNotes(tuple(absent), tuple(exports), tuple(unverified))
+
+    def _reservation_not_held(self, record: RangeRecord) -> bool:
+        return self._reservations.get(record.reservation_id).state is not ReservationState.HELD
 
     # -- reconcile ------------------------------------------------------------------
 
@@ -803,5 +894,6 @@ __all__ = [
     "AccessSweeper",
     "ProvisionResult",
     "RangeLifecycleService",
+    "StepNote",
     "TeardownResult",
 ]

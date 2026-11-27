@@ -130,12 +130,7 @@ class EsxiAdapter(Adapter):
         ``resource_id``. Never reaches another reservation's object."""
         wanted = tuple(kinds)
         if name is None and call.resource is not None:
-            if call.resource.kind not in wanted:
-                raise AdapterRejectedError(
-                    "resource is not of a kind this operation acts on",
-                    code=ErrorCode.INVALID_PARAMETERS,
-                    details={"resource_id": call.resource.id, "kind": call.resource.kind},
-                )
+            self._require_kind(call.resource, wanted)
             return call.resource
         lookup = name if name is not None else call.target
         found = self._by_name(call, lookup, wanted)
@@ -148,9 +143,22 @@ class EsxiAdapter(Adapter):
         return found
 
     def find(self, call: Call, kinds: Iterable[str]) -> ProviderResource | None:
+        """Like :meth:`resolve` but ``None`` when a name matches nothing. A ``resource_id``
+        of a kind this operation does not act on is rejected, never acted on."""
+        wanted = tuple(kinds)
         if call.resource is not None:
+            self._require_kind(call.resource, wanted)
             return call.resource
-        return self._by_name(call, call.target, tuple(kinds))
+        return self._by_name(call, call.target, wanted)
+
+    @staticmethod
+    def _require_kind(resource: ProviderResource, wanted: tuple[str, ...]) -> None:
+        if resource.kind not in wanted:
+            raise AdapterRejectedError(
+                "resource is not of a kind this operation acts on",
+                code=ErrorCode.INVALID_PARAMETERS,
+                details={"resource_id": resource.id, "kind": resource.kind},
+            )
 
     # -- idempotent create ----------------------------------------------------------
 
