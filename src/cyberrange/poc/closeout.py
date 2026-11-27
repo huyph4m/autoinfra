@@ -386,7 +386,7 @@ class CloseoutService:
                     "the teardown is not of this session's range",
                     range_id=teardown.range.id,
                 )
-            if getattr(teardown.range, "reservation_id", reservation_id) != reservation_id:
+            if teardown.range.reservation_id != reservation_id:
                 raise self._refuse(
                     session,
                     actor,
