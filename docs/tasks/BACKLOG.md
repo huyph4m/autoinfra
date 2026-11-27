@@ -1123,7 +1123,7 @@ Acceptance:
 ## T31 — Policy, compiler and range-route follow-ups from T16/T29 reviews
 
 **Plan:** §9, §10.2, §10.4. Raised by the T16 and T29 reviews (`docs/reviews/T16.md`, `docs/reviews/T29.md`).
-**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`, `tests/api/test_t31_*.py`, `src/cyberrange/poc/vendor.py`, `tests/poc/`
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`, `tests/api/test_t31_*.py`, `src/cyberrange/poc/vendor.py`, `tests/poc/`, `tests/api/test_esxi_composition.py` (collector stand-in removal, round 2)
 **Depends:** T16, T29
 
 1. Policy treats a released (or expired/cancelled) reservation as approved; make it fail
@@ -1167,5 +1167,11 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
 5. (T30 nits 5–7) Remove the unreachable `unsupported_site_provider` branch in
    `api/sites.py`; give startup `connect()` a timeout and disconnect already-connected
    clients when composition fails part-way; add a mixed-inventory run on the mock site.
+6. (T31 review) Raise the typed `poc_guard_unavailable` inside `PocReservationGuard.refuses`
+   itself so the run routes, controller and lifecycle are covered; let `Gate` carry the
+   reservation state (drop `require_for_record`); add `access_grants` to
+   `ReservationCreateRequest` so API-created reservations record grantees; give the charter
+   an explicit vendor-operator list instead of reading `agreed_by`; count collector VM
+   capacity in the reservation's compute demand.
 
 Acceptance: each item has a test that fails without the change; all suites pass.
