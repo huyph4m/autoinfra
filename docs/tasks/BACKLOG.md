@@ -28,8 +28,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T04 T06 T07 T11 T12 T13 | merged |
 | T15 | POC charter, blueprints, bake-off | 5 | T03 T07 T08 T09 T10 T12 T13 T14 | merged |
-| T16 | REST API | 5 | T02–T14 | in_progress |
-| T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
+| T16 | REST API | 5 | T02–T14 | merged |
+| T17 | n8n-style visual topology designer (web) | 6 | T16 | in_progress |
 | T18 | CLI, end-to-end scenarios, runbooks | 7 | T15 T16 T19 T30 | pending |
 | T19 | VMware ESXi (vCenter + VDS) provider adapter | 3 | T06 | merged |
 | T20 | Compiler operation-support check for provider sites | 4 | T10 T19 | merged |
@@ -41,7 +41,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
-| T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | pending |
+| T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | in_progress |
 | T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 | pending |
 | T31 | Policy and compiler follow-ups from the T16 review | 6 | T16 | pending |
 
@@ -1119,7 +1119,7 @@ Acceptance:
 ## T31 — Policy and compiler follow-ups from the T16 review
 
 **Plan:** §9, §10.2. Raised by the T16 review (`docs/reviews/T16.md`).
-**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `tests/api/test_access.py`
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`
 **Depends:** T16
 
 1. Policy treats a released (or expired/cancelled) reservation as approved; make it fail
@@ -1127,5 +1127,9 @@ Acceptance:
 2. The compiler never records requested access grants on the reservation/plan, so the API can
    grant VPN access only to the reservation owner. Record requested grantees (trainees,
    plan §10.2) at compile time and let the grant route issue grants to recorded grantees only.
+3. Teardown and reset are accepted while a run is active on the range, so a run can close
+   `valid` on a range torn down or reverted mid-run (T16 review round 2). Refuse them with 409
+   `range_busy` while the reservation has an active job or a non-closed run (or stop the run
+   first, explicitly); test with the held-run pattern from `tests/api/test_emergency_stop.py`.
 
 Acceptance: each item has a test that fails without the fix; all suites pass.
