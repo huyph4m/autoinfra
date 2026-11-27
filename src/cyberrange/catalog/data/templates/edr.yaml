@@ -17,8 +17,14 @@ variables:
   port_speed_mbps:
     {type: integer, min: 100, max: 10000, allowed: [100, 1000, 10000], default: 1000, unit: mbps,
      description: Speed of the data ports and links}
+  endpoint_os:
+    {type: enum, allowed: [linux, windows], default: linux, description: Operating system of the protected endpoints}
   duration_minutes:
     {type: integer, min: 15, max: 480, default: 60, unit: minutes, description: Planned test duration}
+derived:
+  endpoint_component:
+    source: endpoint_os
+    map: {linux: edr-protected-endpoint, windows: edr-protected-windows-endpoint}
 topology:
   name: EDR
   nodes:
@@ -36,7 +42,7 @@ topology:
           repeat: {var: i, count: endpoint_count}
     - item:
         id: "ep-{{i}}"
-        component: edr-protected-endpoint
+        component: "{{endpoint_component}}"
         range_owned: true
         ports:
           - {id: eth0, type: data, speed_mbps: "{{port_speed_mbps}}", address: "10.70.1.{{i}}0/24"}

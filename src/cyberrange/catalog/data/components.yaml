@@ -150,6 +150,25 @@ components:
     placement: {vcpu: 2, memory_mb: 2048, storage_gb: 20}
     health_checks:
       - {name: https, kind: tcp, port: 443}
+  - id: traffic-sink
+    display_name: Traffic sink
+    category: targets
+    icon: sink
+    description: >-
+      A range-owned receiver that generator traffic is directed at (role traffic_sink). It
+      terminates flows so inline and passive controls can be exercised without a real service.
+    node_type: target_workload
+    role: traffic_sink
+    os: linux
+    status: approved
+    images:
+      - {name: traffic-sink, version: "1.0", status: approved, default: true}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 2048, storage_gb: 20}
+    health_checks:
+      - {name: reachable, kind: icmp}
   - id: app-server
     display_name: Application server
     category: targets
@@ -309,6 +328,27 @@ components:
     default_ports:
       - {id: eth0, type: data}
     placement: {vcpu: 2, memory_mb: 4096, storage_gb: 40}
+    health_checks:
+      - {name: agent-up, kind: agent}
+  - id: edr-protected-windows-endpoint
+    display_name: EDR-protected Windows endpoint
+    category: security_controls
+    icon: endpoint-protected-windows
+    description: >-
+      A named range-owned Windows endpoint running the EDR agent; approved non-destructive
+      behaviour only. Reset-checkpoint snapshots make persistence techniques revertible.
+    node_type: endpoint
+    role: endpoint
+    control_class: edr
+    os: windows
+    status: approved
+    images:
+      - {name: windows-edr-agent, version: "11-23h2", status: approved, default: true}
+    licence: {required: true, product: windows-client, status: approved}
+    port_types: [data, management, telemetry]
+    default_ports:
+      - {id: eth0, type: data}
+    placement: {vcpu: 2, memory_mb: 6144, storage_gb: 60}
     health_checks:
       - {name: agent-up, kind: agent}
   - id: vendor-ips-appliance-pending

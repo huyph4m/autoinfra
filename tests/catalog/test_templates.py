@@ -223,7 +223,7 @@ def test_inline_template_places_the_dut_on_every_source_target_path(
     graph = TopologyGraph(topology)
     (dut,) = topology.nodes_with_role(NodeRole.INLINE_DUT)
     (source,) = topology.nodes_with_role(NodeRole.GENERATOR)
-    (target,) = topology.nodes_with_role(NodeRole.APPLICATION)
+    (target,) = topology.nodes_with_role(NodeRole.TRAFFIC_SINK)
     # The target is reachable, and not once the DUT is removed (even on the fail-closed
     # graph that treats every multi-homed node as forwarding).
     assert target.id in graph.paths_from(source.id)
@@ -267,7 +267,7 @@ def test_ids_template_attaches_the_sensor_by_mirror_only(templates: TemplateCata
     assert graph.mirrored_by[sensor.id] == frozenset({"seg"})
     # The sensor is never between source and target.
     (source,) = topology.nodes_with_role(NodeRole.GENERATOR)
-    (target,) = topology.nodes_with_role(NodeRole.APPLICATION)
+    (target,) = topology.nodes_with_role(NodeRole.TRAFFIC_SINK)
     path_nodes, _ = graph.trace(graph.paths_from(source.id), target.id)
     assert sensor.id not in path_nodes
 
