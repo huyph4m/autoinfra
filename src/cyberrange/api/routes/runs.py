@@ -10,11 +10,12 @@ a background job because a run lasts as long as its phases.
   approval service refuses self-approval, wrong roles and changed content.
 * **Emergency stop** is synchronous and never queued behind a job: ``run.emergency_stop``
   is authorised for the stop roles and the controller halts the adapters at once.
-* **POC ranges.** Runs on POC ranges must go through ``PocSessionService`` (T15), which this
-  API does not import. A plan or topology that can only belong to a POC (live-fire safety
-  class, external enclave nodes, encrypted site-to-site links) is refused with
-  ``poc_run_requires_session_service``. Detecting a *charter binding* itself needs the POC
-  package and is a follow-up.
+* **POC ranges.** A reservation bound to a POC charter is refused here
+  (``poc_session_required``, 409; task T29): its runs are requested and started through
+  ``/poc/...``, which uses ``PocSessionService``. The run controller refuses it as well, so
+  the guard holds for any caller. A plan or topology that can only belong to a POC (live-fire
+  safety class, external enclave nodes, encrypted site-to-site links) is additionally refused
+  with ``poc_run_requires_session_service`` even before any charter is bound.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ def _required_roles(g: Gate, record: RunRecord) -> list[str]:
     return [r.value for r in decision.required_approver_roles]
 
 
-def _view(g: Gate, record: RunRecord) -> m.RunView:
+def render_run(g: Gate, record: RunRecord) -> m.RunView:
     return run_view(record, _required_roles(g, record))
 
 
@@ -93,7 +94,7 @@ def refuse_poc(plan: StimulusPlan, revision: TopologyRevision) -> None:
         )
 
 
-def _snapshot_receipts(g: Gate, plan: StimulusPlan, revision: TopologyRevision, rid: str) -> dict:
+def snapshot_receipts(g: Gate, plan: StimulusPlan, revision: TopologyRevision, rid: str) -> dict:
     """The provisioning snapshot receipt of every endpoint, for snapshot-before techniques.
 
     Built from the compute adapter's receipt store (the controller verifies each one against
@@ -141,6 +142,7 @@ def create_run(body: m.RunCreateRequest, request: Request, g: GateDep, key: Idem
             code="range_not_active",
             details={"state": state.value},
         )
+    g.refuse_charter_bound(ctx.reservation.id)
     revision = g.s.revisions.get(plan.topology_revision.id)
     refuse_poc(plan, revision)
     starts_at = body.starts_at or g.s.clock.now()
@@ -161,9 +163,9 @@ def create_run(body: m.RunCreateRequest, request: Request, g: GateDep, key: Idem
             seed=body.seed,
             starts_at=starts_at,
             range_id=ctx.record.id,
-            snapshot_receipts=_snapshot_receipts(g, plan, revision, ctx.reservation.id),
+            snapshot_receipts=snapshot_receipts(g, plan, revision, ctx.reservation.id),
         )
-        return _view(g, g.s.controller.request_run(run_request))
+        return render_run(g, g.s.controller.request_run(run_request))
 
     return run_idempotent(g.s, g.principal, request, key, body, 201, work, location=_location)
 
@@ -179,7 +181,7 @@ def list_runs(g: GateDep) -> m.RunList:
             resource_id=record.id,
             reservation=reservation.reservation,
         ):
-            items.append(_view(g, record))
+            items.append(render_run(g, record))
     return m.RunList(items=items, count=len(items))
 
 
@@ -192,7 +194,7 @@ def get_run(run_id: str, g: GateDep) -> m.RunView:
         resource_id=ctx.record.id,
         reservation=ctx.reservation.reservation,
     )
-    return _view(g, ctx.record)
+    return render_run(g, ctx.record)
 
 
 @router.post(
@@ -223,7 +225,7 @@ def approve_run(
                 role=role,
                 subject_hash=body.manifest_hash,
             )
-        return _view(g, g.s.controller.refresh_approvals(record.id))
+        return render_run(g, g.s.controller.refresh_approvals(record.id))
 
     return run_idempotent(g.s, g.principal, request, key, body, 200, work)
 
@@ -242,6 +244,7 @@ def start_run(run_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep)
         resource_id=ctx.record.id,
         reservation=ctx.reservation.reservation,
     )
+    g.refuse_charter_bound(ctx.reservation.id)
     if ctx.record.state is RunState.DRAFT:
         missing = _required_roles(g, ctx.record)
         raise RunNotApprovedError(
@@ -303,7 +306,7 @@ def stop_run(
             reason=body.reason,
             reservation=ctx.reservation.reservation,
         )
-        return _view(g, record)
+        return render_run(g, record)
 
     return run_idempotent(g.s, g.principal, request, key, body, 200, work)
 

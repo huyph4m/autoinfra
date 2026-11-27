@@ -60,6 +60,7 @@ from cyberrange.poc import (
     VendorAccessService,
 )
 from cyberrange.poc.models import VendorAccessTerms
+from cyberrange.poc.session import PocReservationGuard
 from cyberrange.testcases import EnforcementMode, ResolveRequest
 
 _RUNS_DIR = Path(__file__).resolve().parent.parent / "runs"
@@ -377,8 +378,16 @@ def build_poc_world(tmp_path: Path, store: PocStore | None = None) -> PocWorld:
     store = store if store is not None else InMemoryPocStore()
     common = {"clock": run.clock, "ids": run.ids, "audit": run.audit}
     charters = CharterService(store=store, policy=run.policy, approvals=run.approvals, **common)
+    guard = PocReservationGuard(charters=charters, store=store)
+    run.controller._poc_guard = guard  # the composition root passes it to the constructor
     sessions = PocSessionService(
-        store=store, charters=charters, approvals=run.approvals, runs=run.controller, **common
+        store=store,
+        charters=charters,
+        approvals=run.approvals,
+        policy=run.policy,
+        runs=run.controller,
+        guard=guard,
+        **common,
     )
     vendor = VendorAccessService(
         store=store,
@@ -394,7 +403,7 @@ def build_poc_world(tmp_path: Path, store: PocStore | None = None) -> PocWorld:
     bakeoff = BakeOffService(
         store=store, charters=charters, sessions=sessions, resolver=run.resolver, **common
     )
-    return PocWorld(run, store, charters, sessions, vendor, closeout, bakeoff)
+    return PocWorld(run, store, charters, sessions, vendor, closeout, bakeoff, {"guard": guard})
 
 
 __all__ = [

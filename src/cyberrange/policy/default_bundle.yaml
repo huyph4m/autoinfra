@@ -154,6 +154,14 @@ authorization:
   - id: authz.poc.charter_approve
     actions: [poc.charter_approve]
     roles: [security_approver, network_approver, tenant_admin]
+  - id: authz.poc.session_attest
+    description: >-
+      Attesting or changing what a POC session's gates rely on (baseline, observations,
+      enforcement, attaching the range). Never the vendor operator: the party under test
+      does not vouch for its own gates. The charter's named parties are checked by the POC
+      session service against the charter itself.
+    actions: [poc.session_attest]
+    roles: [range_operator, evaluator]
 
   # ---- governance -----------------------------------------------------------------------
   - id: authz.governance.audit

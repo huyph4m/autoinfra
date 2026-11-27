@@ -19,15 +19,25 @@ A :class:`PocSession` is the POC-level state of one reservation under one approv
   waives it with a reason), the class's enforcement-stage checks, and an approval bound to
   the session state (so a changed baseline or observation voids it).
 
-The merged :class:`~cyberrange.runs.RunController` has no notion of a charter; compose it
-behind this service (T16/T18 must not expose the controller's ``request_run``/``start``
-directly for POC reservations).
+The merged :class:`~cyberrange.runs.RunController` and
+:class:`~cyberrange.workflow.RangeLifecycleService` have no notion of a charter. Task T29 adds
+a guard to both: given a :class:`PocReservationGuard` they refuse (``poc_session_required``)
+every request, start and provision for a charter-bound reservation unless the call is made
+inside the guard's *passage*, which only this service and :class:`PocProvisioner` open. The
+composition root builds one guard and hands it to the controller, the lifecycle and these
+services.
+
+Attestations (baseline, observations, enforcement, attaching the range) are authorized by
+the T03 action ``poc.session_attest`` (range operators and evaluators) or by being a party the
+charter itself names; the vendor operator is always refused. The authenticated charter
+evaluator is mapped to the ``EVALUATOR`` role by the API layer.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import timedelta
 from typing import Any, Protocol
 
@@ -74,7 +84,14 @@ from cyberrange.poc.records import (
     SessionRun,
 )
 from cyberrange.poc.store import PocStore
-from cyberrange.policy import ApprovalRequest, ApprovalService, PolicyDecision
+from cyberrange.policy import (
+    Action,
+    ApprovalRequest,
+    ApprovalService,
+    PolicyDecision,
+    PolicyEngine,
+    ResourceContext,
+)
 from cyberrange.runs import RunRecord, RunRequest
 from cyberrange.testcases import EnforcementMode
 from cyberrange.topology import RevisionStatus, TopologyRevision
@@ -101,6 +118,46 @@ class RangeProvisioner(Protocol):
     def provision(
         self, plan: Any, *, actor: str, idempotency_key: str | None = None
     ) -> ProvisionResult: ...
+
+
+class PocReservationGuard:
+    """Tells the run controller and range lifecycle which reservations are POC-bound.
+
+    :meth:`refuses` is true for a reservation that is bound to a charter or has a POC session
+    unless the current thread is inside :meth:`passage` for that reservation. The POC
+    services open a passage around exactly the controller/lifecycle call they have just
+    checked; every other caller (the API's plain run and range routes, a script holding the
+    controller) is refused, so the T15 gates cannot be walked around."""
+
+    def __init__(self, *, charters: CharterService, store: PocStore) -> None:
+        self._charters = charters
+        self._store = store
+        self._local = threading.local()
+
+    def _open(self) -> dict[str, int]:
+        held: dict[str, int] = getattr(self._local, "held", None) or {}
+        self._local.held = held
+        return held
+
+    def refuses(self, reservation_id: str) -> bool:
+        if self._open().get(reservation_id, 0) > 0:
+            return False
+        return (
+            self._charters.binding_for(reservation_id) is not None
+            or self._store.fetch(K_SESSION, reservation_id, PocSession) is not None
+        )
+
+    @contextmanager
+    def passage(self, reservation_id: str) -> Iterator[None]:
+        """Let this thread's controller/lifecycle calls for ``reservation_id`` through."""
+        held = self._open()
+        held[reservation_id] = held.get(reservation_id, 0) + 1
+        try:
+            yield
+        finally:
+            held[reservation_id] -= 1
+            if held[reservation_id] == 0:
+                del held[reservation_id]
 
 
 def is_negative(request: RunRequest) -> bool:
@@ -141,9 +198,13 @@ class PocSessionService:
         clock: Clock,
         ids: IdFactory,
         audit: AuditSink,
+        policy: PolicyEngine,
         runs: RunDriver | None = None,
+        guard: PocReservationGuard | None = None,
         baseline_max_age: timedelta = timedelta(hours=24),
     ) -> None:
+        self._policy = policy
+        self._guard = guard
         self._store = store
         self._charters = charters
         self._approvals = approvals
@@ -255,32 +316,44 @@ class PocSessionService:
     def _require_attester(
         self, session: PocSession, actor: Principal, action: str, *, opener: bool = False
     ) -> None:
-        """Only range operators, evaluators, the charter's named stop authority or active
-        operator (and, for attaching the range, whoever opened the session) may change what
-        the gates rely on. A vendor operator is always refused, even if also named."""
+        """Authorize changing what the gates rely on, through the T03 action
+        ``poc.session_attest`` (range operators, evaluators). Parties the charter itself
+        names (stop authority, active operator and, for attaching the range, whoever opened
+        the session) are also accepted: that is charter data the policy cannot see. A vendor
+        operator is always refused, even if also named or holding another role."""
         charter = self._charters.stored(session.charter_id).charter
         named = {*charter.stop_authority.names}
         if charter.active_operator is not None:
             named.add(charter.active_operator)
         if opener:
             named.add(session.opened_by)
-        allowed = not actor.has_role(Role.VENDOR_OPERATOR) and (
-            actor.has_role(Role.RANGE_OPERATOR)
-            or actor.has_role(Role.EVALUATOR)
-            or actor.id in named
+        vendor = actor.has_role(Role.VENDOR_OPERATOR)
+        decision = self._policy.authorize(
+            actor,
+            Action.POC_SESSION_ATTEST,
+            ResourceContext(
+                tenant=session.tenant,
+                resource_type="poc_session",
+                resource_id=session.reservation_id,
+            ),
+            at=self._clock.now(),
         )
-        if not allowed:
-            self._emit(
-                session,
-                actor.id,
-                action,
-                {"reason_code": AttestationDeniedError.default_code},
-                outcome=AuditOutcome.DENIED,
-            )
-            raise AttestationDeniedError(
-                f"{actor.id} may not change the POC session state ({action})",
-                details={"reservation_id": session.reservation_id},
-            )
+        if not vendor and (decision.allowed or actor.id in named):
+            return
+        self._emit(
+            session,
+            actor.id,
+            action,
+            {
+                "reason_code": AttestationDeniedError.default_code,
+                "rules": list(decision.rule_ids),
+            },
+            outcome=AuditOutcome.DENIED,
+        )
+        raise AttestationDeniedError(
+            f"{actor.id} may not change the POC session state ({action})",
+            details={"reservation_id": session.reservation_id},
+        )
 
     def attach_range(self, reservation_id: str, range_id: str, *, actor: Principal) -> PocSession:
         """Record the range provisioned for the session (idempotent; never replaced)."""
@@ -614,7 +687,8 @@ class PocSessionService:
             negative = is_negative(request)
             mode = request.plan.enforcement_mode
             self._check_run_gates(session, record, request, negative=negative, mode=mode)
-            run = driver.request_run(request)
+            with self.passage(request.reservation_id):
+                run = driver.request_run(request)
             if all(r.run_id != run.id for r in session.runs):
                 session = self._put(
                     session.evolve(
@@ -661,7 +735,8 @@ class PocSessionService:
                 negative=entry.negative,
                 mode=run.request.plan.enforcement_mode,
             )
-        result = driver.start(run_id, actor=actor.id)
+        with self.passage(run.reservation_id):
+            result = driver.start(run_id, actor=actor.id)
         return self.sync_run(result.id, tenant=actor.tenant)
 
     def sync_run(self, run_id: str, *, tenant: str) -> RunRecord:
@@ -688,6 +763,11 @@ class PocSessionService:
                     {"run_id": run_id, "validity": run.result.validity.value},
                 )
             return run
+
+    def passage(self, reservation_id: str) -> AbstractContextManager[None]:
+        """Let this thread's controller/lifecycle calls for the reservation through (a no-op
+        without a guard). The POC provisioner uses it around the T13 lifecycle call."""
+        return self._guard.passage(reservation_id) if self._guard is not None else nullcontext()
 
     def _enforcement_active(self, session: PocSession) -> bool:
         """Enforcement is on only while its approval is still valid; an expired, revoked or
@@ -949,7 +1029,10 @@ class PocProvisioner:
             actor=actor,
             correlation_id=plan.correlation_id,
         )
-        result = self._lifecycle.provision(plan, actor=actor.id, idempotency_key=idempotency_key)
+        with self._sessions.passage(plan.reservation_id):
+            result = self._lifecycle.provision(
+                plan, actor=actor.id, idempotency_key=idempotency_key
+            )
         self._sessions.attach_range(plan.reservation_id, result.range.id, actor=actor)
         return result
 
@@ -958,6 +1041,7 @@ __all__ = [
     "K_SESSION",
     "SUBJECT_ENFORCEMENT",
     "PocProvisioner",
+    "PocReservationGuard",
     "PocSessionService",
     "RangeProvisioner",
     "RunDriver",

@@ -266,9 +266,12 @@ def test_comparison_refuses_mismatched_pins(world) -> None:
         seed=99,
         thresholds=SafetyThresholds(max_clock_drift_seconds=3.0),
     )
-    rogue_run = world.run.controller.request_run(rogue)
-    world.run.approve(rogue_run.id)
-    runs["cand-b"] = world.run.controller.start(rogue_run.id)
+    # (the controller refuses a bound reservation outside the POC services, T29; a passage
+    # stands in for a run made some other way, which is what this comparison must refuse)
+    with world.extra["guard"].passage(RESERVATION_2):
+        rogue_run = world.run.controller.request_run(rogue)
+        world.run.approve(rogue_run.id)
+        runs["cand-b"] = world.run.controller.start(rogue_run.id)
     assert runs["cand-b"].result.validity is EvidenceValidity.VALID  # valid, but not comparable
     with pytest.raises(PinMismatchError) as err:
         world.bakeoff.compare(prep.spec.id, candidate_runs(world, runs), tenant="tenant-a")
@@ -285,9 +288,10 @@ def test_comparison_refuses_runs_of_a_different_variant(world) -> None:
     runs = run_all(world, prep, only={"cand-a"})
     short_plan = world.run.plan(CASE, "short")
     short = world.run.request(short_plan, "short", reservation_id=RESERVATION_2)
-    rec = world.run.controller.request_run(short)
-    world.run.approve(rec.id)
-    runs["cand-b"] = world.run.controller.start(rec.id)
+    with world.extra["guard"].passage(RESERVATION_2):
+        rec = world.run.controller.request_run(short)
+        world.run.approve(rec.id)
+        runs["cand-b"] = world.run.controller.start(rec.id)
     with pytest.raises(PinMismatchError) as err:
         world.bakeoff.compare(prep.spec.id, candidate_runs(world, runs), tenant="tenant-a")
     assert {"stimulus_plan_hash", "test_case_variant", "phases", "limits"} & set(

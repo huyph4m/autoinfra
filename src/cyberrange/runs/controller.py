@@ -33,7 +33,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from cyberrange.adapters import (
     AdapterError,
@@ -112,6 +112,7 @@ from cyberrange.runs.containment import (
 from cyberrange.runs.errors import (
     AdapterCallError,
     ManifestIntegrityError,
+    RunError,
     RunIdentityRevokedError,
     RunNotApprovedError,
     RunNotFoundError,
@@ -148,6 +149,26 @@ from cyberrange.workflow import WorkflowStore
 
 TickHook = Callable[[str, RunPhase, int], None]
 """Called after every monitor tick: ``(run_id, phase, seconds_elapsed_in_phase)``."""
+
+POC_SESSION_REQUIRED = "poc_session_required"
+
+
+class PocSessionRequiredError(RunError):
+    """The reservation is bound to a POC charter, and this call did not come through the POC
+    session service (task T29). The T15 gates (charter, baseline, enforcement) live there, so
+    the controller refuses to be the way around them. Fail closed: nothing is created."""
+
+    default_code = POC_SESSION_REQUIRED
+
+
+class PocGuard(Protocol):
+    """Whether a reservation may be used by a direct (non-POC) caller."""
+
+    def refuses(self, reservation_id: str) -> bool:
+        """True when ``reservation_id`` is charter-bound (or cannot be shown not to be) and
+        the current call is not inside the POC services' passage."""
+        ...
+
 
 _TIMELINE = (RunPhase.BASELINE, RunPhase.STIMULUS, RunPhase.RECOVERY, RunPhase.COOLDOWN)
 _ENDPOINT_KINDS = {InputKind.ENDPOINT_ACTION, InputKind.ATTACK_TECHNIQUE}
@@ -243,7 +264,9 @@ class RunController:
         snapshot_stores: Sequence[ReceiptStore] = (),
         snapshot_inventory: Inventory | None = None,
         tick_hook: TickHook | None = None,
+        poc_guard: PocGuard | None = None,
     ) -> None:
+        self._poc_guard = poc_guard
         self._store = store
         self._adapters: dict[str, Adapter] = {a.name: a for a in adapters}
         self._catalog = catalog
@@ -287,6 +310,7 @@ class RunController:
         run in whatever state it is in (never a second run, never a second stimulus); the
         same key with a different request is a conflict.
         """
+        self._refuse_poc(request.reservation_id, request.tenant, request.requested_by.id, "request")
         request_hash = canonical_hash(request)
         with self._lock:
             existing = self._store.find_by_key(request.tenant, request.idempotency_key)
@@ -435,6 +459,7 @@ class RunController:
         whose manifest signature no longer verifies, cannot start. Starting a run that has
         already started returns it unchanged (idempotent; no second stimulus).
         """
+        self._refuse_poc(self.get(run_id).reservation_id, None, actor, "start", run_id=run_id)
         with self._lock:
             record = self.get(run_id)
             if record.state is not RunState.APPROVED:
@@ -475,6 +500,42 @@ class RunController:
                 self._active.discard(run_id)
                 self._work.pop(run_id, None)
         return self.get(run_id)
+
+    def _refuse_poc(
+        self,
+        reservation_id: str,
+        tenant: str | None,
+        actor: str,
+        operation: str,
+        *,
+        run_id: str | None = None,
+    ) -> None:
+        """Refuse (and audit) a direct call for a charter-bound reservation (task T29)."""
+        guard = self._poc_guard
+        if guard is None or not guard.refuses(reservation_id):
+            return
+        if tenant is None:
+            tenant = self.get(run_id).tenant if run_id is not None else ""
+        if tenant:
+            self._audit.emit(
+                AuditEvent.new(
+                    clock=self._clock,
+                    ids=self._ids,
+                    actor=actor,
+                    action=f"run.{operation}",
+                    subject_type="reservation",
+                    subject_id=reservation_id,
+                    tenant=tenant,
+                    correlation_id=self._ids.new_id(IdPrefix.CORRELATION),
+                    outcome=AuditOutcome.DENIED,
+                    details={"reason": POC_SESSION_REQUIRED},
+                )
+            )
+        raise PocSessionRequiredError(
+            "the reservation is bound to a POC charter: runs are requested and started "
+            "through the POC session service only",
+            details={"reservation_id": reservation_id},
+        )
 
     def emergency_stop(
         self,

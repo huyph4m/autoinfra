@@ -71,6 +71,7 @@ def provision_range(body: m.ProvisionRequest, request: Request, g: GateDep, key:
         reservation=record.reservation,
     )
     require_provisionable(record)
+    g.refuse_charter_bound(record.id)  # a charter-bound reservation goes through /poc
     plan = g.s.api_store.get_execution_plan(record.id)
     if plan is None:
         raise NotFoundError("the reservation has no compiled plan", code="plan_not_found")

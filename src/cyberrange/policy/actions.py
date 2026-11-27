@@ -56,6 +56,7 @@ class Action(StrEnum):
     # POC
     POC_CHARTER_CREATE = "poc.charter_create"
     POC_CHARTER_APPROVE = "poc.charter_approve"
+    POC_SESSION_ATTEST = "poc.session_attest"
     # governance
     AUDIT_VIEW = "audit.view"
     POLICY_VIEW = "policy.view"

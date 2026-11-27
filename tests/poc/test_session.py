@@ -496,7 +496,8 @@ def test_a_failed_or_partial_observe_run_does_not_count(world) -> None:
 
 def test_a_run_that_was_not_requested_through_the_session_cannot_start_here(world) -> None:
     world.open_session(IPS)
-    outside = world.run.controller.request_run(world.request(BENIGN, "direct"))
+    with world.extra["guard"].passage(RESERVATION):  # a run made outside the session service
+        outside = world.run.controller.request_run(world.request(BENIGN, "direct"))
     with pytest.raises(OutsideCharterError) as err:
         world.sessions.start_run(outside.id, actor=OPERATOR)
     assert err.value.code == "run_not_in_session"

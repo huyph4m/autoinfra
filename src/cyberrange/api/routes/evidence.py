@@ -33,7 +33,7 @@ from cyberrange.runs import RunRecord
 router = APIRouter(tags=["evidence"])
 
 
-def _package(record: RunRecord) -> tuple[Path, EvidencePackage, PackageVerification]:
+def load_package(record: RunRecord) -> tuple[Path, EvidencePackage, PackageVerification]:
     result = record.result
     if result is None or result.package_dir is None:
         raise ConflictError(
@@ -72,7 +72,7 @@ def _authorize(g: Gate, run_id: str, action: Action) -> RunRecord:
 )
 def get_evidence(run_id: str, g: GateDep) -> m.EvidenceView:
     record = _authorize(g, run_id, Action.EVIDENCE_VIEW)
-    _, package, verification = _package(record)
+    _, package, verification = load_package(record)
     assert record.result is not None
     validity = record.result.validity if verification.ok else EvidenceValidity.INVALID
     return m.EvidenceView(
@@ -94,7 +94,7 @@ def get_evidence(run_id: str, g: GateDep) -> m.EvidenceView:
 )
 def get_scorecard(run_id: str, g: GateDep) -> m.ScorecardView:
     record = _authorize(g, run_id, Action.EVIDENCE_VIEW)
-    root, package, verification = _package(record)
+    root, package, verification = load_package(record)
     if not verification.ok:
         raise ConflictError(
             "the evidence package failed verification; its scorecard is not served",
@@ -117,7 +117,7 @@ def get_scorecard(run_id: str, g: GateDep) -> m.ScorecardView:
 )
 def export_evidence(run_id: str, g: GateDep) -> Response:
     record = _authorize(g, run_id, Action.EVIDENCE_EXPORT)
-    root, package, verification = _package(record)
+    root, package, verification = load_package(record)
     if not verification.ok:
         raise ConflictError(
             "the evidence package failed verification; it is not exported",
