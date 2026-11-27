@@ -12,10 +12,9 @@ role it needs exists in the instance, and its target operating systems include t
 instance's endpoint OS. The resolver must then resolve every compatible case, and must
 refuse (never substitute) a case whose control class matches but whose roles are missing.
 
-Two simulated providers are used on purpose. The lifecycle's mock provider holds what the
-workflow provisions and must be empty after teardown; the stimulus provider holds the
-engines and the planted range-node mirrors of the run controller (T14), which are not
-resources of the workflow.
+One simulated provider is shared by the lifecycle and the stimulus adapters, as in
+production. The run controller (T14) plants range-node rows for the nodes the lifecycle
+provisioned and removes them when each run closes (T26), so the one provider ends empty.
 """
 
 from __future__ import annotations
@@ -152,8 +151,7 @@ class Env:
     ids: SequentialIdFactory
     site: str
     inventory: Inventory
-    workflow_provider: MockProvider
-    stimulus_provider: MockProvider
+    provider: MockProvider
     compiler: TopologyCompiler
     reservations: ReservationService
     allocations: AllocationService
@@ -189,10 +187,10 @@ def build_env(tmp_path: Path) -> Env:
     site = inventory.sites[0].name
 
     # Workflow side: the mock provider adapters.
-    workflow_provider = MockProvider(site=site, ids=ids)
+    provider = MockProvider(site=site, ids=ids)
     wf_registry = AdapterRegistry(clock=clock, ids=ids, audit=sink)
     mock_site = build_mock_adapters(
-        workflow_provider,
+        provider,
         clock=clock,
         ids=ids,
         audit=sink,
@@ -250,10 +248,9 @@ def build_env(tmp_path: Path) -> Env:
         audit=sink,
     )
 
-    # Run side: the four stimulus adapters on their own simulated backend.
-    stimulus_provider = MockProvider(site=site, ids=ids)
+    # Run side: the four stimulus adapters on the same provider.
     stimulus = build_stimulus_adapters(
-        stimulus_provider,
+        provider,
         clock=clock,
         ids=ids,
         audit=audit,
@@ -285,16 +282,16 @@ def build_env(tmp_path: Path) -> Env:
         signer=HmacSigner.for_testing(),
         artifacts=InMemoryArtifactStore(clock=clock, ids=ids, audit=audit),
         audit=audit,
-        probe=SimulatedRangeProbe(clock=clock, provider=stimulus_provider, seed=11),
+        probe=SimulatedRangeProbe(clock=clock, provider=provider, seed=11),
         identities=InMemoryRunIdentityService(),
         isolator=RecordingSourceIsolator(),
-        provider=stimulus_provider,
+        provider=provider,
         clock=clock,
         ids=ids,
         package_root=tmp_path / "packages",
         workflow_store=workflow_store,
         snapshot_stores=(compute.receipt_store,),
-        snapshot_inventory=lambda reservation: workflow_provider.inventory(reservation),
+        snapshot_inventory=lambda reservation: provider.inventory(reservation),
     )
     revisions = RevisionService(
         store=InMemoryRevisionStore(),
@@ -310,8 +307,7 @@ def build_env(tmp_path: Path) -> Env:
         ids=ids,
         site=site,
         inventory=inventory,
-        workflow_provider=workflow_provider,
-        stimulus_provider=stimulus_provider,
+        provider=provider,
         compiler=compiler,
         reservations=reservations,
         allocations=allocations,
@@ -414,7 +410,7 @@ def execute(env: Env, scenario: Scenario) -> Outcome:
     provisioned = env.lifecycle.provision(compiled.plan, actor="operator")
     assert provisioned.state is RangeState.ACTIVE
     assert provisioned.workflow.status is WorkflowStatus.SUCCEEDED
-    assert env.workflow_provider.inventory(reservation_id), "provisioning created resources"
+    assert env.provider.inventory(reservation_id), "provisioning created resources"
     range_id = provisioned.range.id
 
     # 5. resolve every compatible case, with no fallback and no override; a case whose
@@ -449,9 +445,10 @@ def execute(env: Env, scenario: Scenario) -> Outcome:
         assert record.end_condition is None and record.failures == (), case_id
         assert record.result.validity is EvidenceValidity.VALID, case_id
         assert record.result.package_verified, case_id
-        # the run's engines are gone; only the planted range-node mirrors remain
-        leftovers = env.stimulus_provider.inventory(reservation_id)
-        assert {r.kind for r in leftovers} <= {"range_node"}, case_id
+        # the run's engines and the target rows it planted are gone: only the lifecycle's
+        # own resources remain, and no range_node row survives its run
+        assert env.provider.inventory(reservation_id, kinds=["range_node"]) == (), case_id
+        assert not {r.kind for r in env.provider.inventory(reservation_id)} & {"engine"}, case_id
 
     # 7. tear down: archived, released, nothing left at the provider, no live allocation
     torn = env.lifecycle.teardown(range_id, actor="operator")
@@ -459,7 +456,8 @@ def execute(env: Env, scenario: Scenario) -> Outcome:
     assert torn.workflow.status is WorkflowStatus.SUCCEEDED
     assert torn.reservation_released is True
     assert torn.reconciliation.clean
-    assert env.workflow_provider.inventory(reservation_id) == ()
+    assert env.provider.inventory(reservation_id) == ()
+    assert env.provider.inventory() == (), "the single shared provider ends empty"
     assert env.allocations.list(reservation_id=reservation_id) == ()
     assert env.reservations.get(reservation_id).state is ReservationState.RELEASED
     return Outcome(scenario, compatible, refused)
