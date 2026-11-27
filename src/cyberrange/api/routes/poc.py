@@ -695,11 +695,8 @@ def create_run(
 )
 def start_run(run_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep):
     ctx = lookups.run(g, run_id)
-    g.require(
-        Action.RUN_START,
-        resource_type="run",
-        resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+    require_for_record(
+        g, Action.RUN_START, ctx.reservation, resource_type="run", resource_id=ctx.record.id
     )
     session = g.s.poc_store.fetch(K_SESSION, ctx.record.reservation_id, PocSession)
     if session is None or all(r.run_id != ctx.record.id for r in session.runs):

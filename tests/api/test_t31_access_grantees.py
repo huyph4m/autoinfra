@@ -143,3 +143,29 @@ def test_a_released_reservation_is_never_approved_by_the_policy(env: Env) -> Non
     # and the API route, which passes the stored state, is refused for the recorded trainee
     refused = api.post(f"/reservations/{rid}/access-grants", TRAINEE, BODY)
     assert refused.status_code == 403 and "released" in refused.json()["detail"]
+
+
+def test_grant_spec_refuses_a_principal_nobody_recorded_unless_they_own_the_reservation() -> None:
+    """The route's own check, independent of the policy that normally refuses non-members."""
+    import pytest
+
+    from cyberrange.api import schemas as m
+    from cyberrange.api.routes.access import _grant_spec
+    from cyberrange.domain import PolicyDeniedError
+    from cyberrange.domain.reservation import Reservation
+
+    reservation = Reservation(
+        id="res_000001",
+        tenant="tenant-a",
+        owner="trainer-1",
+        window=TimeWindow(start=DEFAULT_EPOCH, end=DEFAULT_EPOCH + timedelta(hours=1)),
+        access_grants=(_spec("trainee-1"),),
+        correlation_id="cor_000001",
+        created_at=DEFAULT_EPOCH,
+    )
+    body = m.AccessGrantRequest(protocol=VpnProtocol.WIREGUARD, targets=["seg-1"])
+    with pytest.raises(PolicyDeniedError) as err:
+        _grant_spec("stranger-1", Role.TRAINEE, body, reservation)
+    assert err.value.code == "grant_not_requested"
+    assert _grant_spec("trainer-1", Role.TRAINER, body, reservation).principal == "trainer-1"
+    assert _grant_spec("trainee-1", Role.TRAINEE, body, reservation).targets == ("seg-1",)
