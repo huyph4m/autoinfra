@@ -22,7 +22,7 @@ holds, in one transaction, and nothing belonging to another reservation.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -705,12 +705,22 @@ class ReservationService:
             return True
         return record.approval_deadline is not None and now >= record.approval_deadline
 
-    def expire_due(self, *, actor: str = "system") -> tuple[ReservationRecord, ...]:
-        """Expire every held reservation past its expiry or approval deadline."""
+    def expire_due(
+        self, *, actor: str = "system", only: Collection[str] | None = None
+    ) -> tuple[ReservationRecord, ...]:
+        """Expire every held reservation past its expiry or approval deadline.
+
+        With ``only``, expire at most those reservation IDs (each still has to be due), so a
+        caller that revoked access for an exact set of due reservations never expires one it
+        did not revoke.
+        """
         now = self._clock.now()
+        allowed = None if only is None else frozenset(only)
         expired: list[tuple[ReservationRecord, tuple[Allocation, ...]]] = []
         with self._store.transaction() as txn:
             for record in txn.reservations(state=ReservationState.HELD):
+                if allowed is not None and record.reservation.id not in allowed:
+                    continue
                 if self._due(record, now):
                     reason = (
                         "approval deadline passed"

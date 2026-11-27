@@ -13,10 +13,17 @@ families:
   workload - a VM cloned from an approved template, or a container (on an ESXi site a
   container compiles to a container-host VM plus the container itself, amendment A1).
 
-Elements that genuinely need the access-tunnel family - an ``external_enclave`` node and
-an ``encrypted_site_to_site`` link - are out of the mock-provider MVP and are rejected
-(fail closed) rather than silently left unprovisioned; they belong to the access adapter
-(T08) and the live-fire POC path (T12).
+Elements that need the access family are realised with the T08 access adapter (T23):
+
+* an ``encrypted_site_to_site`` link becomes an ``access.tunnel.create`` step carrying the
+  approved route matrix, followed by one ``access.route.assign`` per exact destination
+  prefix (compensations ``access.tunnel.delete`` / ``access.route.withdraw``);
+* an ``external_enclave`` node is the remote end of such a tunnel: it creates no workload of
+  its own and is covered by the tunnel step.
+
+Whether the site can do this is decided by the T20 operation-support check, not here: a site
+whose access adapter is missing leaves the access family unbound, and the compile is
+rejected with ``unsupported_operation`` before any reservation.
 """
 
 from __future__ import annotations
@@ -37,12 +44,19 @@ FORWARDING_LINK_TYPES = frozenset(
 )
 """Link types realised as a segment when they are point-to-point (no ``network`` node)."""
 
-UNSUPPORTED_NODE_TYPES = frozenset({NodeType.EXTERNAL_ENCLAVE})
-UNSUPPORTED_LINK_TYPES = frozenset({LinkType.ENCRYPTED_SITE_TO_SITE})
+ACCESS_NODE_TYPES = frozenset({NodeType.EXTERNAL_ENCLAVE})
+"""Node types realised by the access family (the remote end of a tunnel)."""
+
+TUNNEL_LINK_TYPES = frozenset({LinkType.ENCRYPTED_SITE_TO_SITE})
+"""Link types realised as an access tunnel."""
 
 
 def is_segment_node(node: Node) -> bool:
     return node.type in SEGMENT_NODE_TYPES
+
+
+def is_enclave(node: Node) -> bool:
+    return node.type in ACCESS_NODE_TYPES
 
 
 def is_physical(node: Node) -> bool:
@@ -55,15 +69,15 @@ def is_collector(node: Node) -> bool:
 
 def is_compute(node: Node) -> bool:
     """True if the node is realised as a compute workload (VM or container)."""
-    if node.type in UNSUPPORTED_NODE_TYPES:
-        return False
-    return not (is_segment_node(node) or is_physical(node) or is_collector(node))
+    return not (
+        is_enclave(node) or is_segment_node(node) or is_physical(node) or is_collector(node)
+    )
 
 
-def node_family(node: Node) -> AdapterFamily | None:
-    """The adapter family that realises ``node`` (``None`` for an unsupported node)."""
-    if node.type in UNSUPPORTED_NODE_TYPES:
-        return None
+def node_family(node: Node) -> AdapterFamily:
+    """The adapter family that realises ``node``."""
+    if is_enclave(node):
+        return AdapterFamily.ACCESS
     if is_segment_node(node):
         return AdapterFamily.NETWORK
     if is_physical(node):

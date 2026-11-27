@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from cyberrange.access import RouteMatrix
 from cyberrange.adapters import (
     OPERATIONS,
     AdapterRequest,
@@ -41,6 +42,7 @@ from cyberrange.compiler.model import (
 from cyberrange.compiler.realize import (
     device_of,
     is_compute,
+    is_enclave,
     is_physical,
     is_segment_node,
 )
@@ -140,6 +142,9 @@ _TEARDOWN_STAGE = {
     "network.route.remove": TeardownStage.RELEASE_NETWORKS,
     "network.mirror.delete": TeardownStage.DETACH_TOOLS,
     "telemetry.collector.detach": TeardownStage.DETACH_TOOLS,
+    "access.route.withdraw": TeardownStage.REVOKE_ACCESS,
+    "access.grant.revoke": TeardownStage.REVOKE_ACCESS,
+    "access.tunnel.delete": TeardownStage.REVOKE_ACCESS,
 }
 
 _REMOVAL_COMPS = frozenset({"compute.workload.delete", "physical.device.release"})
@@ -185,6 +190,23 @@ def _segment_for_link(topology: Topology, link: object, segment_nodes: set[str])
     return link.id  # type: ignore[attr-defined]
 
 
+def tunnel_ends(topology: Topology, link: Any) -> tuple[Any, Any]:
+    """``(enclave, range-side peer)`` of a site-to-site link; anything else is rejected (the
+    T04 validator already guarantees this for an approved revision)."""
+    nodes = [topology.node(ep.node) for ep in link.endpoints]
+    enclaves = [n for n in nodes if is_enclave(n)]
+    if len(enclaves) != 1:
+        raise CompilationError(
+            f"site-to-site link {link.id!r} must join exactly one external enclave to one "
+            "range node",
+            code="revision_invalid",
+            details={"link": link.id},
+        )
+    enclave = enclaves[0]
+    peer = next(n for n in nodes if n.id != enclave.id)
+    return enclave, peer
+
+
 class _Builder:
     def __init__(
         self,
@@ -193,7 +215,9 @@ class _Builder:
         placement: SitePlacement,
         bound: Mapping[AdapterFamily, RegisteredAdapter],
         allocations: Sequence[Allocation],
+        matrices: Mapping[str, RouteMatrix] | None = None,
     ) -> None:
+        self.matrices = matrices
         self.topology = topology
         self.site = site
         self.placement = placement
@@ -239,6 +263,7 @@ class _Builder:
         self._segments()
         self._compute()
         self._bindings_and_routes()
+        self._tunnels()
         self._telemetry()
         self._bootstrap()
         self._readiness()
@@ -483,6 +508,63 @@ class _Builder:
                     )
                 )
 
+    def _tunnels(self) -> None:
+        """One ``access.tunnel.create`` per ``encrypted_site_to_site`` link, then one
+        ``access.route.assign`` per exact destination prefix of its approved route matrix.
+
+        ``self.matrices`` maps link ID to the validated matrix. ``None`` is only for the
+        pre-reservation operation-support check, which needs the operations but not their
+        parameters; a real build with a missing matrix fails closed."""
+        for link in self.topology.links:
+            if link.type is not LinkType.ENCRYPTED_SITE_TO_SITE:
+                continue
+            enclave, peer = tunnel_ends(self.topology, link)
+            matrix = None if self.matrices is None else self.matrices.get(link.id)
+            if matrix is None and self.matrices is not None:
+                raise CompilationError(
+                    f"no route matrix was resolved for site-to-site link {link.id!r}",
+                    code="route_matrix_unavailable",
+                    details={"link": link.id},
+                )
+            params: dict[str, Any] = {}
+            if matrix is not None:
+                assert matrix.expires_at is not None  # validated: matrix.expiry_missing
+                params = {
+                    "route_matrix": matrix.to_data(),
+                    "expires_at": matrix.expires_at.isoformat(),
+                    "vrf": f"vrf-{matrix.poc_id}",
+                    "mtu": matrix.mtu,
+                }
+            depends = (f"compute:{peer.id}",) if peer.id in self.compute_nodes else ()
+            tunnel_ref = self._add(
+                _Raw(
+                    ref=f"tunnel:{link.id}",
+                    stage=PlanStage.ACCESS_AND_TOOLS,
+                    family=AdapterFamily.ACCESS,
+                    operation="access.tunnel.create",
+                    target=link.id,
+                    params=params,
+                    depends=depends,
+                    covers_nodes=frozenset({enclave.id}),
+                    covers_links=frozenset({link.id}),
+                    summary=f"site-to-site tunnel {link.id} between {peer.id} and {enclave.id}",
+                )
+            )
+            prefixes = matrix.destination_prefixes if matrix is not None else ("0.0.0.0/32",)
+            for i, prefix in enumerate(prefixes):
+                self._add(
+                    _Raw(
+                        ref=f"s2s-route:{link.id}:{i}",
+                        stage=PlanStage.ACCESS_AND_TOOLS,
+                        family=AdapterFamily.ACCESS,
+                        operation="access.route.assign",
+                        target=f"{link.id}-route-{i}",
+                        params={"grant": link.id, "prefix": prefix},
+                        depends=(tunnel_ref,),
+                        summary=f"assign {prefix} to tunnel {link.id}",
+                    )
+                )
+
     def _telemetry(self) -> None:
         if (
             not any(n.role is NodeRole.COLLECTOR for n in self.topology.nodes)
@@ -647,6 +729,7 @@ class _Builder:
 
     def _readiness(self) -> None:
         bootstrap = tuple(sorted(r.ref for r in self.raws if r.stage is PlanStage.BOOTSTRAP))
+        access = tuple(sorted(r.ref for r in self.raws if r.family is AdapterFamily.ACCESS))
         for family in sorted(self.bound, key=lambda f: f.value):
             self._add(
                 _Raw(
@@ -654,7 +737,7 @@ class _Builder:
                     stage=PlanStage.READINESS,
                     family=family,
                     operation="lifecycle.observe",
-                    depends=bootstrap,
+                    depends=(*bootstrap, *access) if family is AdapterFamily.ACCESS else bootstrap,
                     summary=f"readiness check via {family.value} adapter",
                 )
             )
@@ -845,6 +928,15 @@ def _teardown_raws(
         elif comp == "network.segment.delete":
             # A segment comes down only after every workload bound to it is removed.
             depends = tuple(sorted(segment_binders.get(raw.target, set())))
+        elif comp == "access.tunnel.delete":
+            # Routes are withdrawn before the tunnel and its credentials go (invariant 7).
+            depends = tuple(
+                sorted(
+                    f"access.route.withdraw:{r.target}"
+                    for r in raws
+                    if r.operation == "access.route.assign" and r.params.get("grant") == raw.target
+                )
+            )
         prefix = "remove" if comp in _REMOVAL_COMPS else comp
         out.append(
             _TRaw(
@@ -857,6 +949,13 @@ def _teardown_raws(
                 summary=f"{comp} {raw.target}",
             )
         )
+    # Access is revoked before any workload or network goes (plan §4.3 step 6; invariant 7):
+    # every removal and release step waits for every access-revocation step.
+    revoke_refs = tuple(sorted(t.ref for t in out if t.stage is TeardownStage.REVOKE_ACCESS))
+    if revoke_refs:
+        for t in out:
+            if t.stage in (TeardownStage.REMOVE_WORKLOADS, TeardownStage.RELEASE_NETWORKS):
+                t.depends = tuple(sorted({*t.depends, *revoke_refs}))
     # Reconcile: an idempotent cleanup sweep per adapter, last of all.
     others = tuple(sorted(r.ref for r in out))
     for family in sorted(bound, key=lambda f: f.value):
@@ -882,11 +981,20 @@ def build_program(
     *,
     revision_hash: str,
     reservation_id: str,
+    matrices: Mapping[str, RouteMatrix] | None = None,
 ) -> tuple[tuple[PlanStep, ...], TeardownPlan, ConnectivityMatrix, tuple[AdapterPin, ...]]:
     """Build the sorted plan steps, the teardown plan, the connectivity matrix and the
-    pins of every adapter the plan binds."""
-    builder = _Builder(topology, site, placement, bound, allocations)
+    pins of every adapter the plan binds. ``matrices`` maps each site-to-site link ID to its
+    validated route matrix (a link without one fails closed)."""
+    builder = _Builder(topology, site, placement, bound, allocations, matrices or {})
     raws = builder.build_steps()
+    unbound = sorted({r.family.value for r in raws if r.family not in bound})
+    if unbound:
+        raise CompilationError(
+            f"no adapter is bound for families {unbound} at site {site.name}",
+            code="adapter_not_registered",
+            details={"families": unbound, "site": site.name},
+        )
     steps = topological_order(
         tuple(_make_step(raw, bound, revision_hash, reservation_id) for raw in raws)
     )

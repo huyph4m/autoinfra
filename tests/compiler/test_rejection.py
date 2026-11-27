@@ -43,7 +43,9 @@ def test_rejection_is_audited_before_any_side_effect(env: Env) -> None:
     assert failures and failures[-1].outcome.value == "failure"
 
 
-def test_unsupported_external_enclave_is_rejected() -> None:
+def test_external_enclave_on_a_site_without_access_is_rejected() -> None:
+    """T23: no longer ``unsupported_element``; the T20 operation-support check rejects it
+    because the site's access adapter is missing (the mock site offers four families)."""
     from cyberrange.domain import ImageRef, Node, Port, PortType, Topology
     from cyberrange.inventory import InMemoryInventoryStore
 
@@ -72,7 +74,6 @@ def test_unsupported_external_enclave_is_rejected() -> None:
     env = make_env(InMemoryInventoryStore())
     with pytest.raises(CompilationError) as err:
         env.compiler.compile(approved(topology), window=window(), actor="alice")
-    assert err.value.code == "unsupported_element"
-    assert "ext" in err.value.details["nodes"]
-    assert "s2s" in err.value.details["links"]
+    assert err.value.code == "unsupported_operation"
+    assert {u["family"] for u in err.value.details["unsupported"]} == {"access"}
     assert env.reservations.list() == ()
