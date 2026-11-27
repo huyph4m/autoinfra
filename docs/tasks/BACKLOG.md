@@ -27,7 +27,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T12 | Test-case catalog and resolver | 3 | T03 T04 T06 | merged |
 | T13 | Durable workflow engine and range lifecycle | 4 | T02 T05 T06 T10 | merged |
 | T14 | Run controller, run manifest, emergency stop | 4 | T02 T03 T04 T06 T07 T11 T12 T13 | merged |
-| T15 | POC charter, blueprints, bake-off | 5 | T07 T09 T12 T14 | in_progress |
+| T15 | POC charter, blueprints, bake-off | 5 | T03 T07 T08 T09 T10 T12 T13 T14 | in_progress |
 | T16 | REST API | 5 | T02–T14 | in_progress |
 | T17 | n8n-style visual topology designer (web) | 6 | T16 | pending |
 | T18 | CLI, end-to-end scenarios, runbooks | 6 | T15 T16 T19 | pending |
@@ -41,6 +41,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
+| T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | pending |
 
 ---
 
@@ -1056,3 +1057,24 @@ Acceptance:
    teardown result or audit) so an empty export is distinguishable from a clean one.
 
 Acceptance: each item has a test that fails without the fix; all suites pass.
+
+---
+
+## T29 — POC API routes and run-controller POC guard
+
+**Plan:** §7, §10.4, §10.5. Raised by the T15 review (`docs/reviews/T15.md`, integration findings).
+**Owns:** `src/cyberrange/api/`, `tests/api/`, `docs/openapi.json`, `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `tests/runs/`, `tests/workflow/`
+**Depends:** T15, T16
+
+`RunController.request_run/start` and `RangeLifecycleService.provision` are directly callable
+for reservations bound to a POC charter, which bypasses the T15 session gates. Add a guard so
+those calls refuse (fail closed, stable code) for a charter-bound reservation unless invoked
+through `PocSessionService` / `PocProvisioner`; add `/api/v1/poc/...` routes for charters,
+sessions, gates, bake-offs, vendor access and closeout that use only the T15 services and
+source run records, receipts, scorecards and reservations from the stores, never from request
+bodies; map live-fire requesters to named stop authorities.
+
+Acceptance:
+1. Requesting, starting or provisioning a run for a charter-bound reservation outside the POC services is refused.
+2. The POC routes drive a charter from creation through closeout in an API test, with RBAC and tenant scoping as in T16.
+3. No POC route accepts a run record, receipt, scorecard or reservation from the request body.
