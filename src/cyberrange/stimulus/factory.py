@@ -13,9 +13,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from cyberrange.adapters.backend import RangeNodeStore, SimulatedBackend
 from cyberrange.adapters.contract import Adapter
 from cyberrange.adapters.manifest import CapabilityManifest
-from cyberrange.adapters.mock.provider import MockProvider
 from cyberrange.adapters.model import ProviderResource
 from cyberrange.adapters.store import ReceiptStore
 from cyberrange.domain import AuditSink, Clock, IdFactory
@@ -33,7 +33,7 @@ _MakeReceipts = Callable[[], ReceiptStore]
 
 @dataclass(frozen=True)
 class StimulusSite:
-    provider: MockProvider
+    provider: SimulatedBackend
     trex: TRexAdapter
     ostinato: OstinatoAdapter
     atomic: AtomicRedTeamAdapter
@@ -45,7 +45,7 @@ class StimulusSite:
 
 
 def plant_range_node(
-    provider: MockProvider,
+    provider: RangeNodeStore,
     reservation_id: str,
     name: str,
     *,
@@ -78,7 +78,7 @@ def plant_range_node(
 
 
 def build_stimulus_adapters(
-    provider: MockProvider,
+    provider: SimulatedBackend,
     *,
     clock: Clock,
     ids: IdFactory,

@@ -134,14 +134,14 @@ def test_services_wire_every_package_and_close_cleanly(tmp_path: Path) -> None:
     services.close()  # closing twice is harmless
 
 
-def test_only_mock_sites_are_composed(tmp_path: Path) -> None:
+def test_esxi_sites_compose_with_the_fake_client_by_default(tmp_path: Path) -> None:
     from cyberrange.inventory import sample_inventory_text
 
     path = tmp_path / "esxi.yaml"
     path.write_text(sample_inventory_text("esxi"), encoding="utf-8")
-    with pytest.raises(DomainValidationError) as raised:
-        build_services(Settings(inventory_file=path))
-    assert raised.value.code == "unsupported_site_provider"
+    services = build_services(Settings(inventory_file=path))
+    assert set(services.sites) == {"lab-east"}
+    services.close()
 
 
 def test_create_app_accepts_prebuilt_services() -> None:

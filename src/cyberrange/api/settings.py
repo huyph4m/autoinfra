@@ -18,6 +18,36 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from cyberrange.domain import DomainValidationError, QuotaRequest
 
 
+class EsxiSiteSettings(BaseModel):
+    """How one ``provider: esxi`` inventory site is backed (task T30).
+
+    The default is the in-memory :class:`FakeVSphereClient`. The real ``PyVmomiClient`` is
+    chosen only by ``client="pyvmomi"`` **and** ``allow_real_vcenter=True`` for that site
+    (a deliberate two-key opt-in; either alone is refused at startup). The vCenter endpoint
+    and its credential *reference* come from the inventory entry, never from here.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    client: Literal["fake", "pyvmomi"] = "fake"
+    allow_real_vcenter: bool = False
+
+    @model_validator(mode="after")
+    def _opt_in(self) -> Self:
+        if self.client == "pyvmomi" and not self.allow_real_vcenter:
+            raise DomainValidationError(
+                "the real vCenter client needs an explicit per-site opt-in "
+                "(allow_real_vcenter=true)",
+                code="real_vcenter_not_opted_in",
+            )
+        if self.client == "fake" and self.allow_real_vcenter:
+            raise DomainValidationError(
+                "allow_real_vcenter is set but the site's client is not pyvmomi",
+                code="invalid_settings",
+            )
+        return self
+
+
 class Settings(BaseModel):
     """Configuration of one API process. Immutable; parsed with ``extra="forbid"``."""
 
@@ -39,6 +69,10 @@ class Settings(BaseModel):
     tenant_quotas: Mapping[str, Mapping[str, int]] = Field(default_factory=dict)
     """Per-tenant concurrent-usage limits (``QuotaRequest`` fields). Empty: the policy
     bundle's limits apply, and a tenant without a limit is denied."""
+    esxi_sites: Mapping[str, EsxiSiteSettings] = Field(default_factory=dict)
+    """Per ``provider: esxi`` site: which vSphere client backs it. A site without an entry
+    uses the in-memory fake. An entry for a site that is not an ESXi site of the inventory
+    is refused at startup."""
     job_executor: Literal["thread", "inline"] = "thread"
     """``thread`` runs long operations on a background pool. ``inline`` runs them on the
     request thread (tests and debugging only; it blocks the request)."""
@@ -63,7 +97,10 @@ class Settings(BaseModel):
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Self:
         """Read ``CYBERRANGE_STORAGE``, ``_DATA_DIR``, ``_IDENTITY``, ``_INVENTORY_FILE``,
-        ``_JOB_EXECUTOR``. Unset variables keep the defaults; unknown values are rejected."""
+        ``_JOB_EXECUTOR`` and ``CYBERRANGE_ESXI_REAL_SITES`` (comma-separated site names that
+        opt in to the real vCenter client; each gets ``client=pyvmomi``,
+        ``allow_real_vcenter=true``). Unset variables keep the defaults; unknown values are
+        rejected."""
         env = os.environ if environ is None else environ
         values: dict[str, object] = {}
         for field, name in (
@@ -75,4 +112,10 @@ class Settings(BaseModel):
         ):
             if name in env and env[name] != "":
                 values[field] = env[name]
+        real = [n.strip() for n in env.get("CYBERRANGE_ESXI_REAL_SITES", "").split(",")]
+        real = [n for n in real if n]
+        if real:
+            values["esxi_sites"] = {
+                n: {"client": "pyvmomi", "allow_real_vcenter": True} for n in sorted(set(real))
+            }
         return cls.model_validate(values)

@@ -28,7 +28,7 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import Field
 
-from cyberrange.adapters.mock.provider import MockProvider
+from cyberrange.adapters.backend import ProviderInventory
 from cyberrange.domain import (
     Clock,
     ContentHash,
@@ -127,7 +127,7 @@ class SimulatedRangeProbe:
     """Deterministic simulated probe. Everything is derived from the clock and the seed."""
 
     def __init__(
-        self, *, clock: Clock, provider: MockProvider | None = None, seed: int = 0
+        self, *, clock: Clock, provider: ProviderInventory | None = None, seed: int = 0
     ) -> None:
         self._clock = clock
         self._provider = provider
