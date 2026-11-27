@@ -39,7 +39,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T24 | Templates, components and stimulus roles aligned; template-to-run test | 5 | T09 T11 T14 T22 | merged |
 | T25 | Resolver: control-class, target-OS and volume compatibility | 5 | T12 T22 T24 | merged |
 | T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
-| T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | in_progress |
+| T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
+| T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | in_progress |
 
 ---
 
@@ -1018,3 +1019,31 @@ Acceptance:
 1. Provision with an injected clone fault, then teardown, ends SUCCEEDED/ARCHIVED with the reservation released, on the mock provider and the ESXi fake.
 2. Both compute adapters still pass the T06 conformance suite, and `power_off` on a missing or partial workload is covered by tests.
 3. Each hardening item has a test that fails without the fix.
+
+---
+
+## T28 — Hardening follow-ups from T25–T27 reviews
+
+**Owns:** `src/cyberrange/providers/esxi/compute.py`, `src/cyberrange/providers/esxi/base.py`, `src/cyberrange/adapters/mock/base.py`, `tests/providers/`, `tests/adapters/`, `src/cyberrange/workflow/lifecycle.py`, `tests/workflow/`, `tests/e2e/test_teardown_after_failed_provision.py`, `src/cyberrange/runs/controller.py`, `tests/runs/`
+**Depends:** T25, T27
+
+1. ESXi `compute.workload.power_off` lost its kind check: a `resource_id` naming the
+   reservation's own folder or resource pool succeeds and stamps `power=off` on it. Reject
+   non-workload kinds with `invalid_parameters` (consider centralising the kind check in both
+   adapters' `find` helpers); tests on both adapters, including a foreign `resource_id` on ESXi
+   telemetry stop/export.
+2. `TeardownResult.reservation_released` is `False` when provisioning's rollback already
+   released the reservation, but `True` on the replay path. Make it mean "the reservation is
+   not held after teardown" (or add an explicit reservation-state field) consistently on every
+   path, and restore the `reservation_released is True` assertion in
+   `tests/e2e/test_teardown_after_failed_provision.py`.
+3. A stopped VM still counts as a provisioned stimulus target (T26 nit 1): require the target
+   workload to be present and running, and update the `tests/runs/test_snapshots.py` fixture
+   to power the cloned endpoint on.
+4. Make `World.request` in `tests/runs/conftest.py` raise instead of silently falling back to
+   the default range when no stored revision matches (T25 nit 2), and stop reading the
+   resolver's private catalog.
+5. Teardown should surface an `already_absent` evidence export (operator-visible note in the
+   teardown result or audit) so an empty export is distinguishable from a clean one.
+
+Acceptance: each item has a test that fails without the fix; all suites pass.
