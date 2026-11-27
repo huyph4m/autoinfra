@@ -237,7 +237,7 @@ to the real client; there is never a silent fallback either way:
 from cyberrange.api.settings import EsxiSiteSettings, Settings
 
 settings = Settings(
-    inventory_file="/etc/cyberrange/inventory.yaml",   # site entry has provider: esxi
+    inventory_file="/etc/cyberrange/inventory.yaml",  # site entry has provider: esxi
     esxi_sites={"lab-east": EsxiSiteSettings(client="pyvmomi", allow_real_vcenter=True)},
 )
 ```
