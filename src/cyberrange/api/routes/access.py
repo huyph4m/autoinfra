@@ -5,15 +5,16 @@
   config download; ``access.revoke`` guards revocation.
 * A grant is for the caller only: the principal and role come from the authenticated identity,
   never from the body, and routes are derived by the access service from the reservation's
-  targets (never from the role). A repeat with the same parameters returns the same grant; a
-  repeat with different parameters is refused by the service.
+  targets (never from the role). The caller must be a *recorded grantee*: the compiler
+  records the requested grantees (trainees, plan §10.2) on the reservation, and the grant
+  must match that record (role, protocol, targets within the recorded ones). The reservation
+  owner, who needs no record to use their own reservation, may request their own grant.
+  Anyone else is refused (``grant_not_requested``). A repeat with the same parameters returns
+  the same grant; a repeat with different parameters is refused by the service.
+* A released, expired or revoked reservation is refused by the policy itself (the route
+  passes the stored reservation state), never approved again.
 * The rendered client config is returned to the grant's owner only. Key material is never
   present, only ``secret://`` references inside the service's own records.
-
-Known gap (follow-up for the compiler, T10): ``TopologyCompiler.compile`` does not carry
-requested access grants into the reservation, so only the reservation's owner is a
-reservation member and can request access, and the reservation quota does not count grants.
-This route treats an authorised request as the grant request itself.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from fastapi import APIRouter, Request
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import GateDep, IdempotencyKeyDep, not_found, run_idempotent
+from cyberrange.api.routes.ranges import require_for_record
 from cyberrange.api.views import grant_view
 from cyberrange.domain import (
     AccessGrantSpec,
@@ -33,7 +35,7 @@ from cyberrange.domain import (
     RangeState,
     Role,
 )
-from cyberrange.inventory import ReservationState
+from cyberrange.domain.reservation import Reservation
 from cyberrange.policy import Action
 
 router = APIRouter(tags=["access"])
@@ -48,6 +50,45 @@ _OVERSIGHT_ROLES = frozenset(
         Role.AUDITOR,
     }
 )
+
+
+def _grant_spec(
+    principal: str, role: Role, body: m.AccessGrantRequest, reservation: Reservation
+) -> AccessGrantSpec:
+    """The grant to issue: the recorded one (narrowed to the requested targets), or, for the
+    reservation owner without a record, the caller's own. Anything else is refused."""
+    recorded = next(
+        (
+            s
+            for s in reservation.access_grants
+            if s.principal == principal and s.kind is AccessKind.USER_VPN
+        ),
+        None,
+    )
+    if recorded is None:
+        if reservation.owner != principal:
+            raise PolicyDeniedError(
+                "the reservation did not record a grant for the caller",
+                code="grant_not_requested",
+            )
+        return AccessGrantSpec(
+            principal=principal,
+            role=role,
+            kind=AccessKind.USER_VPN,
+            protocol=body.protocol,
+            targets=tuple(body.targets),
+        )
+    if (
+        recorded.role is not role
+        or recorded.protocol is not body.protocol
+        or not set(body.targets) <= set(recorded.targets)
+    ):
+        raise PolicyDeniedError(
+            "the request does not match the grant recorded for the caller",
+            code="grant_not_requested",
+            details={"role": recorded.role.value, "targets": list(recorded.targets)},
+        )
+    return recorded.model_copy(update={"targets": tuple(sorted(set(body.targets)))})
 
 
 def _grant_location(body: dict) -> str:
@@ -68,20 +109,15 @@ def issue_grant(
     key: IdempotencyKeyDep,
 ):
     record = lookups.reservation(g, reservation_id)
-    g.require(
+    # The policy knows the reservation state: a released (or expired, revoked) reservation
+    # has freed its addresses and is never approved, so no access is issued behind it.
+    require_for_record(
+        g,
         Action.ACCESS_REQUEST,
+        record,
         resource_type="access_grant",
         resource_id=record.id,
-        reservation=record.reservation,
     )
-    # Access is only ever granted on a held reservation whose range is active: a released
-    # reservation has freed its addresses, and new access behind them would outlive it.
-    if record.state is not ReservationState.HELD:
-        raise ConflictError(
-            f"reservation {record.id} is {record.state.value}",
-            code="reservation_closed",
-            details={"state": record.state.value},
-        )
     live = [
         r
         for r in g.s.workflow_store.list_ranges()
@@ -106,14 +142,9 @@ def issue_grant(
     if revision_id is None:
         raise ConflictError("the reservation has no topology revision", code="no_revision")
 
+    spec = _grant_spec(g.principal.id, role, body, record.reservation)
+
     def work() -> m.AccessGrantView:
-        spec = AccessGrantSpec(
-            principal=g.principal.id,
-            role=role,
-            kind=AccessKind.USER_VPN,
-            protocol=body.protocol,
-            targets=tuple(body.targets),
-        )
         scope = g.s.access_space.scope(
             record.id,
             g.s.revisions.get(revision_id).topology,
@@ -162,11 +193,8 @@ def list_grants(reservation_id: str, g: GateDep) -> m.AccessGrantList:
 def render_config(grant_id: str, g: GateDep) -> m.RenderedConfigView:
     grant = lookups.grant(g, grant_id)
     reservation = lookups.reservation_of(g, grant.reservation_id)
-    g.require(
-        Action.RANGE_CONNECT,
-        resource_type="access_grant",
-        resource_id=grant.id,
-        reservation=reservation.reservation,
+    require_for_record(
+        g, Action.RANGE_CONNECT, reservation, resource_type="access_grant", resource_id=grant.id
     )
     if grant.identity != g.principal.id:
         raise not_found("access_grant", grant.id)  # someone else's grant: no existence

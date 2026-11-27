@@ -23,10 +23,149 @@ from cyberrange.api.views import (
     reconcile_data,
     teardown_result,
 )
-from cyberrange.domain import ConflictError, NotFoundError, RangeState
-from cyberrange.policy import Action
+from cyberrange.domain import (
+    ConflictError,
+    CyberRangeError,
+    NotFoundError,
+    RangeState,
+    RunState,
+)
+from cyberrange.inventory import ReservationRecord
+from cyberrange.policy import (
+    Action,
+    PolicyDecision,
+    ResourceContext,
+    decision_audit_event,
+)
 
 router = APIRouter(tags=["ranges"])
+
+
+def decide_for_record(
+    g: Gate,
+    action: Action,
+    record: ReservationRecord,
+    *,
+    resource_type: str,
+    resource_id: str,
+    site: str | None = None,
+) -> PolicyDecision:
+    """Authorize ``action`` on a resource of the stored reservation ``record``.
+
+    Unlike ``Gate.decide`` this tells the policy the reservation's lifecycle state, so a
+    released, expired or revoked reservation is never active, whatever its approval status
+    says (T31: the policy fails closed at the source, no per-route state check needed)."""
+    return g.s.policy.authorize(
+        g.principal,
+        action,
+        ResourceContext(
+            tenant=g.principal.tenant,
+            resource_type=resource_type,
+            resource_id=resource_id[:200],
+            site=site,
+            reservation=record.reservation,
+            reservation_state=record.state.value,
+        ),
+        at=g.s.clock.now(),
+    )
+
+
+def require_for_record(
+    g: Gate,
+    action: Action,
+    record: ReservationRecord,
+    *,
+    resource_type: str,
+    resource_id: str,
+    site: str | None = None,
+) -> PolicyDecision:
+    """:func:`decide_for_record`, auditing and raising ``PolicyDeniedError`` on a refusal."""
+    decision = decide_for_record(
+        g, action, record, resource_type=resource_type, resource_id=resource_id, site=site
+    )
+    if not decision.allowed:
+        g.s.audit.emit(
+            decision_audit_event(
+                decision,
+                clock=g.s.clock,
+                ids=g.s.ids,
+                actor=g.principal.id,
+                tenant=g.principal.tenant,
+                correlation_id=record.reservation.correlation_id,
+                subject_type=resource_type,
+                subject_id=resource_id[:200],
+            )
+        )
+    return decision.enforce()
+
+
+class PocGuardUnavailableError(CyberRangeError):
+    """The POC guard could not be consulted. The request is refused (fail closed)."""
+
+    default_code = "poc_guard_unavailable"
+
+
+def poc_bound(g: Gate, reservation_id: str) -> bool:
+    """Whether the reservation is POC (charter) bound.
+
+    A store error inside the guard is a typed, fail-closed refusal (``poc_guard_unavailable``),
+    never an untyped 500 and never "not bound" (T29 nit 3)."""
+    try:
+        return bool(g.s.poc_guard.refuses(reservation_id))
+    except Exception as exc:
+        raise PocGuardUnavailableError(
+            "the POC guard could not be consulted; the request is refused",
+            details={"reservation_id": reservation_id},
+        ) from exc
+
+
+def refuse_charter_bound(g: Gate, reservation_id: str) -> None:
+    """:meth:`Gate.refuse_charter_bound` with the guard failure typed."""
+    if poc_bound(g, reservation_id):
+        g.refuse_charter_bound(reservation_id)
+
+
+def refuse_poc_teardown(g: Gate, reservation_id: str) -> None:
+    """409 ``poc_closeout_required``: a charter-bound range ends through the six-step closeout.
+
+    Plain teardown would skip the vendor-access revocation that must precede release
+    (safety invariant 7); the POC closeout revokes vendor access, retains evidence, and only
+    then releases the range."""
+    if poc_bound(g, reservation_id):
+        raise ConflictError(
+            "the reservation is bound to a POC charter: end it through the POC closeout",
+            code="poc_closeout_required",
+            details={"reservation_id": reservation_id},
+        )
+
+
+def busy_with(g: Gate, reservation_id: str, *, own_kind: str, own_subject: str) -> list[str]:
+    """What keeps a range from being torn down or reverted: other queued or running jobs on
+    the reservation, and runs that are not closed (a run can outlive its job record after a
+    restart). A repeat of the same operation on the same subject is not "busy": the job
+    runner returns the active one."""
+    busy = [
+        f"job:{j.id}"
+        for j in g.s.api_store.active_jobs()
+        if j.reservation_id == reservation_id
+        and not (j.kind == own_kind and j.subject_id == own_subject)
+    ]
+    busy += [
+        f"run:{r.id}"
+        for r in g.s.controller.list_runs(g.principal.tenant)
+        if r.reservation_id == reservation_id and r.state is not RunState.CLOSED
+    ]
+    return sorted(busy)
+
+
+def require_idle(g: Gate, reservation_id: str, *, kind: str, subject: str) -> None:
+    busy = busy_with(g, reservation_id, own_kind=kind, own_subject=subject)
+    if busy:
+        raise ConflictError(
+            "an operation or run is active on this reservation: wait for it, or stop the run first",
+            code="range_busy",
+            details={"busy": busy},
+        )
 
 
 def job_view(job: JobRecord) -> m.JobView:
@@ -71,7 +210,7 @@ def provision_range(body: m.ProvisionRequest, request: Request, g: GateDep, key:
         reservation=record.reservation,
     )
     require_provisionable(record)
-    g.refuse_charter_bound(record.id)  # a charter-bound reservation goes through /poc
+    refuse_charter_bound(g, record.id)  # a charter-bound reservation goes through /poc
     plan = g.s.api_store.get_execution_plan(record.id)
     if plan is None:
         raise NotFoundError("the reservation has no compiled plan", code="plan_not_found")
@@ -136,11 +275,8 @@ def get_range(range_id: str, g: GateDep) -> m.RangeView:
 )
 def reset_range(range_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep):
     ctx = lookups.range_(g, range_id)
-    g.require(
-        Action.RANGE_RESET,
-        resource_type="range",
-        resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+    require_for_record(
+        g, Action.RANGE_RESET, ctx.reservation, resource_type="range", resource_id=ctx.record.id
     )
     state = g.s.lifecycle.range_state(ctx.record.id)
     if state is not RangeState.ACTIVE:
@@ -152,6 +288,7 @@ def reset_range(range_id: str, request: Request, g: GateDep, key: IdempotencyKey
     actor = g.principal.id
 
     def work() -> dict[str, Any]:
+        require_idle(g, ctx.reservation.id, kind="range.reset", subject=ctx.record.id)
         record = g.s.lifecycle.reset(ctx.record.id, actor=actor)
         return {
             "range_id": record.id,
@@ -159,6 +296,7 @@ def reset_range(range_id: str, request: Request, g: GateDep, key: IdempotencyKey
         }
 
     def submit() -> m.JobView:
+        require_idle(g, ctx.reservation.id, kind="range.reset", subject=ctx.record.id)
         return job_view(
             g.s.jobs.submit(
                 g.principal,
@@ -194,14 +332,17 @@ def teardown_range(
         resource_id=ctx.record.id,
         reservation=ctx.reservation.reservation,
     )
+    refuse_poc_teardown(g, ctx.reservation.id)
     actor = g.principal.id
 
     def work() -> dict[str, Any]:
+        require_idle(g, ctx.reservation.id, kind="range.teardown", subject=ctx.record.id)
         return teardown_result(
             g.s.lifecycle.teardown(ctx.record.id, actor=actor, reason=body.reason)
         )
 
     def submit() -> m.JobView:
+        require_idle(g, ctx.reservation.id, kind="range.teardown", subject=ctx.record.id)
         return job_view(
             g.s.jobs.submit(
                 g.principal,

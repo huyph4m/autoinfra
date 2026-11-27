@@ -25,7 +25,7 @@ from cyberrange.domain import (
 )
 from cyberrange.evidence import verify_package_zip
 from cyberrange.inventory import sample_inventory, sample_inventory_text
-from cyberrange.providers.esxi import COLLECTOR_TEMPLATE, FakeVSphereClient, PyVmomiClient
+from cyberrange.providers.esxi import FakeVSphereClient, PyVmomiClient
 
 from .conftest import (
     ADMIN,
@@ -76,27 +76,12 @@ def esxi_settings(tmp_path: Path, **extra: Any) -> Settings:
 
 
 def esxi_active_range(env: Env, *, site: str = ESXI_SITE) -> tuple[dict[str, Any], str]:
-    """revision -> approved reservation -> (collector VM) -> provisioned range on ``site``.
-
-    KNOWN GAP (reported with T30): the compiler never emits a compute step for a topology's
-    collector node, but the ESXi telemetry adapter attaches to a collector *VM* that must
-    already exist in the reservation (``docs/providers/esxi.md``: "cloned by the compute
-    adapter"). Until the compiler plans that clone, this helper stands the VM in with the
-    fake vCenter's test seeding, tagged to the reservation exactly as a clone would be."""
+    """revision -> approved reservation -> provisioned range on ``site``. The compiler plans
+    the collector VM clone itself (T31 item 7); nothing is seeded into the fake vCenter."""
     api = env.api
     revision = approved_revision(api)
     held = reservation(api, revision["id"], env)
     assert held["site"] == site
-    client = env.services.sites[site].client
-    assert isinstance(client, FakeVSphereClient)
-    client.plant_owned(
-        kind="vm",
-        name="collector",
-        reservation_id=held["id"],
-        tenant=TENANT,
-        annotation=held["id"],
-        attributes={"template": COLLECTOR_TEMPLATE},
-    )
     job = api.job_of(api.post("/ranges", TRAINER, {"reservation_id": held["id"]}), TRAINER)
     assert job["result"]["state"] == "active", job
     return held, job["result"]["range_id"]
@@ -120,11 +105,15 @@ def test_esxi_range_provisions_runs_and_tears_down(esxi_env: Env, tmp_path: Path
     held, range_id = esxi_active_range(env)
     owned = client.inventory(held["id"])
     assert {r.kind for r in owned} >= {"vm", "portgroup", "folder", "resource_pool"}
-    # the only thing reconcile calls foreign is the stand-in collector VM, which no receipt
-    # records (never destroyed outside the manifest, invariant 3); everything built through
-    # the adapters matches its receipts
+    # the collector VM was cloned by the plan: it has a receipt, so reconcile finds nothing
+    # foreign (never destroyed outside the manifest, invariant 3) and nothing missing
+    collector = [r for r in owned if r.kind == "vm" and r.name == "collector"]
+    assert len(collector) == 1
+    receipts = env.services.compute_receipts.receipts(reservation_id=held["id"])
+    clones = [r for r in receipts if r.operation == "compute.vm.clone" and r.target == "collector"]
+    assert len(clones) == 1
     report = api.post(f"/ranges/{range_id}/reconcile", OPERATOR).json()
-    assert [o["name"] for o in report["orphans"]] == ["collector"] and not report["missing"]
+    assert report["orphans"] == [] and not report["missing"]
 
     plan = resolve(api, held["id"])
     env.clock.set(DEFAULT_EPOCH + timedelta(days=1))
@@ -149,7 +138,7 @@ def test_esxi_range_provisions_runs_and_tears_down(esxi_env: Env, tmp_path: Path
     assert torn["result"]["state"] == "archived" and torn["result"]["reconciliation"]["clean"]
     # only the reservation's objects were removed; shared infrastructure is untouched, and
     # the distributed switch itself was never modified (amendment A1)
-    assert client.inventory(held["id"]) == ()
+    assert client.inventory(held["id"]) == ()  # the collector VM went with the rest
     assert client.inventory(None) == shared_before
     assert client.vds_mutations() == ()
     assert env.services.provider.inventory(held["id"]) == ()

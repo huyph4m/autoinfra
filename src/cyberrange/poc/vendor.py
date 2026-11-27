@@ -21,6 +21,15 @@ target nobody approved. The service enforces that in four layers:
    through :meth:`VendorAccessService.check`, which denies expired, revoked, ungranted
    targets and re-checks that the charter is still approved.
 
+**Vendor membership.** Policy layer 1 needs the vendor operator to be a member of the
+reservation, and the compiler records only the grantees named when the reservation is made.
+:meth:`VendorAccessService.record_member` is the audited way to name a vendor later: an
+approver (``poc.charter_approve`` roles) records a party the approved charter names (it is
+in ``agreements.agreed_by``) for DUT nodes the charter approves, in the approver's own
+tenant. The record is overlaid on the reservation by :meth:`VendorAccessService.with_members`
+for the vendor flow only (it never widens the reservation's grants elsewhere), and
+:meth:`VendorAccessService.revoke_all` ends it with the grants.
+
 Revocation is never blocked by anything: :meth:`VendorAccessService.revoke_all` has no
 prerequisites (closeout and emergency stop call it).
 """
@@ -36,6 +45,8 @@ from typing import Any
 from pydantic import PositiveInt
 
 from cyberrange.domain import (
+    AccessGrantSpec,
+    AccessKind,
     AuditOutcome,
     AuditSink,
     Clock,
@@ -51,6 +62,7 @@ from cyberrange.domain import (
     Principal,
     Reservation,
     Role,
+    UtcDatetime,
     canonical_hash,
 )
 from cyberrange.poc._audit import Auditor, check_reason
@@ -70,6 +82,7 @@ from cyberrange.topology import TopologyRevision
 
 K_VENDOR_GRANT = "vendor_grant"
 SUBJECT_VENDOR = "vendor_access"
+K_VENDOR_MEMBER = "poc_vendor_member"
 
 V_CROSS_TENANT = "vendor_target_cross_tenant"
 V_UNKNOWN = "vendor_target_unknown"
@@ -85,9 +98,33 @@ V_NOT_ACTIVE = "vendor_access_not_active"
 V_NOT_APPROVED = "vendor_access_not_approved"
 V_DURATION = "vendor_duration_exceeds_limit"
 V_CLOSED = "vendor_access_closed"
+V_MEMBER_NOT_NAMED = "vendor_member_not_named"
+V_MEMBER_CONFLICT = "vendor_member_conflict"
+V_MEMBER_TARGETS = "vendor_member_targets_unapproved"
+V_MEMBER_SELF = "vendor_member_self_recorded"
 
 _MGMT_TYPES = frozenset({LinkType.OOB_MANAGEMENT})
 _BOUNDARY_OK_TYPES = frozenset({NodeType.SWITCH, NodeType.NETWORK})
+
+
+class VendorMember(DomainModel):
+    """A vendor operator recorded as a member of a POC reservation (T31)."""
+
+    id: Name
+    reservation_id: Name
+    tenant: Name
+    principal: Name
+    targets: tuple[Name, ...]
+    """DUT nodes the vendor may later ask management access to (never wider than the charter)."""
+    recorded_by: Name
+    recorded_at: UtcDatetime
+    correlation_id: Name
+    revoked_at: UtcDatetime | None = None
+    revoked_by: Name | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.revoked_at is None
 
 
 class VendorTargetRef(DomainModel):
@@ -239,6 +276,145 @@ class VendorAccessService:
                 details={"reservation_id": reservation_id},
             )
 
+    # -- membership ----------------------------------------------------------------
+
+    def record_member(
+        self,
+        *,
+        actor: Principal,
+        reservation: Reservation,
+        principal: str,
+        targets: Sequence[str],
+    ) -> VendorMember:
+        """Record ``principal`` as a vendor member of the POC reservation (approved, audited).
+
+        ``actor`` must be allowed ``poc.charter_approve`` (a security or network approver, a
+        tenant admin) and cannot record themselves. The reservation, its session and the
+        approved charter must be in the actor's tenant; the principal must be a party the
+        charter names; every target must be a DUT node the charter approves. Recording the
+        same member and targets again returns the record; other targets are a conflict.
+        Nothing is granted by this: the vendor still needs a request, an approval and an
+        activation."""
+        now = self._clock.now()
+        if reservation.tenant != actor.tenant:
+            raise VendorAccessDeniedError(
+                "no such vendor reservation", code="vendor_grant_not_found", details={}
+            )
+        session = self._sessions.get(reservation.id, tenant=actor.tenant)
+        self._policy.require(
+            actor,
+            Action.POC_CHARTER_APPROVE,
+            ResourceContext(
+                tenant=actor.tenant,
+                resource_type="vendor_access",
+                resource_id=reservation.id,
+            ),
+            at=now,
+        )
+        record = self._charters.approved_charter_for_reservation(reservation.id)
+        charter = record.charter
+        names = tuple(sorted(set(targets)))
+
+        def denied(code: str, message: str, details: dict[str, Any]) -> VendorAccessDeniedError:
+            self._emit(
+                session.correlation_id,
+                actor,
+                "vendor.member.record",
+                reservation.id,
+                actor.tenant,
+                {"reason_code": code, "principal": principal, **details},
+                AuditOutcome.DENIED,
+            )
+            return VendorAccessDeniedError(message, code=code, details=details)
+
+        with self._lock:
+            self._require_open(reservation.id)
+            if principal == actor.id:
+                raise denied(V_MEMBER_SELF, "an approver cannot record themselves", {})
+            if principal not in charter.agreements.agreed_by:
+                raise denied(
+                    V_MEMBER_NOT_NAMED, "the approved charter does not name this party", {}
+                )
+            outside = sorted(set(names) - set(charter.scope.dut_nodes))
+            if not names or outside:
+                raise denied(
+                    V_MEMBER_TARGETS,
+                    "targets must be approved device-under-test nodes of the charter",
+                    {"targets": list(outside or names)},
+                )
+            existing = self._member(reservation.id, principal)
+            if existing is not None:
+                if existing.targets != names:
+                    raise denied(
+                        V_MEMBER_CONFLICT,
+                        "the party is already recorded with other targets",
+                        {"targets": list(existing.targets)},
+                    )
+                return existing
+            member = VendorMember(
+                id=self._ids.new_id(IdPrefix.ACCESS_GRANT),
+                reservation_id=reservation.id,
+                tenant=actor.tenant,
+                principal=principal,
+                targets=names,
+                recorded_by=actor.id,
+                recorded_at=now,
+                correlation_id=session.correlation_id,
+            )
+            self._store.insert(
+                K_VENDOR_MEMBER,
+                member.id,
+                member,
+                group=reservation.id,
+                unique=f"{reservation.id}:{principal}",
+            )
+        self._emit(
+            member.correlation_id,
+            actor,
+            "vendor.member.record",
+            member.id,
+            member.tenant,
+            {"principal": principal, "targets": list(names), "reservation": reservation.id},
+        )
+        return member
+
+    def members_for(self, reservation_id: str, *, tenant: str) -> tuple[VendorMember, ...]:
+        return tuple(
+            m
+            for m in self._store.fetch_all(K_VENDOR_MEMBER, VendorMember, group=reservation_id)
+            if m.tenant == tenant
+        )
+
+    def with_members(self, reservation: Reservation) -> Reservation:
+        """``reservation`` with the active recorded vendor members added as grants.
+
+        For the vendor flow's own policy checks only; the stored reservation is unchanged.
+        A principal the reservation already grants vendor management to is not added twice."""
+        have = {(g.principal, g.kind) for g in reservation.access_grants}
+        extra = tuple(
+            AccessGrantSpec(
+                principal=m.principal,
+                role=Role.VENDOR_OPERATOR,
+                kind=AccessKind.VENDOR_MANAGEMENT,
+                targets=m.targets,
+            )
+            for m in self.members_for(reservation.id, tenant=reservation.tenant)
+            if m.active and (m.principal, AccessKind.VENDOR_MANAGEMENT) not in have
+        )
+        if not extra:
+            return reservation
+        return reservation.evolve(access_grants=(*reservation.access_grants, *extra))
+
+    def _member(self, reservation_id: str, principal: str) -> VendorMember | None:
+        return next(
+            (
+                m
+                for m in self._store.fetch_all(K_VENDOR_MEMBER, VendorMember, group=reservation_id)
+                if m.principal == principal and m.active
+            ),
+            None,
+        )
+
     # -- request -------------------------------------------------------------------
 
     def request_access(
@@ -256,6 +432,7 @@ class VendorAccessService:
         now = self._clock.now()
         session = self._sessions.get(reservation.id, tenant=principal.tenant)
         self._require_open(reservation.id)
+        reservation = self.with_members(reservation)
         record = self._charters.approved_charter_for_reservation(reservation.id)
         charter = record.charter
         self._sessions.check_revision(session, revision)
@@ -501,6 +678,7 @@ class VendorAccessService:
                     continue
                 if grant.status in (VendorGrantStatus.REQUESTED, VendorGrantStatus.ACTIVE):
                     revoked.append(self._revoke(grant, actor.id, actor, why))
+            self._end_members(reservation_id, actor)
             return tuple(revoked)
 
     def sweep_expired(self, *, actor: Principal) -> tuple[VendorGrant, ...]:
@@ -557,6 +735,22 @@ class VendorAccessService:
                 "the grant has no approval request", code=V_NOT_APPROVED, details={}
             )
 
+    def _end_members(self, reservation_id: str, actor: Principal) -> None:
+        now = self._clock.now()
+        for member in self._store.fetch_all(K_VENDOR_MEMBER, VendorMember, group=reservation_id):
+            if member.tenant != actor.tenant or not member.active:
+                continue
+            ended = member.evolve(revoked_at=now, revoked_by=actor.id)
+            self._store.replace(K_VENDOR_MEMBER, member.id, ended)
+            self._emit(
+                ended.correlation_id,
+                actor,
+                "vendor.member.revoke",
+                ended.id,
+                ended.tenant,
+                {"principal": ended.principal},
+            )
+
     def _revoke(self, grant: VendorGrant, by: str, actor: Principal, reason: str) -> VendorGrant:
         if grant.status in (VendorGrantStatus.REVOKED, VendorGrantStatus.EXPIRED):
             return grant
@@ -604,7 +798,7 @@ class VendorAccessService:
         self._audit.emit(
             actor=actor.id,
             action=action,
-            subject_type="vendor_grant",
+            subject_type="vendor_member" if action.startswith("vendor.member") else "vendor_grant",
             subject_id=subject_id,
             tenant=tenant,
             correlation_id=correlation_id,
@@ -615,8 +809,10 @@ class VendorAccessService:
 
 __all__ = [
     "K_VENDOR_GRANT",
+    "K_VENDOR_MEMBER",
     "SUBJECT_VENDOR",
     "VendorAccessService",
+    "VendorMember",
     "VendorTargetRef",
     "Violation",
     "management_boundary",

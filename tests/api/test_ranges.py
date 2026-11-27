@@ -46,13 +46,16 @@ def test_reset_reverts_an_active_range_inside_the_window(env: Env) -> None:
     assert states.count("configuring") == 2  # provisioning, then the reset
 
 
-def test_reset_of_a_range_that_is_not_active_is_refused_up_front(env: Env) -> None:
+def test_reset_of_a_torn_down_range_is_refused_up_front(env: Env) -> None:
     api = env.api
     _, _, range_id = active_range(api, env)
     api.job_of(api.post(f"/ranges/{range_id}/teardown", TRAINER, {}), TRAINER)
     env.clock.set(DEFAULT_EPOCH + timedelta(days=1))
     refused = api.post(f"/ranges/{range_id}/reset", TRAINER)
-    assert refused.status_code == 409 and refused.json()["code"] == "range_not_active"
+    # the teardown released the reservation: the policy itself refuses (T31), before any range
+    # state is disclosed
+    assert refused.status_code == 403 and refused.json()["code"] == "policy_denied"
+    assert "released" in refused.json()["detail"]
 
 
 def test_a_second_teardown_replays_the_outcome(env: Env) -> None:
