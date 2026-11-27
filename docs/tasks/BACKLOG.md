@@ -41,9 +41,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T26 | Remove planted range nodes at teardown; single-provider e2e | 6 | T14 T24 | merged |
 | T27 | Absent-tolerant power-off; run-controller target hardening | 6 | T06 T19 T26 | merged |
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
-| T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | in_progress |
-| T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 | pending |
-| T31 | Policy and compiler follow-ups from the T16 review | 6 | T16 | pending |
+| T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | merged |
+| T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | in_progress |
+| T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | in_progress |
+| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | pending |
 
 ---
 
@@ -1089,8 +1090,8 @@ Acceptance:
 ## T30 — API composition for ESXi (vCenter + VDS) sites
 
 **Plan:** amendment A1, §6. Raised by the T16 review (`docs/reviews/T16.md`).
-**Owns:** `src/cyberrange/api/`, `tests/api/`, `docs/openapi.json`, `src/cyberrange/runs/`, `tests/runs/`, `src/cyberrange/stimulus/`, `tests/stimulus/`, `src/cyberrange/adapters/`, `tests/adapters/`
-**Depends:** T16, T19, T21
+**Owns:** `src/cyberrange/api/` except `routes/access.py`, `routes/ranges.py` and `routes/poc.py` (T31); `tests/api/` except `test_access.py` and `test_ranges.py`; `docs/openapi.json`; `src/cyberrange/runs/`, `tests/runs/`, `src/cyberrange/stimulus/`, `tests/stimulus/`, `src/cyberrange/adapters/`, `tests/adapters/`
+**Depends:** T16, T19, T21, T29
 
 The T16 composition root refuses any site whose provider is not mock
 (`unsupported_site_provider`), so the project owner's vCenter cannot be driven through the
@@ -1107,6 +1108,9 @@ API. Make ESXi sites composable:
 - Introduce a provider-inventory protocol so `RunController`, `SimulatedRangeProbe`, the
   snapshot inventory and the stimulus adapters stop depending on `MockProvider` concretely,
   with mock and ESXi implementations.
+- (T29 review nit 1) `RunController` and `RangeLifecycleService` accept `poc_guard=None`,
+  which allows everything. Make the composition root always wire the guard for every site
+  (mock and ESXi), and add a test that `build_services` passes the same guard to both.
 
 Acceptance:
 1. An API test provisions, runs and tears down a range on an ESXi site backed by `FakeVSphereClient`, with evidence export.
@@ -1116,11 +1120,11 @@ Acceptance:
 
 ---
 
-## T31 — Policy and compiler follow-ups from the T16 review
+## T31 — Policy, compiler and range-route follow-ups from T16/T29 reviews
 
-**Plan:** §9, §10.2. Raised by the T16 review (`docs/reviews/T16.md`).
-**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`
-**Depends:** T16
+**Plan:** §9, §10.2, §10.4. Raised by the T16 and T29 reviews (`docs/reviews/T16.md`, `docs/reviews/T29.md`).
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`, `tests/api/test_t31_*.py`, `src/cyberrange/poc/vendor.py`, `tests/poc/`
+**Depends:** T16, T29
 
 1. Policy treats a released (or expired/cancelled) reservation as approved; make it fail
    closed at the source and drop the API route workaround once covered.
@@ -1131,5 +1135,32 @@ Acceptance:
    `valid` on a range torn down or reverted mid-run (T16 review round 2). Refuse them with 409
    `range_busy` while the reservation has an active job or a non-closed run (or stop the run
    first, explicitly); test with the held-run pattern from `tests/api/test_emergency_stop.py`.
+4. (T29 F4) Plain `/ranges/{id}/teardown` on a POC (charter-bound) reservation skips the
+   six-step closeout, including vendor revocation (invariant 7). Refuse it with 409
+   `poc_closeout_required`, or revoke vendor grants first — pick one and test it.
+5. (T29 F1) There is no way to record a vendor's reservation grant, so the vendor flow cannot
+   run end to end through the API. Add one (approved, tenant-scoped, audited) and drive the
+   vendor request → approve → activate → check → revoke flow in an API test without
+   writing to stores directly.
+6. (T29 nit 3) A store error inside the POC guard surfaces as a generic 500; raise a typed
+   error (`poc_guard_unavailable`) that still fails closed.
 
 Acceptance: each item has a test that fails without the fix; all suites pass.
+
+---
+
+## T32 — POC hardening follow-ups from the T29 review
+
+**Plan:** §7, §10.4. Raised by the T29 review (`docs/reviews/T29.md`).
+**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_poc_*.py`, `tests/runs/`, `tests/workflow/`
+**Depends:** T29, T30, T31
+
+1. (F2) Define one `PocSessionRequiredError` in `cyberrange.domain` and use it from both the
+   run controller and the lifecycle (today two classes share the code).
+2. (F3) Add a T03 action `poc.charter_view` and use it for charter reads instead of the
+   composite rule.
+3. (nits 2, 4, 5) Keyed-replay tests for POC run start, release, provision and bake-off
+   create; a test pinning the compile-time charter binding; an API-level
+   `stop_authority_mismatch` test. Document per-candidate `starts_at` in the route.
+
+Acceptance: each item has a test that fails without the change; all suites pass.
