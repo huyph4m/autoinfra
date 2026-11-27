@@ -69,7 +69,11 @@ class CharterRouteMatrixSource:
         revision_id = reservation.topology_revision_id
         if revision_id is None:
             _unavailable(request, "no_charter_bound")
-        found = self._charters.approved_for_revision(request.reservation.tenant, revision_id)
+        found = tuple(
+            r
+            for r in self._charters.approved_for_revision(request.reservation.tenant, revision_id)
+            if r.charter.window.covers(reservation.window)
+        )
         if not found:
             _unavailable(request, "no_charter_bound")
         if len(found) > 1:

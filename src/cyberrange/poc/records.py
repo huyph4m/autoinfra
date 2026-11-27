@@ -27,6 +27,7 @@ from cyberrange.domain import (
 from cyberrange.poc.blueprints import GateObservations
 from cyberrange.poc.models import PocCharter, screen_text
 
+K_CLOSEOUT = "closeout"
 GrantId = prefixed_id(IdPrefix.ACCESS_GRANT)
 ApprovalRequestRef = Annotated[str, StringConstraints(pattern=r"^apq_[A-Za-z0-9]{1,64}$")]
 
@@ -106,6 +107,7 @@ class EnforcementRecord(DomainModel):
     enabled_by: Name
     enabled_at: UtcDatetime
     approval_request_id: ApprovalRequestRef
+    subject_hash: ContentHash
     observe_run_ids: tuple[Name, ...] = ()
     observe_waived: bool = False
 
@@ -126,6 +128,9 @@ class PocSession(DomainModel):
     updated_at: UtcDatetime
     baseline: BaselineRecord | None = None
     observations: GateObservations = GateObservations()
+    observations_by: Name | None = None
+    """Who last attested the observations (bypass test, business baseline)."""
+    range_attached_by: Name | None = None
     enforcement_request_id: ApprovalRequestRef | None = None
     enforcement: EnforcementRecord | None = None
     runs: tuple[SessionRun, ...] = ()
@@ -233,6 +238,7 @@ class CloseoutRecord(DomainModel):
 
 
 __all__ = [
+    "K_CLOSEOUT",
     "REQUIRED_BASELINE_CHECKS",
     "BaselineCheck",
     "BaselineReading",

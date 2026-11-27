@@ -265,3 +265,21 @@ def test_a_changed_charter_binding_is_never_followed_silently() -> None:
     revised = rig.charter("poc_000002", topology="unpinned", title="revised")
     rig.approve(revised)
     assert rig.source.matrix_for(stub_request()) == first.route_matrices[0].matrix
+
+
+def test_auto_bind_only_serves_reservations_inside_the_charter_window() -> None:
+    from datetime import timedelta
+
+    from cyberrange.domain import TimeWindow
+
+    rig = Rig()
+    base = rig.matrix.window.start - timedelta(minutes=10)  # the compile window starts here
+    narrow = TimeWindow(
+        start=base + timedelta(minutes=5), end=base + timedelta(hours=3, minutes=30)
+    )
+    assert narrow.covers(rig.matrix.window)
+    rig.approve(rig.charter(window=narrow))
+    with pytest.raises(CompilationError) as err:  # the reservation (4 h) is wider than the charter
+        rig.compile()
+    assert err.value.code == "route_matrix_unavailable" and reason(err) == "no_charter_bound"
+    assert rig.nothing_held()

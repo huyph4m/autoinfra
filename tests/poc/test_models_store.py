@@ -295,7 +295,7 @@ def test_state_changes_are_audited_with_a_correlation_id(world) -> None:
     charter = make_charter(topology=revision, stop_authority=StopAuthority(primary="poc-lead"))
     world.open_session(ControlClass.IPS, charter=charter, revision=revision)
     world.baseline()
-    world.sessions.attach_range("res_000001", "rng_000001", tenant="tenant-a")
+    world.sessions.attach_range("res_000001", "rng_000001", actor=CREATOR)
     actions = {e.action for e in world.events() if e.action.startswith("poc.")}
     assert {
         "poc.charter.create",

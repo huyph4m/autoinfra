@@ -46,6 +46,7 @@ from cyberrange.domain import (
     Name,
     Node,
     NodeRole,
+    NodeType,
     Plane,
     Principal,
     Reservation,
@@ -55,7 +56,13 @@ from cyberrange.domain import (
 from cyberrange.poc._audit import Auditor, check_reason
 from cyberrange.poc.charter import CharterService
 from cyberrange.poc.errors import CharterNotApprovedError, VendorAccessDeniedError
-from cyberrange.poc.records import VendorGrant, VendorGrantStatus
+from cyberrange.poc.records import (
+    K_CLOSEOUT,
+    CloseoutRecord,
+    CloseoutStep,
+    VendorGrant,
+    VendorGrantStatus,
+)
 from cyberrange.poc.session import PocSessionService
 from cyberrange.poc.store import PocStore
 from cyberrange.policy import Action, ApprovalService, PolicyEngine, ResourceContext
@@ -77,9 +84,10 @@ V_REVOKED = "vendor_access_revoked"
 V_NOT_ACTIVE = "vendor_access_not_active"
 V_NOT_APPROVED = "vendor_access_not_approved"
 V_DURATION = "vendor_duration_exceeds_limit"
+V_CLOSED = "vendor_access_closed"
 
 _MGMT_TYPES = frozenset({LinkType.OOB_MANAGEMENT})
-_BOUNDARY_OK_ROLES = frozenset({NodeRole.FORWARDING})
+_BOUNDARY_OK_TYPES = frozenset({NodeType.SWITCH, NodeType.NETWORK})
 
 
 class VendorTargetRef(DomainModel):
@@ -180,7 +188,10 @@ def scope_violations(
             )
             continue
         intruders = sorted(
-            n for n in boundary if n not in dut_nodes and nodes[n].role not in _BOUNDARY_OK_ROLES
+            n
+            for n in boundary
+            if n not in dut_nodes
+            and not (nodes[n].role is NodeRole.FORWARDING and nodes[n].type in _BOUNDARY_OK_TYPES)
         )
         if intruders:
             found.append(
@@ -218,6 +229,16 @@ class VendorAccessService:
         self._audit = Auditor(audit, clock, ids)
         self._lock = threading.RLock()
 
+    def _require_open(self, reservation_id: str) -> None:
+        """No new access once closeout has revoked vendor access (invariant 7)."""
+        closeout = self._store.fetch(K_CLOSEOUT, reservation_id, CloseoutRecord)
+        if closeout is not None and closeout.entry(CloseoutStep.VENDOR_ACCESS_REVOKED):
+            raise VendorAccessDeniedError(
+                "closeout has revoked vendor access for this reservation; none is granted again",
+                code=V_CLOSED,
+                details={"reservation_id": reservation_id},
+            )
+
     # -- request -------------------------------------------------------------------
 
     def request_access(
@@ -234,6 +255,7 @@ class VendorAccessService:
         activated."""
         now = self._clock.now()
         session = self._sessions.get(reservation.id, tenant=principal.tenant)
+        self._require_open(reservation.id)
         record = self._charters.approved_charter_for_reservation(reservation.id)
         charter = record.charter
         self._sessions.check_revision(session, revision)
@@ -361,6 +383,7 @@ class VendorAccessService:
         """A required approver approves the exact request (T03 rules: not the requester)."""
         with self._lock:
             grant = self._load(grant_id, tenant=approver.tenant)
+            self._require_open(grant.reservation_id)
             self._require_approval_request(grant)
             self._approvals.approve(
                 grant.approval_request_id,  # type: ignore[arg-type]
@@ -386,6 +409,7 @@ class VendorAccessService:
             grant = self._load(grant_id, tenant=actor.tenant)
             if grant.status is VendorGrantStatus.ACTIVE:
                 return grant
+            self._require_open(grant.reservation_id)
             if grant.status is not VendorGrantStatus.REQUESTED:
                 raise self._deny(
                     grant, actor, "vendor.access.activate", V_NOT_ACTIVE, grant.status.value

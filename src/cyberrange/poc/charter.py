@@ -170,6 +170,10 @@ class CharterService:
             )
         return record
 
+    def stored(self, charter_id: str) -> CharterRecord:
+        """The stored record without any approval check (for fail-safe revocations)."""
+        return self._load(charter_id)
+
     def charters(self, tenant: str) -> tuple[CharterRecord, ...]:
         return tuple(
             r for r in self._store.fetch_all(K_CHARTER, CharterRecord) if r.tenant == tenant

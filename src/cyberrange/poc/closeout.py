@@ -41,6 +41,7 @@ from cyberrange.poc._audit import Auditor
 from cyberrange.poc.charter import CharterService
 from cyberrange.poc.errors import CloseoutIncompleteError
 from cyberrange.poc.records import (
+    K_CLOSEOUT,
     CloseoutEntry,
     CloseoutRecord,
     CloseoutStep,
@@ -52,8 +53,6 @@ from cyberrange.poc.store import PocStore
 from cyberrange.poc.vendor import VendorAccessService
 from cyberrange.runs import RunRecord
 from cyberrange.workflow import TeardownResult
-
-K_CLOSEOUT = "closeout"
 
 _NEEDS_REVOKED = (
     CloseoutStep.DUT_RESTORED,
@@ -378,6 +377,24 @@ class CloseoutService:
                     + ", ".join(open_steps),
                     open_items=",".join(open_steps),
                 )
+            if session.range_id is None or teardown.range.id != session.range_id:
+                raise self._refuse(
+                    session,
+                    actor,
+                    CloseoutStep.RANGE_RELEASED,
+                    "teardown_not_this_session",
+                    "the teardown is not of this session's range",
+                    range_id=teardown.range.id,
+                )
+            if getattr(teardown.range, "reservation_id", reservation_id) != reservation_id:
+                raise self._refuse(
+                    session,
+                    actor,
+                    CloseoutStep.RANGE_RELEASED,
+                    "teardown_not_this_session",
+                    "the teardown is of another reservation",
+                )
+            self._require_revoked(session, actor, CloseoutStep.RANGE_RELEASED)
             if not teardown.reservation_released or teardown.state is not RangeState.ARCHIVED:
                 raise self._refuse(
                     session,

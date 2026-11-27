@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any, Protocol
 
 from cyberrange.domain import (
@@ -39,6 +40,7 @@ from cyberrange.domain import (
     IdFactory,
     Principal,
     RevisionRef,
+    Role,
     SafetyClass,
     canonical_hash,
 )
@@ -53,8 +55,9 @@ from cyberrange.poc.blueprints import (
     GateStage,
     blueprint_for,
 )
-from cyberrange.poc.charter import CharterService
+from cyberrange.poc.charter import CharterService, service_principal
 from cyberrange.poc.errors import (
+    AttestationDeniedError,
     CharterNotApprovedError,
     CharterNotFoundError,
     OutsideCharterError,
@@ -106,6 +109,8 @@ def is_negative(request: RunRequest) -> bool:
     Only a benign traffic profile is not negative, and only while no ``expect_detect``
     override says a correct DUT must detect it; crafted streams, pcap replay, endpoint
     actions, attack techniques and adversary profiles are all negative."""
+    if request.plan.safety_class > SafetyClass.STANDARD_TRAINING:
+        return True
     for binding in request.plan.bindings:
         if binding.input_kind.value != _TRAFFIC_PROFILE:
             return True
@@ -137,6 +142,7 @@ class PocSessionService:
         ids: IdFactory,
         audit: AuditSink,
         runs: RunDriver | None = None,
+        baseline_max_age: timedelta = timedelta(hours=24),
     ) -> None:
         self._store = store
         self._charters = charters
@@ -145,6 +151,7 @@ class PocSessionService:
         self._ids = ids
         self._audit = Auditor(audit, clock, ids)
         self._runs = runs
+        self._baseline_max_age = baseline_max_age
         self._lock = threading.RLock()
 
     # -- lookup --------------------------------------------------------------------
@@ -245,10 +252,41 @@ class PocSessionService:
             self._emit(session, actor.id, "poc.session.open", {"charter_hash": record.charter_hash})
             return session
 
-    def attach_range(self, reservation_id: str, range_id: str, *, tenant: str) -> PocSession:
+    def _require_attester(
+        self, session: PocSession, actor: Principal, action: str, *, opener: bool = False
+    ) -> None:
+        """Only range operators, evaluators, the charter's named stop authority or active
+        operator (and, for attaching the range, whoever opened the session) may change what
+        the gates rely on. A vendor operator is always refused, even if also named."""
+        charter = self._charters.stored(session.charter_id).charter
+        named = {*charter.stop_authority.names}
+        if charter.active_operator is not None:
+            named.add(charter.active_operator)
+        if opener:
+            named.add(session.opened_by)
+        allowed = not actor.has_role(Role.VENDOR_OPERATOR) and (
+            actor.has_role(Role.RANGE_OPERATOR)
+            or actor.has_role(Role.EVALUATOR)
+            or actor.id in named
+        )
+        if not allowed:
+            self._emit(
+                session,
+                actor.id,
+                action,
+                {"reason_code": AttestationDeniedError.default_code},
+                outcome=AuditOutcome.DENIED,
+            )
+            raise AttestationDeniedError(
+                f"{actor.id} may not change the POC session state ({action})",
+                details={"reservation_id": session.reservation_id},
+            )
+
+    def attach_range(self, reservation_id: str, range_id: str, *, actor: Principal) -> PocSession:
         """Record the range provisioned for the session (idempotent; never replaced)."""
         with self._lock:
-            session = self.get(reservation_id, tenant=tenant)
+            session = self.get(reservation_id, tenant=actor.tenant)
+            self._require_attester(session, actor, "poc.session.range", opener=True)
             if session.range_id == range_id:
                 return session
             if session.range_id is not None:
@@ -257,8 +295,8 @@ class PocSessionService:
                     code="poc_range_conflict",
                     details={"reservation_id": reservation_id},
                 )
-            session = self._put(session.evolve(range_id=range_id))
-            self._emit(session, "poc-service", "poc.session.range", {"range_id": range_id})
+            session = self._put(session.evolve(range_id=range_id, range_attached_by=actor.id))
+            self._emit(session, actor.id, "poc.session.range", {"range_id": range_id})
             return session
 
     # -- baseline ------------------------------------------------------------------
@@ -270,6 +308,7 @@ class PocSessionService:
         least one reading and every reading of it passed; a missing check is unhealthy."""
         with self._lock:
             session = self.get(reservation_id, tenant=actor.tenant)
+            self._require_attester(session, actor, "poc.baseline.record")
             failed = tuple(
                 check
                 for check in REQUIRED_BASELINE_CHECKS
@@ -304,6 +343,7 @@ class PocSessionService:
         baseline and disable enforcement. Negative stimulus is blocked again."""
         with self._lock:
             session = self.get(reservation_id, tenant=actor.tenant)
+            self._require_attester(session, actor, "poc.baseline.revoke")
             session = self._put(
                 session.evolve(baseline=None, enforcement=None, enforcement_request_id=None)
             )
@@ -322,6 +362,7 @@ class PocSessionService:
         business baseline). Newer observations replace older ones of the same kind."""
         with self._lock:
             session = self.get(reservation_id, tenant=actor.tenant)
+            self._require_attester(session, actor, "poc.observations.record")
             current = session.observations
             updated = GateObservations(
                 bypass_test=bypass_test if bypass_test is not None else current.bypass_test,
@@ -329,7 +370,7 @@ class PocSessionService:
                 if business_baseline is not None
                 else current.business_baseline,
             )
-            session = self._put(session.evolve(observations=updated))
+            session = self._put(session.evolve(observations=updated, observations_by=actor.id))
             self._emit(
                 session,
                 actor.id,
@@ -373,7 +414,18 @@ class PocSessionService:
             stage,
         )
         baseline = session.baseline
-        if baseline is not None and baseline.healthy:
+        expired = (
+            baseline is not None
+            and self._clock.now() - baseline.recorded_at > self._baseline_max_age
+        )
+        if baseline is not None and baseline.healthy and expired:
+            finding = GateFinding(
+                code="poc.baseline_healthy",
+                stage=GateStage.NEGATIVE_STIMULUS,
+                passed=False,
+                detail="the baseline is older than its maximum age; record a new one",
+            )
+        elif baseline is not None and baseline.healthy:
             finding = GateFinding(
                 code="poc.baseline_healthy",
                 stage=GateStage.NEGATIVE_STIMULUS,
@@ -456,6 +508,7 @@ class PocSessionService:
         no approval is solicited for a range that is not ready."""
         with self._lock:
             session = self.get(reservation_id, tenant=requester.tenant)
+            self._require_attester(session, requester, "poc.enforcement.request")
             record = self._approved_charter(session)
             self.check_revision(session, revision)
             gate = self._enforcement_gate(session, record.charter, revision)
@@ -486,6 +539,7 @@ class PocSessionService:
         session state is approved. Otherwise raises and enforcement stays off."""
         with self._lock:
             session = self.get(reservation_id, tenant=actor.tenant)
+            self._require_attester(session, actor, "poc.enforcement.enable")
             record = self._approved_charter(session)
             self.check_revision(session, revision)
             gate = self._enforcement_gate(session, record.charter, revision)
@@ -523,6 +577,7 @@ class PocSessionService:
                         enabled_by=actor.id,
                         enabled_at=self._clock.now(),
                         approval_request_id=session.enforcement_request_id,
+                        subject_hash=self.enforcement_subject_hash(session, revision),
                         observe_run_ids=session.observe_run_ids(),
                         observe_waived=not session.observe_run_ids()
                         and not record.charter.observe_first,
@@ -537,6 +592,7 @@ class PocSessionService:
     ) -> PocSession:
         with self._lock:
             session = self.get(reservation_id, tenant=actor.tenant)
+            self._require_attester(session, actor, "poc.enforcement.disable")
             session = self._put(session.evolve(enforcement=None, enforcement_request_id=None))
             self._emit(session, actor.id, "poc.enforcement.disable", {"reason": reason[:200]})
             return session
@@ -633,6 +689,25 @@ class PocSessionService:
                 )
             return run
 
+    def _enforcement_active(self, session: PocSession) -> bool:
+        """Enforcement is on only while its approval is still valid; an expired, revoked or
+        otherwise lapsed approval switches it off (and persists that)."""
+        enforcement = session.enforcement
+        if enforcement is None:
+            return False
+        decision = self._approvals.evaluate(
+            enforcement.approval_request_id,
+            principal=service_principal(session.tenant),
+            subject_hash=enforcement.subject_hash,
+        )
+        if decision.allowed:
+            return True
+        lapsed = self._put(session.evolve(enforcement=None, enforcement_request_id=None))
+        self._emit(
+            lapsed, "poc-service", "poc.enforcement.lapse", {"rules": list(decision.rule_ids)}
+        )
+        return False
+
     def _driver(self) -> RunDriver:
         if self._runs is None:
             raise PocGateError(
@@ -698,8 +773,12 @@ class PocSessionService:
         ):
             raise refuse("rate_outside_charter", "the plan's rate exceeds the charter's limit")
         window = charter.window
-        if not window.contains(request.starts_at):
-            raise refuse("outside_charter_window", "the run starts outside the charter's window")
+        if not window.contains(request.starts_at) or (
+            request.starts_at + timedelta(seconds=plan.limits.max_duration_seconds) > window.end
+        ):
+            raise refuse(
+                "outside_charter_window", "the run does not fit inside the charter's window"
+            )
         if request.reservation_id != session.reservation_id:
             raise refuse("reservation_outside_charter", "the run's reservation is not bound")
         if (
@@ -730,7 +809,7 @@ class PocSessionService:
         if stage is None:
             return
         revision = request.topology_revision
-        if mode is EnforcementMode.ENFORCEMENT and not session.enforcement_enabled:
+        if mode is EnforcementMode.ENFORCEMENT and not self._enforcement_active(session):
             result = self._enforcement_gate(session, charter, revision)
             self._audit_gate(
                 record,
@@ -871,7 +950,7 @@ class PocProvisioner:
             correlation_id=plan.correlation_id,
         )
         result = self._lifecycle.provision(plan, actor=actor.id, idempotency_key=idempotency_key)
-        self._sessions.attach_range(plan.reservation_id, result.range.id, tenant=actor.tenant)
+        self._sessions.attach_range(plan.reservation_id, result.range.id, actor=actor)
         return result
 
 

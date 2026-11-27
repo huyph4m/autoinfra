@@ -30,6 +30,13 @@ class CharterConflictError(ConflictError):
     default_code = "charter_conflict"
 
 
+class AttestationDeniedError(PolicyDeniedError):
+    """The actor may not attest, revoke or change POC session state (invariant 1: the
+    party under test never vouches for its own gates)."""
+
+    default_code = "attestation_not_permitted"
+
+
 class PocGateError(PolicyDeniedError):
     """A blueprint special gate, baseline, or enforcement gate is not satisfied."""
 

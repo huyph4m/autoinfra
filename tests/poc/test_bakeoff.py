@@ -50,8 +50,8 @@ def setup(world, **charter_overrides):
     charter = make_charter(IPS, topology=revision, **charter_overrides)
     world.open_session(IPS, reservation_id=RESERVATION, charter=charter)
     world.open_session(IPS, reservation_id=RESERVATION_2, charter=charter)
-    world.sessions.attach_range(RESERVATION, "rng_000001", tenant="tenant-a")
-    world.sessions.attach_range(RESERVATION_2, "rng_000002", tenant="tenant-a")
+    world.sessions.attach_range(RESERVATION, "rng_000001", actor=CREATOR)
+    world.sessions.attach_range(RESERVATION_2, "rng_000002", actor=CREATOR)
     return charter
 
 

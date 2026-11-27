@@ -56,6 +56,7 @@ from cyberrange.poc.charter import (
 )
 from cyberrange.poc.closeout import CloseoutService, RestoreReceipt
 from cyberrange.poc.errors import (
+    AttestationDeniedError,
     BakeOffRefusedError,
     CharterConflictError,
     CharterNotApprovedError,
@@ -117,6 +118,7 @@ __all__ = [
     "BLUEPRINTS",
     "CHARTER_APPROVER_ROLES",
     "REQUIRED_BASELINE_CHECKS",
+    "AttestationDeniedError",
     "BakeOffCandidate",
     "BakeOffPreparation",
     "BakeOffRefusedError",

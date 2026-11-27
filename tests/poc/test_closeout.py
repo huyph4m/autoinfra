@@ -20,11 +20,13 @@ from cyberrange.poc import (
     CloseoutStep,
     ProductBaseline,
     RestoreReceipt,
+    VendorAccessDeniedError,
     VendorGrantStatus,
     VendorTargetRef,
 )
 
 from ._world import (
+    CREATOR,
     OPERATOR,
     RESERVATION,
     SECURITY,
@@ -55,6 +57,7 @@ def setup(world, *, with_run: bool = True, policy_hash: str | None = None):
         )
     charter = make_charter(IPS, topology=revision, **overrides)
     world.open_session(IPS, charter=charter, revision=revision)
+    world.sessions.attach_range(RESERVATION, "rng_000001", actor=CREATOR)
     runs = []
     if with_run:
         request = world.request("tcs_ipsBaselineHttp", "run-1", revision=revision)
@@ -85,9 +88,13 @@ def restores(world, *, policy_hash=BASELINE_HASH):
     ]
 
 
-def teardown(*, released=True, state=RangeState.ARCHIVED):
+def teardown(
+    *, released=True, state=RangeState.ARCHIVED, range_id="rng_000001", reservation=RESERVATION
+):
     return SimpleNamespace(
-        reservation_released=released, state=state, range=SimpleNamespace(id="rng_000001")
+        reservation_released=released,
+        state=state,
+        range=SimpleNamespace(id=range_id, reservation_id=reservation),
     )
 
 
@@ -186,13 +193,75 @@ def test_nothing_proceeds_before_vendor_access_is_revoked(world, step) -> None:
     call()
 
 
-def test_a_grant_issued_after_the_revocation_step_blocks_later_steps(world) -> None:
+def test_no_vendor_access_can_be_requested_approved_or_activated_after_the_revoke_step(
+    world,
+) -> None:
     revision, _ = setup(world, with_run=False)
-    world.closeout.revoke_vendor_access(RESERVATION, actor=OPERATOR)
-    vendor_grant(world, revision)
+    reservation = reservation_for(members=(VENDOR,))
+    target = [VendorTargetRef(tenant=TENANT, node="dut")]
+    pending = world.vendor.request_access(
+        principal=VENDOR,
+        reservation=reservation,
+        revision=revision,
+        targets=target,
+        duration_seconds=900,
+    )
+    world.closeout.revoke_vendor_access(RESERVATION, actor=OPERATOR)  # ends `pending` too
+    with pytest.raises(VendorAccessDeniedError) as err:
+        world.vendor.request_access(
+            principal=VENDOR,
+            reservation=reservation,
+            revision=revision,
+            targets=target,
+            duration_seconds=900,
+        )
+    assert err.value.code == "vendor_access_closed"
+    with pytest.raises(VendorAccessDeniedError) as err:
+        world.vendor.approve(pending.id, approver=SECURITY, role=Role.SECURITY_APPROVER)
+    assert err.value.code == "vendor_access_closed"
+    with pytest.raises(VendorAccessDeniedError) as err:
+        world.vendor.activate(pending.id, actor=OPERATOR)
+    assert err.value.code == "vendor_access_closed"
+    assert (
+        world.vendor.grants_for(RESERVATION, tenant=TENANT)[0].status is VendorGrantStatus.REVOKED
+    )
+
+
+def test_release_rechecks_live_vendor_grants(world) -> None:
+    revision, runs = setup(world)
+    grant = vendor_grant(world, revision)
+    complete_all_but_release(world, revision, runs)  # revokes its own, fresh grant too
+    ended = world.vendor.get(grant.id, tenant=TENANT)
+    # simulate a grant that somehow became live again after the step was recorded
+    world.store.replace("vendor_grant", grant.id, ended.evolve(status=VendorGrantStatus.ACTIVE))
     with pytest.raises(CloseoutIncompleteError) as err:
-        world.closeout.record_restore(RESERVATION, restores(world), actor=OPERATOR)
+        world.closeout.record_release(RESERVATION, teardown(), actor=OPERATOR)
     assert err.value.code == "vendor_access_not_revoked"
+    assert not world.closeout.get(RESERVATION, tenant=TENANT).complete
+
+
+def test_release_must_be_the_teardown_of_this_sessions_range(world) -> None:
+    revision, runs = setup(world)
+    complete_all_but_release(world, revision, runs)
+    for bad in (
+        teardown(range_id="rng_OTHER"),
+        teardown(reservation="res_000002"),
+    ):
+        with pytest.raises(CloseoutIncompleteError) as err:
+            world.closeout.record_release(RESERVATION, bad, actor=OPERATOR)
+        assert err.value.code == "teardown_not_this_session"
+    assert not world.closeout.get(RESERVATION, tenant=TENANT).complete
+    assert world.closeout.record_release(RESERVATION, teardown(), actor=OPERATOR).complete
+
+
+def test_release_needs_the_session_to_have_a_range(world) -> None:
+    revision, runs = setup(world)
+    complete_all_but_release(world, revision, runs)
+    stored = world.sessions.get(RESERVATION, tenant=TENANT)
+    world.store.replace("session", RESERVATION, stored.evolve(range_id=None))
+    with pytest.raises(CloseoutIncompleteError) as err:
+        world.closeout.record_release(RESERVATION, teardown(), actor=OPERATOR)
+    assert err.value.code == "teardown_not_this_session"
 
 
 def test_dut_restore_needs_a_receipt_for_every_node_and_the_baseline_policy(world) -> None:
