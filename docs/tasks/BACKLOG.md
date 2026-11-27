@@ -993,7 +993,7 @@ Acceptance:
 ## T27 — Absent-tolerant power-off; run-controller target hardening
 
 **Plan:** §4.3 step 6, §9 provider-timeout/teardown behaviour; invariant 3. Raised by the T23 and T26 reviews (`docs/reviews/T26.md`, teardown stall and nits 1–4).
-**Owns:** `src/cyberrange/adapters/mock/compute.py`, `src/cyberrange/providers/esxi/compute.py`, `tests/adapters/`, `tests/providers/`, `src/cyberrange/runs/controller.py`, `tests/runs/test_planted_targets.py`, `tests/e2e/test_teardown_after_failed_provision.py`
+**Owns:** `src/cyberrange/adapters/mock/compute.py`, `src/cyberrange/providers/esxi/compute.py`, `tests/adapters/`, `tests/providers/`, `src/cyberrange/runs/controller.py`, `tests/runs/test_planted_targets.py`, `tests/e2e/test_teardown_after_failed_provision.py`, and (rework) `src/cyberrange/adapters/mock/telemetry.py`, `src/cyberrange/adapters/mock/physical.py`, `src/cyberrange/providers/esxi/telemetry.py`
 **Depends:** T06, T19, T26
 
 1. A range whose provision failed cannot be torn down: `compute.workload.power_off` on a
