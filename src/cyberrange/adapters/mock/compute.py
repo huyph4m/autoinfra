@@ -142,7 +142,14 @@ class MockComputeAdapter(MockAdapter, ComputeAdapter):
         self._power(call, "suspended", False)
 
     def do_compute_workload_power_off(self, call: Call) -> None:
-        self._power(call, "off", False)
+        """Absent-tolerant and idempotent, like ``delete``: a workload that was never
+        created is ``already_absent``; a partial one is powered off. Ownership is still
+        enforced by ``update`` (another reservation's workload is refused)."""
+        workload = self.find(call, WORKLOAD_KINDS)
+        if workload is None:
+            call.outputs["already_absent"] = True
+            return
+        self.update(call, workload, running=False, attributes={"power": "off"})
 
     def do_compute_workload_delete(self, call: Call) -> None:
         workload = self.find(call, WORKLOAD_KINDS)

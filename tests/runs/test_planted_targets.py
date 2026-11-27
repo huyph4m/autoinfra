@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from cyberrange.domain import RunState
 from cyberrange.stimulus import plant_range_node
 
@@ -77,3 +79,67 @@ def test_a_node_of_another_tenant_or_reservation_is_not_a_provisioned_target(
     record = world.run(CASE)
     assert [f.code for f in record.failures if f.step == "provision"] == ["target_not_provisioned"]
     assert record.engines == ()
+
+
+# ---------------------------------------------------------------- T27 hardening (T26 review nits)
+
+
+def _row(world: World, name: str):
+    return next(r for r in world.planted() if r.name == name)
+
+
+def test_a_partially_provisioned_target_is_not_a_provisioned_target(tmp_path: Path) -> None:
+    """T26 nit 1: a row the provider marks partial is refused, nothing is planted."""
+    world = build_world(tmp_path, unprovisioned=("sink",))
+    world.provider.add(
+        kind="vm", name="sink", reservation_id=RESERVATION, tenant=TENANT, state="partial"
+    )
+    record = world.run(CASE)
+    assert [f.code for f in record.failures if f.step == "provision"] == ["target_not_provisioned"]
+    assert record.engines == ()
+    assert world.planted() == []
+
+
+def test_a_same_named_row_of_another_tenant_listed_first_does_not_mask_the_target(
+    tmp_path: Path,
+) -> None:
+    """T26 nit 3: match by name and tenant across the whole inventory, not the first name."""
+    world = build_world(tmp_path, unprovisioned=("sink",))
+    world.provider.add(
+        kind="vm", name="sink", reservation_id=RESERVATION, tenant="tenant-b", running=True
+    )
+    world.provider.add(
+        kind="vm", name="sink", reservation_id=RESERVATION, tenant=TENANT, running=True
+    )
+    record = world.run(CASE)
+    assert [f for f in record.failures if f.step == "provision"] == []
+    assert record.state is RunState.CLOSED and record.engines != ()
+
+
+@pytest.mark.parametrize("stamp", ["run_000001", 7, ["run_000001", 3], [""], {"run_000001": 1}])
+def test_a_malformed_planted_by_stamp_makes_the_row_foreign(tmp_path: Path, stamp: object) -> None:
+    """T26 nit 2: never stamped, never removed, and no opaque TypeError mid-run."""
+    world = build_world(tmp_path)
+    planted = plant_range_node(world.provider, RESERVATION, "sink", tenant=TENANT, os="linux")
+    world.provider.replace(planted.evolve(attributes={**planted.attributes, "planted_by": stamp}))
+    before = _row(world, "sink").attributes["planted_by"]
+    record = world.run(CASE)
+    assert record.state is RunState.CLOSED
+    assert [f for f in record.failures if f.step == "provision"] == []
+    assert _row(world, "sink").attributes["planted_by"] == before  # untouched
+    assert {r.name for r in world.planted()} == {"sink"}  # the run's own rows are gone
+
+
+def test_unplanting_runs_even_when_an_earlier_cleanup_step_raises(world: World) -> None:
+    """T26 nit 4: planted rows are not stranded by a failure before the unplant."""
+    run = world.approved_run(CASE)
+    world.controller._plant_targets(world.controller.get(run.id))
+    assert len(world.planted()) == 3
+
+    def boom(*_: object) -> None:
+        raise RuntimeError("detach exploded")
+
+    world.controller._detach_engines = boom  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="detach exploded"):
+        world.controller._cleanup(run.id, None)  # type: ignore[arg-type]
+    assert world.planted() == []
