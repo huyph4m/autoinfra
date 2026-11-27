@@ -6,12 +6,15 @@
   chain, topology revisions, inventory/reservations, workflows and ranges, runs, approvals,
   access grants, adapter receipts, API jobs/plans/idempotency) lives in ``data_dir`` and
   survives a restart. Evidence artifacts then go to a filesystem store under ``data_dir``.
-* **Infrastructure** - the in-process *mock* provider with the four platform adapters and the
-  four stimulus adapters (simulated TRex / Ostinato / Atomic Red Team / Caldera drivers).
-  Nothing here touches real infrastructure; an inventory with a non-mock site is refused. The
-  ESXi provider is not wired by this root (follow-up). The mock provider's infrastructure is
-  always in memory, so after a restart durable range records describe resources the provider
-  no longer has; teardown then reports ``already_absent``/``unverified_steps`` truthfully.
+* **Infrastructure (T30)** - one composition per inventory site (:mod:`.sites`): a mock site
+  gets the in-process *mock* provider; an ``esxi`` site gets the ESXi compute/network/telemetry
+  adapters over a vSphere client that is the in-memory fake unless the site's settings opt in
+  to the real ``PyVmomiClient`` (never a silent fallback; misconfiguration is refused at
+  startup). Every site also gets the four simulated stimulus adapters (TRex / Ostinato /
+  Atomic Red Team / Caldera drivers). Mixed inventories compose. The mock provider's
+  infrastructure is always in memory, so after a restart durable range records describe
+  resources the provider no longer has; teardown then reports
+  ``already_absent``/``unverified_steps`` truthfully.
 * **POC (T29)** - one POC store (in memory or sqlite ``poc.db``), the charter service and the
   T15 session, vendor, closeout and bake-off services. A :class:`PocReservationGuard` is
   handed to the run controller and the range lifecycle, which then refuse a charter-bound
@@ -52,9 +55,19 @@ from cyberrange.adapters import (
     InMemoryReceiptStore,
     SqliteReceiptStore,
 )
-from cyberrange.adapters.mock import MockProvider, build_mock_adapters
+from cyberrange.adapters.backend import SiteRoutedBackend
 from cyberrange.api.jobs import InlineExecutor, JobRunner
-from cyberrange.api.settings import Settings
+from cyberrange.api.settings import EsxiSiteSettings, Settings
+from cyberrange.api.sites import (
+    ClientFactory,
+    MergedReceipts,
+    SiteInfra,
+    approved_template_names,
+    build_site,
+    default_client_factory,
+    load_inventory_checked,
+    validate_site_settings,
+)
 from cyberrange.api.store import ApiStore, InMemoryApiStore, SqliteApiStore
 from cyberrange.audit import AuditStore, InMemoryAuditStore, SqliteAuditStore
 from cyberrange.catalog import ComponentCatalog, TemplateCatalog
@@ -62,7 +75,6 @@ from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
-    DomainValidationError,
     IdFactory,
     IdPrefix,
     QuotaRequest,
@@ -75,11 +87,9 @@ from cyberrange.inventory import (
     AllocationService,
     InMemoryInventoryStore,
     Inventory,
-    ProviderKind,
     ReservationService,
     SqliteInventoryStore,
     StaticQuotaLimits,
-    load_inventory,
     sample_inventory,
 )
 from cyberrange.poc import (
@@ -112,7 +122,6 @@ from cyberrange.runs import (
     SqliteRunStore,
     TickHook,
 )
-from cyberrange.stimulus import build_stimulus_adapters
 from cyberrange.testcases import StimulusResolver, TestCaseCatalog, load_default_catalog
 from cyberrange.topology import InMemoryRevisionStore, RevisionService, SqliteRevisionStore
 from cyberrange.workflow import (
@@ -149,7 +158,8 @@ class Services:
     controller: RunController
     access: AccessService
     access_space: AccessAddressSpace
-    provider: MockProvider
+    provider: SiteRoutedBackend
+    sites: dict[str, SiteInfra]
     compute_receipts: Any
     package_root: Path
     api_store: ApiStore
@@ -188,7 +198,7 @@ def _bootstrap_approve(clock: Clock, ids: IdFactory) -> Callable[[CapabilityMani
 
 def _inventory(settings: Settings) -> Inventory:
     if settings.inventory_file is not None:
-        inventory = load_inventory(settings.inventory_file)
+        inventory = load_inventory_checked(Path(settings.inventory_file).read_text("utf-8"))
     else:
         data = sample_inventory("mock").to_data()
         # The sandbox templates attach access links; give the sample site an access pool.
@@ -203,13 +213,7 @@ def _inventory(settings: Settings) -> Inventory:
             }
         )
         inventory = Inventory.parse(data)
-    unsupported = [s.name for s in inventory.sites if s.provider is not ProviderKind.MOCK]
-    if unsupported:
-        raise DomainValidationError(
-            "this build wires only mock sites; the ESXi provider is not composed by the API",
-            code="unsupported_site_provider",
-            details={"sites": unsupported},
-        )
+    validate_site_settings(inventory, settings)
     return inventory
 
 
@@ -221,6 +225,7 @@ def build_services(
     signer: Signer | None = None,
     keys: KeyProvider | None = None,
     tick_hook: TickHook | None = None,
+    client_factory: ClientFactory | None = None,
 ) -> Services:
     """Wire the platform. See the module docstring for what is real and what is simulated."""
     settings = settings or Settings()
@@ -290,32 +295,43 @@ def build_services(
         inventory=inventory, store=inventory_store, clock=clock, ids=ids, audit=audit
     )
 
-    # One mock provider per site; the API composes the sample/mock sites only.
+    # One composition per site: mock provider or ESXi adapters (T30).
     approve = _bootstrap_approve(clock, ids)
     receipts_path = root / "receipts.db"
 
     def make_receipts() -> Any:
         return track(SqliteReceiptStore(str(receipts_path))) if sqlite else InMemoryReceiptStore()
 
-    site_names = [s.name for s in inventory.sites]
-    if len(site_names) != 1:
-        raise DomainValidationError(
-            "this build composes exactly one mock site", code="unsupported_inventory"
-        )
-    site = site_names[0]
-    provider = MockProvider(site=site, ids=ids)
+    factory = client_factory or default_client_factory(
+        clock, ids, templates=approved_template_names(components)
+    )
     wf_registry = AdapterRegistry(clock=clock, ids=ids, audit=audit)
-    mock_site = build_mock_adapters(
-        provider, clock=clock, ids=ids, audit=audit, approve=approve, receipts=make_receipts
-    )
-    for adapter in mock_site.adapters:
-        wf_registry.register(adapter.manifest, adapter, site=site)
-    stimulus = build_stimulus_adapters(
-        provider, clock=clock, ids=ids, audit=audit, approve=approve, receipts=make_receipts
-    )
     st_registry = AdapterRegistry(clock=clock, ids=ids, audit=audit)
-    for adapter in stimulus.adapters:
-        st_registry.register(adapter.manifest, adapter, site=site)
+    infra: dict[str, SiteInfra] = {}
+    for inv_site in inventory.sites:
+        built = build_site(
+            inv_site,
+            settings.esxi_sites.get(inv_site.name, EsxiSiteSettings()),
+            client_factory=factory,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            approve=approve,
+            receipts=make_receipts,
+        )
+        if built.client is not None:
+            closers.append(built.client.disconnect)
+        infra[inv_site.name] = built
+        for adapter in built.platform_adapters:
+            wf_registry.register(adapter.manifest, adapter, site=inv_site.name)
+        for adapter in built.stimulus_adapters:
+            st_registry.register(adapter.manifest, adapter, site=inv_site.name)
+    provider = SiteRoutedBackend(
+        {name: i.backend for name, i in infra.items()},
+        site_of_reservation=lambda rid: reservations.get(rid).site,
+    )
+    stimulus_adapters = tuple(a for i in infra.values() for a in i.stimulus_adapters)
+    compute_receipts = MergedReceipts(tuple(i.compute_receipts for i in infra.values()))
 
     access_store = track(SqliteAccessStore(root / "access.db")) if sqlite else InMemoryAccessStore()
     access = AccessService(
@@ -391,7 +407,7 @@ def build_services(
     )
     controller = RunController(
         store=track(SqliteRunStore(root / "runs.db")) if sqlite else InMemoryRunStore(),
-        adapters=stimulus.adapters,
+        adapters=stimulus_adapters,
         catalog=test_cases,
         policy=policy,
         approvals=approvals,
@@ -406,8 +422,8 @@ def build_services(
         ids=ids,
         package_root=package_root,
         workflow_store=workflow_store,
-        snapshot_stores=(mock_site.compute.receipt_store,),
-        snapshot_inventory=lambda reservation: provider.inventory(reservation),
+        snapshot_stores=tuple(i.compute_receipts for i in infra.values()),
+        snapshot_inventory=provider.inventory,
         tick_hook=tick_hook,
         poc_guard=poc_guard,
     )
@@ -488,7 +504,8 @@ def build_services(
         access=access,
         access_space=access_space,
         provider=provider,
-        compute_receipts=mock_site.compute.receipt_store,
+        sites=infra,
+        compute_receipts=compute_receipts,
         package_root=package_root,
         api_store=api_store,
         jobs=jobs,

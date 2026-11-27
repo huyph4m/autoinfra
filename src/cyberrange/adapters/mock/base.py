@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any, ClassVar
 
+from cyberrange.adapters.backend import SimulatedBackend
 from cyberrange.adapters.contract import Adapter, Call, Handler
 from cyberrange.adapters.errors import (
     AdapterFailedError,
@@ -13,7 +14,7 @@ from cyberrange.adapters.errors import (
     ErrorCode,
 )
 from cyberrange.adapters.manifest import CapabilityManifest
-from cyberrange.adapters.mock.provider import FaultMode, MockProvider, ProviderCall
+from cyberrange.adapters.mock.provider import FaultMode, ProviderCall
 from cyberrange.adapters.model import HealthCheckResult, ProviderResource
 from cyberrange.adapters.store import ReceiptStore
 from cyberrange.domain import AuditSink, Clock, IdFactory
@@ -31,7 +32,7 @@ class MockAdapter(Adapter):
     def __init__(
         self,
         *,
-        provider: MockProvider,
+        provider: SimulatedBackend,
         manifest: CapabilityManifest,
         clock: Clock,
         ids: IdFactory,

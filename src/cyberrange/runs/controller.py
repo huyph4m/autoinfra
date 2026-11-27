@@ -43,9 +43,9 @@ from cyberrange.adapters import (
     ReceiptStatus,
     WorkloadContext,
 )
+from cyberrange.adapters.backend import RangeNodeStore
 from cyberrange.adapters.contract import Adapter
 from cyberrange.adapters.manifest import InputKind
-from cyberrange.adapters.mock.provider import MockProvider
 from cyberrange.adapters.model import ProviderResource
 from cyberrange.adapters.store import ReceiptStore
 from cyberrange.audit import AuditStore
@@ -256,7 +256,7 @@ class RunController:
         probe: RangeProbe,
         identities: RunIdentityService,
         isolator: SourceIsolator,
-        provider: MockProvider,
+        provider: RangeNodeStore,
         clock: Clock,
         ids: IdFactory,
         package_root: str | Path,
@@ -268,7 +268,11 @@ class RunController:
     ) -> None:
         self._poc_guard = poc_guard
         self._store = store
-        self._adapters: dict[str, Adapter] = {a.name: a for a in adapters}
+        self._adapters: dict[tuple[str, str], Adapter] = {}
+        for a in adapters:
+            if (a.name, a.site) in self._adapters:
+                raise ValueError(f"adapter {a.name} is supplied twice for site {a.site}")
+            self._adapters[(a.name, a.site)] = a
         self._catalog = catalog
         self._policy = policy
         self._approvals = approvals
@@ -663,19 +667,30 @@ class RunController:
         """Every pinned adapter must be present, at this site, with the pinned manifest
         hash. Nothing is substituted (invariant 2)."""
         for pin in plan.adapters:
-            adapter = self._adapters.get(pin.name)
+            adapter = self._adapters.get((pin.name, site))
+            if adapter is None and any(name == pin.name for name, _ in self._adapters):
+                raise RunPreconditionError(
+                    "a pinned adapter is bound to another site",
+                    code="adapter_site_mismatch",
+                    details={"adapter": pin.name},
+                )
             if adapter is None or adapter.manifest.pin() != pin:
                 raise RunPreconditionError(
                     "a pinned adapter is not available at the pinned version",
                     code="adapter_pin_mismatch",
                     details={"adapter": pin.name, "version": pin.version},
                 )
-            if adapter.site != site:
-                raise RunPreconditionError(
-                    "a pinned adapter is bound to another site",
-                    code="adapter_site_mismatch",
-                    details={"adapter": pin.name},
-                )
+
+    def _adapter(self, record: RunRecord, name: str) -> Adapter:
+        """The adapter ``name`` bound to the run's site. Never one of another site's."""
+        adapter = self._adapters.get((name, record.request.site))
+        if adapter is None:
+            raise RunPreconditionError(
+                "no such adapter is bound to the run's site",
+                code="adapter_site_mismatch",
+                details={"adapter": name, "site": record.request.site},
+            )
+        return adapter
 
     def _verify_startable(self, record: RunRecord) -> None:
         manifest = record.manifest
@@ -1030,7 +1045,7 @@ class RunController:
                 attach["roles"] = [binding.source_role.value]
         receipt = self._call(
             record,
-            self._adapters[spec.adapter],
+            self._adapter(record, spec.adapter),
             "stimulus.engine.attach",
             ("attach", spec.name),
             target=spec.name,
@@ -1076,7 +1091,7 @@ class RunController:
                 config["planner"] = requirement.planner
         self._call(
             record,
-            self._adapters[spec.adapter],
+            self._adapter(record, spec.adapter),
             "stimulus.profile.configure",
             ("configure", spec.name),
             target=spec.name,
@@ -1092,7 +1107,7 @@ class RunController:
         self._clock.sleep(seconds)
         failing: list[str] = []
         for name in sorted({e.adapter for e in record.engines}):
-            if self._adapters[name].health().status is not HealthStatus.HEALTHY:
+            if self._adapter(record, name).health().status is not HealthStatus.HEALTHY:
                 failing.append(f"adapter_health:{name}")
         for engine in record.engines:
             state = self._engine_state(record, engine)
@@ -1176,7 +1191,7 @@ class RunController:
             for engine in record.engines:
                 self._call(
                     record,
-                    self._adapters[engine.adapter],
+                    self._adapter(record, engine.adapter),
                     "stimulus.run.start",
                     ("start", engine.name),
                     target=engine.name,
@@ -1234,7 +1249,7 @@ class RunController:
             engine = next(e for e in record.engines if e.adapter == name)
             self._call(
                 record,
-                self._adapters[name],
+                self._adapter(record, name),
                 "stimulus.results.export",
                 ("settle", phase.value, name),
                 target=engine.name,
@@ -1514,12 +1529,14 @@ class RunController:
         if self._probe.deployed_topology_hash(work.scope) != manifest.topology.content_hash:
             items.append("topology")
         for pin in manifest.adapters:
-            adapter = self._adapters.get(pin.name)
+            adapter = self._adapters.get((pin.name, record.request.site))
             if adapter is None or adapter.manifest.pin() != pin:
                 items.append(f"adapter:{pin.name}")
         profiles = {(p.adapter, p.name, p.version) for p in manifest.profiles}
         for engine in record.engines:
-            for row in self._adapters[engine.adapter].provider_inventory(record.reservation_id):
+            for row in self._adapter(record, engine.adapter).provider_inventory(
+                record.reservation_id
+            ):
                 if row.name != engine.name:
                     continue
                 config = row.attributes.get("config")
@@ -1533,7 +1550,7 @@ class RunController:
     # -- engine control -----------------------------------------------------------------
 
     def _engine_state(self, record: RunRecord, engine: EngineRecord) -> str | None:
-        for row in self._adapters[engine.adapter].provider_inventory(record.reservation_id):
+        for row in self._adapter(record, engine.adapter).provider_inventory(record.reservation_id):
             if row.name == engine.name:
                 return engine_status(row.attributes)
         return None
@@ -1545,7 +1562,7 @@ class RunController:
             if self._engine_state(record, engine) == "running":
                 self._call(
                     record,
-                    self._adapters[engine.adapter],
+                    self._adapter(record, engine.adapter),
                     "stimulus.run.pause",
                     ("pause", engine.name, str(n)),
                     target=engine.name,
@@ -1561,7 +1578,7 @@ class RunController:
             if self._engine_state(record, engine) == "paused":
                 self._call(
                     record,
-                    self._adapters[engine.adapter],
+                    self._adapter(record, engine.adapter),
                     "stimulus.run.resume",
                     ("resume", engine.name, str(n)),
                     target=engine.name,
@@ -1580,7 +1597,7 @@ class RunController:
         for name in sorted({e.adapter for e in record.engines}):
             receipt = self._call(
                 record,
-                self._adapters[name],
+                self._adapter(record, name),
                 "lifecycle.stop",
                 ("estop", name),
                 parameters={"reason": source},
@@ -1745,7 +1762,7 @@ class RunController:
         """Settle engines, export ground truth *before* cleanup, store all evidence."""
         record = self.get(run_id)
         for engine in record.engines:
-            adapter = self._adapters[engine.adapter]
+            adapter = self._adapter(record, engine.adapter)
             try:
                 receipt = self._call(
                     record,
@@ -2073,7 +2090,7 @@ class RunController:
                 continue
             self._call(
                 record,
-                self._adapters[engine.adapter],
+                self._adapter(record, engine.adapter),
                 "stimulus.engine.detach",
                 ("detach", engine.name),
                 target=engine.name,
@@ -2087,7 +2104,7 @@ class RunController:
         for name in sorted({e.adapter for e in record.engines}):
             self._call(
                 record,
-                self._adapters[name],
+                self._adapter(record, name),
                 "lifecycle.stop",
                 ("cleanup-stop", name),
                 parameters={"reason": "cleanup"},
