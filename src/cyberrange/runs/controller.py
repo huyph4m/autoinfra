@@ -233,8 +233,6 @@ class _RunWork:
     config_drift_notes: dict[RunPhase, list[str]] = field(default_factory=dict)
     store_failures: dict[str, str] = field(default_factory=dict)
     """Artifact name -> failure code, for every artifact the evidence store refused."""
-    store_check_id: str | None = None
-    """An artifact this run stored successfully; re-verified at every monitor sample."""
     events: list[dict[str, Any]] = field(default_factory=list)
 
     def next(self) -> int:
@@ -1265,8 +1263,6 @@ class RunController:
         now = self._clock.now()
         scope = work.scope
         work.samples[phase] = work.samples.get(phase, 0) + 1
-        if self._store_failed(run_id, phase, work):
-            return 0
 
         violations = self._probe.path_violations(scope)
         readings = self._probe.target_health(scope)
@@ -1296,6 +1292,7 @@ class RunController:
                 over.append(drift.source)
 
         drift_items = self._config_drift(record, work)
+        store_failed = self._check_store(run_id, work)
 
         # 1. traffic path violation: emergency stop, revoke runner identity, isolate source
         unhealthy: list[str] = []
@@ -1313,7 +1310,15 @@ class RunController:
                 subjects,
                 violations,
                 then=lambda: self._record_coincident(
-                    run_id, phase, work, unhealthy, missing, over, ratio, drift=drift_items
+                    run_id,
+                    phase,
+                    work,
+                    unhealthy,
+                    missing,
+                    over,
+                    ratio,
+                    drift=drift_items,
+                    store=store_failed,
                 ),
             )
             return 0
@@ -1336,6 +1341,7 @@ class RunController:
                     ratio,
                     skip_health=True,
                     drift=drift_items,
+                    store=store_failed,
                 ),
             )
             return 0
@@ -1353,11 +1359,33 @@ class RunController:
                 drift_items,
                 "configuration drifted from the manifest: " + ", ".join(drift_items),
                 then=lambda: self._record_coincident(
+                    run_id,
+                    phase,
+                    work,
+                    [],
+                    missing,
+                    over,
+                    ratio,
+                    skip_health=True,
+                    store=store_failed,
+                ),
+            )
+            return 0
+        # 4. evidence store failure (plan 10.4: evidence collection fails): stop, phase invalid
+        if store_failed:
+            self._handle_stop_invalidate(
+                run_id,
+                phase,
+                work,
+                MonitorKind.EVIDENCE_STORE,
+                store_failed,
+                "evidence store failed: " + ", ".join(store_failed),
+                then=lambda: self._record_coincident(
                     run_id, phase, work, [], missing, over, ratio, skip_health=True
                 ),
             )
             return 0
-        # 4./5. telemetry loss or clock drift: pause, resume only if qualification is restored
+        # 5./6. telemetry loss or clock drift: pause, resume only if qualification is restored
         consumed = 0
         if missing or over:
             consumed = self._handle_pause(
@@ -1378,6 +1406,7 @@ class RunController:
         ratio: float,
         skip_health: bool = False,
         drift: list[str] | None = None,
+        store: list[str] | None = None,
     ) -> None:
         """Every monitor that fired in the same sample is recorded, not just the one whose
         behaviour wins (a stop pre-empts a pause)."""
@@ -1393,6 +1422,15 @@ class RunController:
             )
             work.flags.add("config_drift")
             work.config_drift_notes.setdefault(phase, []).extend(drift)
+        if store:
+            self._record_event(
+                run_id,
+                MonitorKind.EVIDENCE_STORE,
+                Behaviour.STOP_INVALIDATE,
+                phase,
+                store,
+                "evidence store failed: " + ", ".join(store) + note,
+            )
         if unhealthy and not skip_health:
             self._record_event(
                 run_id,
@@ -2433,8 +2471,6 @@ class RunController:
         work.artifacts[name] = (kind, content, source)
         if stored.id not in work.artifact_ids:
             work.artifact_ids.append(stored.id)
-        if work.store_check_id is None:
-            work.store_check_id = stored.id
         return stored
 
     def _note_store_failure(
@@ -2449,28 +2485,19 @@ class RunController:
         )
         self._note_condition(run_id, EndCondition.INVALID)
 
-    def _store_failed(self, run_id: str, phase: RunPhase, work: _RunWork) -> bool:
-        """Mid-run evidence-store check. Re-verifies an artifact stored earlier (a store that
-        no longer reads back, or whose content no longer hashes true, is failing), and stops
-        the run if any artifact write or this check has failed. True when the run was halted."""
-        record = self.get(run_id)
-        if not work.store_failures and work.store_check_id is not None:
+    def _check_store(self, run_id: str, work: _RunWork) -> list[str]:
+        """Mid-run evidence-store check; the names of the artifacts (or ``store_check``) the
+        store has failed on so far. Re-verifies one artifact stored earlier, rotating through
+        them sample by sample: a store that no longer reads back, or whose content no longer
+        hashes true, is failing. Detection only; the caller decides what the run does."""
+        if not work.store_failures and work.artifact_ids:
+            record = self.get(run_id)
+            n = sum(work.samples.values())
             try:
-                self._artifacts.verify(record.tenant, work.store_check_id)
+                self._artifacts.verify(record.tenant, work.artifact_ids[n % len(work.artifact_ids)])
             except Exception as exc:
                 self._note_store_failure(run_id, work, "store_check", exc)
-        if not work.store_failures:
-            return False
-        names = sorted(work.store_failures)
-        self._handle_stop_invalidate(
-            run_id,
-            phase,
-            work,
-            MonitorKind.EVIDENCE_STORE,
-            names,
-            "evidence store failed: " + ", ".join(names),
-        )
-        return True
+        return sorted(work.store_failures)
 
     def _emit(
         self,

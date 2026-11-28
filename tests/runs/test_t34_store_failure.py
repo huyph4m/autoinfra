@@ -166,3 +166,24 @@ def test_a_healthy_store_changes_nothing(world: World) -> None:
     assert record.monitor_events == ()
     assert record.result.validity is EvidenceValidity.VALID
     assert "evidence_store_failed" not in record.result.flags
+
+
+def test_a_path_violation_in_the_same_sample_as_a_store_failure_is_not_lost(world: World) -> None:
+    """The boundary crossing outranks the store failure: it is the decisive event, the source
+    is isolated once, the runner identity is revoked, and the store failure is recorded as a
+    coincident trigger."""
+    install(world, after(world, 120))
+    world.probe.path_violation("gen", "203.0.113.9", world.clock.now() + timedelta(seconds=120))
+    record = world.run(CASE)
+
+    first, *rest = record.monitor_events
+    assert first.kind is MonitorKind.TRAFFIC_PATH
+    assert first.behaviour is Behaviour.STOP_REVOKE_ISOLATE
+    assert [e.kind for e in rest] == [MonitorKind.EVIDENCE_STORE]
+    assert "same sample" in rest[0].detail
+    assert record.stop is not None and record.stop.source == "monitor"
+    assert len(world.isolator.receipts) == 1 and record.isolated_nodes == ("gen",)
+    assert record.identity_revoked and world.identities.is_revoked(record.identity)
+    assert record.state is RunState.CLOSED
+    assert record.result.validity is EvidenceValidity.INVALID
+    assert "evidence_store_failed" in record.result.flags
