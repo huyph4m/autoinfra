@@ -52,6 +52,33 @@ class HangingClient:
         self.disconnected += 1
 
 
+class LateClient:
+    """A vCenter that answers ``connect`` only after startup has given up."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.finished = threading.Event()
+        self.connected = False
+
+    def connect(self) -> Any:
+        self.release.wait(timeout=30)
+        self.connected = True
+
+    def disconnect(self) -> None:
+        self.connected = False
+        if self.release.is_set():
+            self.finished.set()
+
+
+def test_a_connect_that_completes_after_the_timeout_leaves_no_live_session() -> None:
+    client = LateClient()
+    with pytest.raises(VCenterConnectTimeoutError):
+        connect_with_timeout(client, "lab-east", 0.2)  # type: ignore[arg-type]
+    client.release.set()
+    assert client.finished.wait(timeout=5), "the late connect never disconnected itself"
+    assert client.connected is False
+
+
 def test_a_hung_vcenter_connect_is_refused_after_the_timeout() -> None:
     client = HangingClient()
     started = time.monotonic()
@@ -61,7 +88,7 @@ def test_a_hung_vcenter_connect_is_refused_after_the_timeout() -> None:
     assert time.monotonic() - started < 5
     assert raised.value.code == "vcenter_connect_timeout"
     assert raised.value.details["site"] == "lab-east"
-    assert client.disconnected == 1
+    assert client.disconnected >= 1  # the late completion may disconnect once more
 
 
 def test_connect_errors_propagate_unchanged_within_the_timeout() -> None:

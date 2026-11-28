@@ -70,18 +70,31 @@ def connect_with_timeout(client: VSphereClient, site: str, timeout_seconds: floa
     timeout the client is told to disconnect (best effort) and startup is refused; any error
     ``connect`` itself raises propagates unchanged."""
     outcome: list[BaseException] = []
+    lock = threading.Lock()
+    abandoned = False
 
     def run() -> None:
         try:
             client.connect()
         except BaseException as exc:  # handed to the caller below, never dropped
             outcome.append(exc)
+            return
+        with lock:
+            late = abandoned
+        if late:
+            # Startup already gave up on this site: never leave a live session behind.
+            with contextlib.suppress(Exception):
+                client.disconnect()
 
     worker = threading.Thread(target=run, name=f"vcenter-connect-{site}", daemon=True)
     worker.start()
     worker.join(timeout_seconds)
-    if worker.is_alive():
-        # Nothing is connected; this only releases a half-open session.
+    with lock:
+        timed_out = worker.is_alive()
+        if timed_out:
+            abandoned = True
+    if timed_out:
+        # Releases a half-open session now; a connect that completes later disconnects itself.
         with contextlib.suppress(Exception):
             client.disconnect()
         raise VCenterConnectTimeoutError(
