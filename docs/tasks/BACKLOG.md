@@ -45,7 +45,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | merged |
 | T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | merged |
 | T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | merged |
-| T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | in_progress |
+| T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | merged |
+| T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | pending |
 
 ---
 
@@ -1202,3 +1203,25 @@ Acceptance: each item has a test that fails without the change; all suites pass.
 
 Acceptance: each item has a test that fails without the change; `docs/acceptance.md` stays
 truthful (checked by its test); all suites pass.
+
+---
+
+## T34 — Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure
+
+**Plan:** §10.2, §10.4, §11. Raised by the T33 review (`docs/reviews/T33.md`) as needed before
+real-infrastructure use.
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/access/`, `tests/access/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/runs/`, `tests/runs/`, `tests/api/test_t34_*.py`, `tests/api/routes_table.py`, `tests/e2e/`, `docs/openapi.json`, `docs/runbooks/emergency-response.md`, `docs/acceptance.md`
+**Depends:** T33
+
+1. Quarantine lift over the API, guarded by a new T03 action `access.quarantine.lift` held by
+   tenant admin and security approver only — never the member trainer whose lab is
+   quarantined; requires a reason; audited; idempotent.
+2. Product configuration drift detected during a run stops the run immediately and marks it
+   invalid (plan §10.4), keeping evidence.
+3. An evidence (artifact) store failure mid-run stops the run, leaves validity `invalid`, and
+   never loses already-collected evidence; exercise it in an e2e test.
+4. (T33 nits) Require `tenant=` on `AccessService.emergency_disconnect`; optional
+   `build_services` probe override so e2e tests stop reaching into `controller._probe`.
+
+Acceptance: each item has a test that fails without the change; `docs/acceptance.md` moves
+the items out of "Not yet demonstrated"; all suites pass.
