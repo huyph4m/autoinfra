@@ -97,13 +97,15 @@ class SmokeReport:
 def run_smoke(
     services: Services,
     *,
+    site: str,
     template: str = DEFAULT_TEMPLATE,
     require_collector_plan: bool = True,
     before_provision: Callable[[Services, str], None] | None = None,
 ) -> SmokeReport:
     """Provision ``template`` on the first site, assert it is active and reconciles clean,
     tear it down, and prove nothing is left. Raises ``AssertionError`` on any deviation (after
-    cleaning up) and :class:`SmokeSkipped` if the compiler does not plan the collector VM
+    cleaning up, with any objects that could not be removed attached to the error as notes) and
+    :class:`SmokeSkipped` if the compiler does not plan the collector VM
     (``require_collector_plan``; nothing is provisioned in that case)."""
     s = services
     topology, report = s.templates.instantiate_validated(template, {}, tenant=TENANT)
@@ -116,13 +118,17 @@ def run_smoke(
     out = SmokeReport(reservation_id=compiled.reservation.id)
     out.steps.append("compiled")
     try:
+        # A mixed inventory could place the range on another (mock) site and pass vacuously.
+        assert compiled.plan.site == site, (
+            f"the plan was placed on {compiled.plan.site!r}, not the opted-in site {site!r}"
+        )
         collector_planned = any(
             st.operation == "compute.vm.clone" and st.target == "collector"
             for st in compiled.plan.steps
         )
         if require_collector_plan and not collector_planned:
             raise SmokeSkipped(
-                "the compiler does not plan the collector VM clone yet (T31); the ESXi "
+                "the compiler did not plan the collector VM clone; the ESXi "
                 "telemetry adapter would have nothing to attach to"
             )
         if before_provision is not None:
@@ -150,13 +156,24 @@ def run_smoke(
             f"teardown ended {torn.state.value}: "
             f"{[a.detail for a in torn.workflow.operator_actions]}"
         )
-    finally:
+    except BaseException as exc:
         out.leftovers = _clean_up(s, out)
-    assert not out.leftovers, (
-        "objects created by this smoke test could not be removed; remove them by hand in "
-        f"vCenter (they are named for reservation {out.reservation_id}): {out.leftovers}"
-    )
+        if out.leftovers:
+            note = _leftover_note(out)
+            exc.add_note(note)
+            exc.leftovers = out.leftovers  # type: ignore[attr-defined]
+        raise
+    out.leftovers = _clean_up(s, out)
+    assert not out.leftovers, _leftover_note(out)
     return out
+
+
+def _leftover_note(out: SmokeReport) -> str:
+    return (
+        "LEFTOVERS: objects created by this smoke test could not be removed; remove them by "
+        f"hand in vCenter (they are named for reservation {out.reservation_id}): "
+        f"{list(out.leftovers)}"
+    )
 
 
 def _clean_up(s: Services, out: SmokeReport) -> tuple[str, ...]:

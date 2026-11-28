@@ -26,6 +26,7 @@ checks in `failed`. Read `checks` for the detail. What each one means and what t
 | Check | A failure or warning means | Do this |
 |---|---|---|
 | `policy`, `inventory` | the bundle or inventory did not load | the API will not start either; fix the file, restart |
+| `storage` (warn) | the process uses in-memory storage, so it sees no real state and the other checks are vacuous | set `CYBERRANGE_STORAGE=sqlite` and `CYBERRANGE_DATA_DIR` to the API's data directory, then re-run |
 | `adapter:<site>:<name>` | the adapter reports degraded (warn) or unhealthy (fail) | read its detail; for an ESXi site check vCenter reachability and the service account; do not start events on the site until it is healthy |
 | `adapter_families:<site>` (warn) | the inventory declares a family no adapter provides | plans that need it are refused at compile time; fix the inventory or compose the adapter |
 | `capacity:<site>` | no free vCPU for the next four hours (fail) or a maintenance conflict (warn) | tell the event leads; do not accept reservations |

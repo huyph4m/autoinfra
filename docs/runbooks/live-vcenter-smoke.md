@@ -10,7 +10,8 @@ supported) and fully deprovisions it. It is the only test that mutates real infr
   VMs, distributed port groups with VLANs from the site's range) and removes them all through
   the range lifecycle. Whatever fails, a `finally` block tears the range down or releases the
   reservation and then asserts that nothing owned by the reservation remains. If something does
-  remain, the test fails and names the objects; remove those, and only those, by hand.
+  remain, the failure (whatever else was in flight) carries a `LEFTOVERS:` note naming the
+  objects; remove those, and only those, by hand.
 - It never modifies the distributed switch itself.
 - It has **not been run** by the project; the first run is yours.
 
@@ -28,9 +29,10 @@ supported) and fully deprovisions it. It is the only test that mutates real infr
    resource pool, distributed switch, VLAN range). TLS verification is on; the vCenter
    certificate must verify against the host's trust store.
 4. The optional extra installed: `pip install '.[esxi]'`.
-5. The compiler plans the collector VM clone on ESXi sites (T31). Until then the test **skips
-   itself** with that reason before provisioning anything, because the telemetry adapter would
-   have nothing to attach to.
+5. The compiler plans the evidence-collector VM clone on ESXi sites (T31), which the telemetry
+   adapter needs. If a build ever stops planning it, the test **skips itself** with that reason
+   before provisioning anything. The test also asserts the plan was placed on the opted-in site,
+   so a mixed inventory cannot make it pass vacuously on a mock site.
 
 ## Run it
 

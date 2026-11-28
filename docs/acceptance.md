@@ -51,8 +51,7 @@ synchronization of real hosts (`cyberrange health` lists the last as not checked
 
 **Needs real infrastructure:** the live vCenter path (clone from real templates, port groups on
 the real distributed switch, task timeouts and retries against a real service). The opt-in
-smoke test exists for this and has not been run. It is also blocked until the compiler plans the
-collector VM clone on ESXi sites (T31); until then it skips itself.
+smoke test exists for this and has not been run. Its logic is rehearsed on the fake vCenter on every test run.
 
 ## Traffic and test selection
 
@@ -115,8 +114,8 @@ because the API composition does not yet register the access adapter or a route-
 **Needs real infrastructure:** a real WireGuard or OpenVPN gateway enforcing the route and
 firewall policy (here the gateway is a recording backend and keys are `FAKE-` strings), source
 address validation on a real network, and bandwidth limits on real interfaces. **Known gap:**
-an API-created reservation cannot yet record the grantees of a cohort (T31 adds that at the
-compiler level), so the cohort scenario issues grants at the service level; and there is no API
+an API-created reservation cannot yet record the grantees of a cohort (T31 added that at the
+compiler level; the API route is T32), so the cohort scenario issues grants at the service level; and there is no API
 or CLI call for the emergency disconnect and quarantine, which exists only as a service method.
 
 ## Pilot exit

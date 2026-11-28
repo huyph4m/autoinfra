@@ -34,7 +34,11 @@ def test_vcenter_provision_and_full_deprovision() -> None:
     services = build_services(settings, clock=SystemClock(), ids=RandomIdFactory())
     try:
         try:
-            report = run_smoke(services, template=os.environ.get(TEMPLATE_VAR, DEFAULT_TEMPLATE))
+            report = run_smoke(
+                services,
+                site=str(_GATE.site),
+                template=os.environ.get(TEMPLATE_VAR, DEFAULT_TEMPLATE),
+            )
         except SmokeSkipped as skipped:
             pytest.skip(str(skipped))
         assert report.torn_down_state == "archived" and report.leftovers == ()

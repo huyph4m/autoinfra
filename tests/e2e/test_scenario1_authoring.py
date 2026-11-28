@@ -10,9 +10,8 @@ actions and never leaves silent unmanaged resources.
 
 Every test ends with ``assert_clean_world`` (T18 acceptance 2).
 
-ESXi variant stand-in (to be dropped once T31 lets the compiler plan the collector clone):
-the collector VM is planted with ``FakeVSphereClient.plant_owned``, tagged to the
-reservation exactly as a clone would be, as the T30 tests do.
+On ESXi sites the compiler plans a clone of the evidence-collector template for the collector
+node (T31), so nothing is seeded into the fake vCenter by hand.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from typing import Any
 import pytest
 
 from cyberrange.adapters.mock import FaultMode
-from cyberrange.providers.esxi import COLLECTOR_TEMPLATE, FakeVSphereClient
+from cyberrange.providers.esxi import FakeVSphereClient
 
 from .harness import (
     AUTHOR,
@@ -40,20 +39,6 @@ from .harness import (
 )
 
 CLONE = "compute.vm.clone"  # the same normalized operation on both providers
-
-
-def plant_collector_stand_in(w: World, reservation_id: str) -> None:
-    """STAND-IN until T31: the compiler does not yet plan the ESXi collector VM clone."""
-    client = w.services.sites[w.site].client
-    assert isinstance(client, FakeVSphereClient)
-    client.plant_owned(
-        kind="vm",
-        name="collector",
-        reservation_id=reservation_id,
-        tenant=TENANT,
-        annotation=reservation_id,
-        attributes={"template": COLLECTOR_TEMPLATE},
-    )
 
 
 def faults_of(w: World) -> Any:
@@ -118,8 +103,6 @@ def test_provision_records_the_evidence_then_teardown_leaves_nothing(
         api = w.api
         revision = approved_revision(w)
         held = held_reservation(w, revision["id"])
-        if backend_kind == "esxi":
-            plant_collector_stand_in(w, held["id"])
 
         # step 4: the compiled plan, with idempotency keys and a connectivity matrix
         stored = w.services.api_store.get_execution_plan(held["id"])
@@ -151,8 +134,15 @@ def test_provision_records_the_evidence_then_teardown_leaves_nothing(
         receipts = w.services.compute_receipts.receipts(reservation_id=held["id"])
         assert any(r.operation == "compute.workload.snapshot" for r in receipts)
         reconcile = api.post(f"/ranges/{range_id}/reconcile", OPERATOR).json()
-        expected_orphans = ["collector"] if backend_kind == "esxi" else []
-        assert [o["name"] for o in reconcile["orphans"]] == expected_orphans
+        assert reconcile["orphans"] == [], "every owned object matches a receipt"
+        if backend_kind == "esxi":
+            clones = [
+                st
+                for st in stored.steps
+                if st.operation == "compute.vm.clone" and st.target == "collector"
+            ]
+            assert len(clones) == 1, "the compiler plans the collector VM clone"
+            assert "collector" in {r.name for r in owned if r.kind == "vm"}
         assert reconcile["missing"] == []
         if backend_kind == "esxi":
             client = w.services.sites[w.site].client
@@ -200,8 +190,6 @@ def test_a_partial_failure_rolls_back_safely(tmp_path: Path, backend_kind: str) 
     with world(tmp_path, esxi=backend_kind == "esxi") as w:
         revision = approved_revision(w)
         held = held_reservation(w, revision["id"])
-        if backend_kind == "esxi":
-            plant_collector_stand_in(w, held["id"])
         faults_of(w).inject(
             FaultMode.FAIL,
             operation=CLONE,
@@ -233,8 +221,6 @@ def test_a_failed_rollback_lists_operator_actions_never_silent(
         api = w.api
         revision = approved_revision(w)
         held = held_reservation(w, revision["id"])
-        if backend_kind == "esxi":
-            plant_collector_stand_in(w, held["id"])
         faults_of(w).inject(
             FaultMode.FAIL, operation=CLONE, nth=2, times=50, reservation_id=held["id"]
         )

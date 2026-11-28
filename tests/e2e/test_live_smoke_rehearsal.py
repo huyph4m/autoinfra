@@ -4,13 +4,14 @@ of its opt-in gate. Nothing here can reach a real vCenter."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from cyberrange.api import Services, Settings, build_services
 from cyberrange.domain import DEFAULT_EPOCH, FixedClock, SecretRef, SequentialIdFactory
 from cyberrange.inventory import sample_inventory_text
-from cyberrange.providers.esxi import COLLECTOR_TEMPLATE, FakeVSphereClient, env_var_names
+from cyberrange.providers.esxi import FakeVSphereClient, env_var_names
 
 from .harness import BIG_QUOTA, TENANT, esxi_inventory_file
 from .live_smoke import (
@@ -36,28 +37,14 @@ def fake_services(tmp_path: Path) -> Services:
     return build_services(settings, clock=FixedClock(DEFAULT_EPOCH), ids=SequentialIdFactory())
 
 
-def plant_collector(services: Services, reservation_id: str) -> None:
-    """STAND-IN until T31: the compiler does not yet plan the collector VM clone, so the fake
-    vCenter is seeded with it, tagged to the reservation as a clone would be."""
-    client = services.sites[SITE].client
-    assert isinstance(client, FakeVSphereClient)
-    client.plant_owned(
-        kind="vm",
-        name="collector",
-        reservation_id=reservation_id,
-        tenant=TENANT,
-        annotation=reservation_id,
-        attributes={"template": COLLECTOR_TEMPLATE},
-    )
-
-
 def test_the_smoke_scenario_provisions_and_removes_everything_on_the_fake(tmp_path: Path) -> None:
+    """Through the compiler-planned collector clone: no object is seeded by hand."""
     services = fake_services(tmp_path)
     try:
         client = services.sites[SITE].client
         assert isinstance(client, FakeVSphereClient)
         shared = client.inventory(None)
-        report = run_smoke(services, require_collector_plan=False, before_provision=plant_collector)
+        report = run_smoke(services, site=SITE)  # no SmokeSkipped: the compiler plans the clone
         assert report.steps == ["compiled", "provisioned", "verified", "torn_down"]
         assert report.provisioned_state == "active" and report.torn_down_state == "archived"
         assert {"vm", "portgroup"} <= set(report.owned_kinds)
@@ -78,14 +65,13 @@ def test_a_failure_part_way_still_cleans_up_and_is_reported(tmp_path: Path) -> N
         assert isinstance(client, FakeVSphereClient)
 
         def faulty(s: Services, reservation_id: str) -> None:
-            plant_collector(s, reservation_id)
             client.faults.inject(
                 FaultMode.FAIL, operation="compute.vm.clone", nth=2, times=50,
                 reservation_id=reservation_id,
             )  # fmt: skip
 
         with pytest.raises(AssertionError, match="range ended"):
-            run_smoke(services, require_collector_plan=False, before_provision=faulty)
+            run_smoke(services, site=SITE, before_provision=faulty)
         client.faults.clear()
         assert services.provider.inventory(owned_only=True) == ()
         assert services.allocations.list() == ()
@@ -93,13 +79,64 @@ def test_a_failure_part_way_still_cleans_up_and_is_reported(tmp_path: Path) -> N
         services.close()
 
 
-def test_without_a_collector_plan_the_scenario_skips_before_provisioning(tmp_path: Path) -> None:
-    """Until T31 the real compiler does not plan the collector clone: the scenario declines
-    to provision (and releases its reservation) instead of failing at telemetry attach."""
+def test_leftovers_are_attached_to_the_in_flight_error_when_teardown_fails(
+    tmp_path: Path,
+) -> None:
+    """Forced teardown failure: the operator must still be told what to remove by hand."""
+    from cyberrange.adapters.mock import FaultMode
+
     services = fake_services(tmp_path)
     try:
+        client = services.sites[SITE].client
+        assert isinstance(client, FakeVSphereClient)
+
+        def break_teardown(s: Services, reservation_id: str) -> None:
+            client.faults.inject(
+                FaultMode.FAIL_ON_CLEANUP, times=10_000, reservation_id=reservation_id
+            )
+
+        with pytest.raises(AssertionError) as raised:
+            run_smoke(services, site=SITE, before_provision=break_teardown)
+        remaining = services.provider.inventory(owned_only=True)
+        assert remaining, "the forced failure really left objects behind"
+        notes = "\n".join(raised.value.__notes__)
+        assert "LEFTOVERS" in notes and "remove them by hand" in notes
+        for row in remaining:
+            assert f"{row.kind}:{row.name}" in notes
+        assert set(raised.value.leftovers) >= {f"{r.kind}:{r.name}" for r in remaining}  # type: ignore[attr-defined]
+        assert "reservation res_" in notes
+    finally:
+        services.close()
+
+
+def test_the_plan_must_land_on_the_opted_in_site(tmp_path: Path) -> None:
+    services = fake_services(tmp_path)
+    try:
+        with pytest.raises(AssertionError, match="not the opted-in site 'lab-west'"):
+            run_smoke(services, site="lab-west")
+        assert services.provider.inventory(owned_only=True) == ()
+        assert services.allocations.list() == (), "the reservation was released"
+    finally:
+        services.close()
+
+
+def test_without_a_collector_plan_the_scenario_skips_before_provisioning(tmp_path: Path) -> None:
+    """If a compiler ever stops planning the collector clone, the scenario declines to
+    provision (and releases its reservation) instead of failing at telemetry attach."""
+    from types import SimpleNamespace
+
+    services = fake_services(tmp_path)
+    try:
+        real = services.compiler.compile
+
+        def without_clone(*args: Any, **kwargs: Any) -> Any:
+            result = real(*args, **kwargs)
+            plan = SimpleNamespace(site=result.plan.site, steps=())
+            return SimpleNamespace(plan=plan, reservation=result.reservation)
+
+        services.compiler.compile = without_clone  # type: ignore[method-assign]
         with pytest.raises(SmokeSkipped):
-            run_smoke(services)
+            run_smoke(services, site=SITE)
         assert services.provider.inventory(owned_only=True) == ()
         assert services.allocations.list() == ()
         assert not services.workflow_store.list_ranges()

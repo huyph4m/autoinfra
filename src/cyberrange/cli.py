@@ -8,7 +8,10 @@ stderr. Exit codes are stable:
 * ``1`` - the command ran and found a problem (invalid topology, failed verification, an
   unhealthy deployment, an orphaned resource, a scenario that did not end valid) or the
   platform refused it with a :class:`~cyberrange.domain.CyberRangeError`;
-* ``2`` - usage error or an input that cannot be read (argparse's own code for bad flags).
+* ``2`` - usage error, or an input that does not exist or cannot be read (argparse's own code
+  for bad flags). One rule for every command: an input that can be read but is malformed
+  (a bad topology document, a directory that is not an evidence package) is a problem found,
+  exit 1, never 2.
 
 Commands:
 
@@ -552,7 +555,10 @@ def cmd_verify(args: argparse.Namespace, ctx: Context) -> int:
     try:
         verification = verify_package_dir(path) if path.is_dir() else verify_package_zip(path)
     except DomainValidationError as exc:
-        raise CliUsageError(f"{args.path} is not an evidence package ({exc.code})") from exc
+        # Readable but not a package (no package.json): a problem found in the input, exit 1.
+        ctx.emit({"ok": False, "package_id": "unknown", "problems": [exc.code]})
+        ctx.note(f"FAILED: {args.path} is not an evidence package ({exc.code})")
+        return EXIT_FAILED
     ctx.emit(
         {
             "ok": verification.ok,
@@ -642,6 +648,17 @@ def health_report(services: Services) -> dict[str, Any]:
     checks: list[dict[str, str]] = []
     checks.append(_check("policy", "ok", f"policy bundle {services.policy.ref.version} loaded"))
     checks.append(_check("inventory", "ok", f"{len(services.inventory.sites)} site(s) loaded"))
+    in_memory = services.settings.storage == "memory"
+    checks.append(
+        _check(
+            "storage",
+            "warn" if in_memory else "ok",
+            "this process holds no state, so every other check is vacuous; set "
+            "CYBERRANGE_STORAGE=sqlite and CYBERRANGE_DATA_DIR"
+            if in_memory
+            else "durable (sqlite) storage",
+        )
+    )
 
     for inv_site in services.inventory.sites:
         infra = services.sites.get(inv_site.name)

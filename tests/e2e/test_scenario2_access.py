@@ -265,15 +265,16 @@ def test_teardown_revokes_access_before_releasing_addresses(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    ("rollback_fails", "code"),
-    [(False, "reservation_closed"), (True, "range_not_active")],
+    ("rollback_fails", "status", "code"),
+    [(False, 403, "policy_denied"), (True, 409, "range_not_active")],
     ids=["rolled-back", "rollback-incomplete"],
 )
 def test_a_range_that_failed_provisioning_stays_inaccessible(
-    tmp_path: Path, rollback_fails: bool, code: str
+    tmp_path: Path, rollback_fails: bool, status: int, code: str
 ) -> None:
     """Safeguard: a failed provisioning leaves the lab with no access until it is rebuilt,
-    whether the rollback completed (reservation released) or is still owed (held)."""
+    whether the rollback completed (reservation released: policy refuses, since T31) or is
+    still owed (held: the range is not active)."""
     with world(tmp_path) as w:
         revision = approved_revision(w, "trainee-sandbox")
         held = held_reservation(w, revision["id"])
@@ -295,7 +296,7 @@ def test_a_range_that_failed_provisioning_stays_inaccessible(
             TRAINER,
             {"protocol": "wireguard", "targets": ["seg-1"]},
         )
-        assert asked.status_code == 409 and asked.json()["code"] == code, asked.text
+        assert asked.status_code == status and asked.json()["code"] == code, asked.text
         assert w.services.access.grants(held["id"]) == ()
         backend.faults.clear()
         assert teardown(w, job["result"]["range_id"])["result"]["state"] == "archived"

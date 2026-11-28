@@ -15,12 +15,15 @@ exist today: the `cyberrange` CLI and the REST API under `/api/v1` (`docs/openap
 
 - `cyberrange` is the operator CLI (`python -m cyberrange.cli` if it is not installed). Every
   command prints one JSON document on stdout and a short line on stderr. Exit codes: `0` ok,
-  `1` a problem was found or the platform refused, `2` bad usage or unreadable input.
+  `1` a problem was found or the platform refused, `2` bad usage or an input that does not exist
+  or cannot be read. One rule: input that can be read but is malformed (a bad topology, a
+  directory that is not an evidence package) is a problem found, so exit `1`.
 - `cyberrange health` and `cyberrange reconcile` look at the deployment the API serves, by reading
   the same environment: `CYBERRANGE_STORAGE=sqlite`, `CYBERRANGE_DATA_DIR`,
   `CYBERRANGE_INVENTORY_FILE` and, for a real vCenter site, `CYBERRANGE_ESXI_REAL_SITES`. Run them
   as the service account that owns the data directory. With the default in-memory storage they
-  see an empty deployment and say so by being clean, which proves nothing.
+  see an empty deployment: `health` then warns on its `storage` check, because every other check
+  is vacuous, and `reconcile` is trivially clean.
 - The API is started with the CLI, which runs `uvicorn "cyberrange.api:create_app" --factory`
   and reads the same `CYBERRANGE_*` settings. It listens on loopback unless told otherwise, and
   refuses every request until an identity provider is configured:

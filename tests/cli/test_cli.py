@@ -292,15 +292,21 @@ def test_verify_reports_a_truncated_archive_as_failed(
     assert result.code == EXIT_FAILED and result.json()["problems"] == ["archive_unreadable"]
 
 
-def test_verify_input_errors_are_usage_errors(cli: Cli, tmp_path: Path) -> None:
+def test_verify_input_exit_codes_follow_the_one_rule(cli: Cli, tmp_path: Path) -> None:
+    """Missing input: 2. Readable but not a package: 1 (as a malformed topology is for
+    ``validate``), reported as a failed verification, never a pass."""
     assert cli("verify", str(tmp_path / "absent")).code == EXIT_USAGE
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert cli("verify", str(empty)).code == EXIT_USAGE
+    result = cli("verify", str(empty))
+    assert result.code == EXIT_FAILED and result.json()["problems"] == ["package_not_found"]
     zero = tmp_path / "empty.zip"
     with zipfile.ZipFile(zero, "w"):
         pass
-    assert cli("verify", str(zero)).code == EXIT_USAGE
+    assert cli("verify", str(zero)).code == EXIT_FAILED
+    junk = tmp_path / "junk.zip"
+    junk.write_bytes(b"not a zip")
+    assert cli("verify", str(junk)).code == EXIT_FAILED
 
 
 # ---------------------------------------------------------------------------- health, reconcile
@@ -315,6 +321,8 @@ def test_health_of_a_clean_deployment_is_healthy(cli: Cli, deployment: Deploymen
     assert {"policy", "inventory", "audit_chain", "orphans", "reservation_expiry"} <= names
     assert any(n.startswith("adapter:mock-1:") for n in names)
     assert body["not_checked"], "what the CLI cannot see is said out loud"
+    storage = next(c for c in body["checks"] if c["name"] == "storage")
+    assert storage["status"] == "warn" and "CYBERRANGE_STORAGE=sqlite" in storage["detail"]
 
 
 def test_health_fails_on_a_reservation_held_past_its_expiry(
@@ -378,6 +386,9 @@ def test_health_and_reconcile_read_a_sqlite_deployment_from_flags(cli: Cli, tmp_
     for command in ("health", "reconcile"):
         result = cli(command, "--data-dir", str(data))
         assert result.code == EXIT_OK, result.out
+        if command == "health":
+            storage = next(c for c in result.json()["checks"] if c["name"] == "storage")
+            assert storage["status"] == "ok"
     assert (data / "audit.db").is_file(), "the sqlite deployment was opened from --data-dir"
 
 
