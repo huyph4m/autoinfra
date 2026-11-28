@@ -44,8 +44,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | merged |
 | T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | merged |
 | T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | merged |
-| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | in_progress |
-| T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | pending |
+| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | merged |
+| T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | in_progress |
 
 ---
 
@@ -1183,7 +1183,7 @@ Acceptance: each item has a test that fails without the change; all suites pass.
 ## T33 — Emergency disconnect/quarantine API; remaining §10 scenario clauses
 
 **Plan:** §10, §11. Raised by the T18 review (`docs/reviews/T18.md`).
-**Owns:** `src/cyberrange/api/routes/access.py`, `tests/api/test_t33_*.py`, `docs/openapi.json`, `tests/e2e/`, `docs/runbooks/emergency-response.md`, `docs/acceptance.md`
+**Owns:** `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/reservations.py`, `src/cyberrange/api/schemas.py`, `src/cyberrange/access/`, `tests/access/`, `tests/api/test_t33_*.py`, `tests/api/test_t32_access_grants.py`, `docs/openapi.json`, `tests/e2e/`, `docs/runbooks/emergency-response.md`, `docs/acceptance.md`
 **Depends:** T18, T32
 
 1. Expose `AccessService` emergency disconnect and quarantine as audited, RBAC-gated API
@@ -1195,6 +1195,10 @@ Acceptance: each item has a test that fails without the change; all suites pass.
    endpoints for Atomic Red Team / Caldera; 10.4 stop on boundary crossing, target-health
    breach or evidence-collection failure; 10.5 overlapping address space. Fix the
    `docs/acceptance.md` row that cites a test for bypass behaviour it does not exercise.
+
+3. (T32 review nits 2–3) A committed test that `access_grants` on reservation create counts
+   against the access-grant quota; restrict grantee targets to nodes an access scope can
+   grant (not collectors/sensors).
 
 Acceptance: each item has a test that fails without the change; `docs/acceptance.md` stays
 truthful (checked by its test); all suites pass.
