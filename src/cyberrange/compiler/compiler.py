@@ -51,6 +51,7 @@ Notes for consumers (T13, T16):
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,6 +75,7 @@ from cyberrange.compiler.realize import (
     is_physical,
 )
 from cyberrange.domain import (
+    AccessGrantSpec,
     AdapterFamily,
     AuditEvent,
     AuditOutcome,
@@ -159,8 +161,15 @@ class TopologyCompiler:
         owner: str | None = None,
         project: str | None = None,
         idempotency_key: str | None = None,
+        access_grants: Sequence[AccessGrantSpec] = (),
     ) -> CompileResult:
         """Compile ``revision`` into an execution plan, reserving and allocating resources.
+
+        ``access_grants`` are the requested grantees (trainees, plan §10.2): they are recorded
+        on the reservation (``Reservation.access_grants``), count against the access-grant
+        quota, and are the only identities the API issues remote access to besides the
+        reservation owner. Each must name nodes of the revision, and a principal may appear
+        once per kind (no shared accounts); anything else is rejected before any side effect.
 
         Raises :class:`CompilationError` (no side effects) for an unapproved or invalid
         revision, an unsupported element, or when no site qualifies; on a resource failure
@@ -174,6 +183,11 @@ class TopologyCompiler:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise
         topology = revision.topology
+        try:
+            grants = self._require_valid_grants(revision, access_grants)
+        except CompilationError as exc:
+            self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
+            raise
 
         # Idempotency is caller-opt-in: with an idempotency key a repeated compile replays
         # the same held reservation and never allocates twice (safety invariant 4). We find
@@ -217,7 +231,7 @@ class TopologyCompiler:
             raise
 
         request = self._reservation_request(
-            revision, site, topology, window, actor, owner, project, key
+            revision, site, topology, window, actor, owner, project, key, grants
         )
         reserve_result = self._reservations.reserve(request, actor=actor)
         reservation = reserve_result.record
@@ -497,6 +511,33 @@ class TopologyCompiler:
 
     # -- reservation ----------------------------------------------------------------
 
+    @staticmethod
+    def _require_valid_grants(
+        revision: TopologyRevision, grants: Sequence[AccessGrantSpec]
+    ) -> tuple[AccessGrantSpec, ...]:
+        """Requested grantees must name nodes of the revision and not repeat (fail closed)."""
+        node_ids = {n.id for n in revision.topology.nodes}
+        seen: set[tuple[str, str]] = set()
+        for grant in grants:
+            unknown = sorted(set(grant.targets) - node_ids)
+            if unknown:
+                raise CompilationError(
+                    f"access grant for {grant.principal} names nodes the topology does not have",
+                    code="access_grant_invalid",
+                    source_revision_id=revision.id,
+                    details={"principal": grant.principal, "unknown_targets": unknown},
+                )
+            key = (grant.principal, grant.kind.value)
+            if key in seen:
+                raise CompilationError(
+                    f"{grant.principal} has more than one {grant.kind.value} grant",
+                    code="access_grant_invalid",
+                    source_revision_id=revision.id,
+                    details={"principal": grant.principal, "reason": "duplicate"},
+                )
+            seen.add(key)
+        return tuple(sorted(grants, key=lambda g: (g.principal, g.kind)))
+
     def _reservation_request(
         self,
         revision: TopologyRevision,
@@ -507,6 +548,7 @@ class TopologyCompiler:
         owner: str | None,
         project: str | None,
         idempotency_key: str | None,
+        grants: tuple[AccessGrantSpec, ...] = (),
     ) -> ReservationRequest:
         claims: list[ResourceClaim] = []
         for node in topology.nodes:
@@ -529,6 +571,7 @@ class TopologyCompiler:
             window=window,
             compute=placement_mod.total_compute(topology),
             resources=tuple(claims),
+            access_grants=grants,
             topology_revision_id=revision.id,
             idempotency_key=idempotency_key,
             correlation_id=None,

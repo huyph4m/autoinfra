@@ -43,8 +43,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T28 | Hardening follow-ups from T25–T27 reviews | 6 | T25 T27 | merged |
 | T29 | POC API routes and run-controller POC guard | 6 | T15 T16 | merged |
 | T30 | API composition for ESXi (vCenter + VDS) sites | 6 | T16 T19 T21 T29 | merged |
-| T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | in_progress |
-| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | pending |
+| T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | merged |
+| T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | in_progress |
 
 ---
 
@@ -1123,7 +1123,7 @@ Acceptance:
 ## T31 — Policy, compiler and range-route follow-ups from T16/T29 reviews
 
 **Plan:** §9, §10.2, §10.4. Raised by the T16 and T29 reviews (`docs/reviews/T16.md`, `docs/reviews/T29.md`).
-**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`, `tests/api/test_t31_*.py`, `src/cyberrange/poc/vendor.py`, `tests/poc/`
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/compiler/`, `tests/compiler/`, `src/cyberrange/api/routes/access.py`, `src/cyberrange/api/routes/ranges.py`, `src/cyberrange/api/routes/poc.py`, `tests/api/test_access.py`, `tests/api/test_ranges.py`, `tests/api/test_t31_*.py`, `src/cyberrange/poc/vendor.py`, `tests/poc/`, `tests/api/test_esxi_composition.py` (collector stand-in removal, round 2)
 **Depends:** T16, T29
 
 1. Policy treats a released (or expired/cancelled) reservation as approved; make it fail
@@ -1152,7 +1152,7 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
 ## T32 — POC hardening follow-ups from the T29 review
 
 **Plan:** §7, §10.4. Raised by the T29 review (`docs/reviews/T29.md`).
-**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `src/cyberrange/api/sites.py`, `src/cyberrange/api/services.py`, `tests/api/test_poc_*.py`, `tests/api/test_esxi_composition.py`, `tests/runs/`, `tests/workflow/`
+**Owns:** `src/cyberrange/domain/` (orchestrator-approved change: error class only), `src/cyberrange/runs/controller.py`, `src/cyberrange/workflow/lifecycle.py`, `src/cyberrange/policy/`, `tests/policy/`, `src/cyberrange/api/routes/poc.py`, `src/cyberrange/api/sites.py`, `src/cyberrange/api/services.py`, `src/cyberrange/api/context.py`, `src/cyberrange/api/schemas.py`, `src/cyberrange/api/routes/`, `src/cyberrange/poc/`, `src/cyberrange/compiler/`, `tests/compiler/`, `tests/poc/`, `tests/api/`, `docs/openapi.json`, `tests/api/test_esxi_composition.py`, `tests/runs/`, `tests/workflow/`
 **Depends:** T29, T30, T31
 
 1. (F2) Define one `PocSessionRequiredError` in `cyberrange.domain` and use it from both the
@@ -1167,5 +1167,12 @@ Acceptance: each item has a test that fails without the fix; all suites pass.
 5. (T30 nits 5–7) Remove the unreachable `unsupported_site_provider` branch in
    `api/sites.py`; give startup `connect()` a timeout and disconnect already-connected
    clients when composition fails part-way; add a mixed-inventory run on the mock site.
+6. (T31 review) Raise the typed `poc_guard_unavailable` inside `PocReservationGuard.refuses`
+   itself so the run routes, controller and lifecycle are covered; let `Gate` carry the
+   reservation state (drop `require_for_record`); add `access_grants` to
+   `ReservationCreateRequest` so API-created reservations record grantees; give the charter
+   an explicit vendor-operator list instead of reading `agreed_by`; count collector VM
+   capacity in the reservation's compute demand; route `RUN_START` in `api/routes/runs.py`
+   through the reservation-state policy check.
 
 Acceptance: each item has a test that fails without the change; all suites pass.

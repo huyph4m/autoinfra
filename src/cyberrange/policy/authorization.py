@@ -36,6 +36,7 @@ GUARD_TENANT = "guard.tenant_isolation"
 GUARD_RESERVATION_TENANT = "guard.reservation_tenant"
 GUARD_RESERVATION_PROJECT = "guard.reservation_project"
 GUARD_RESERVATION_SITE = "guard.reservation_site"
+HELD_STATE = "held"
 
 
 class ResourceContext(DomainModel):
@@ -48,6 +49,12 @@ class ResourceContext(DomainModel):
     site: Name | None = None
     reservation: Reservation | None = None
     """The reservation the resource (range, run, grant, ...) belongs to, if any."""
+    reservation_state: Name | None = None
+    """Lifecycle state of that reservation as the inventory records it (``held``, ``released``,
+    ``expired``, ``revoked``, ...). A released reservation keeps ``approval_status=approved``,
+    so approval alone cannot tell the policy it is closed: callers that hold the stored record
+    pass its state, and anything other than ``held`` is never active (fail closed). ``None``
+    means the caller has no record to consult (the approval status alone applies)."""
 
 
 class AuthorizationRequest(DomainModel):
@@ -110,6 +117,11 @@ def _condition_failure(
         case Condition.WITHIN_WINDOW:
             if reservation is None:
                 return "no reservation window applies to the resource"
+            if resource.reservation_state is not None and resource.reservation_state != HELD_STATE:
+                return (
+                    f"reservation {reservation.id} is {resource.reservation_state}, "
+                    "not held: it is never approved again"
+                )
             if not reservation.is_active_at(request.at):
                 if not reservation.window.contains(request.at):
                     return f"outside the access window of reservation {reservation.id}"
