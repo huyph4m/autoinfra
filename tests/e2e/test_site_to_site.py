@@ -92,6 +92,8 @@ from cyberrange.workflow import (
     WorkflowStatus,
 )
 
+from .poc_guard_stub import AllowAllPocGuardForTests
+
 BASE = DEFAULT_EPOCH + timedelta(days=1)
 WINDOW = TimeWindow(start=BASE, end=BASE + timedelta(hours=4))
 TENANT = "tenant-a"
@@ -348,6 +350,7 @@ def poc(request: pytest.FixtureRequest, tmp_path: Path) -> Poc:
     )
     engine = WorkflowEngine(store=wf_store, registry=registry, clock=clock, ids=ids, audit=audit)
     lifecycle = RangeLifecycleService(
+        poc_guard=AllowAllPocGuardForTests(),
         store=wf_store,
         engine=engine,
         registry=registry,

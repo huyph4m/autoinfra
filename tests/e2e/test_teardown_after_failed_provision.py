@@ -46,6 +46,8 @@ from cyberrange.workflow import (
     WorkflowStatus,
 )
 
+from .poc_guard_stub import AllowAllPocGuardForTests
+
 TENANT = "tenant-a"
 
 
@@ -112,6 +114,7 @@ def _build(backend: str) -> dict[str, Any]:
         store=workflow_store, registry=registry, clock=clock, ids=ids, audit=sink
     )
     lifecycle = RangeLifecycleService(
+        poc_guard=AllowAllPocGuardForTests(),
         store=workflow_store,
         engine=engine,
         registry=registry,

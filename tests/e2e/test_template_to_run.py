@@ -89,6 +89,8 @@ from cyberrange.workflow import (
     WorkflowStatus,
 )
 
+from .poc_guard_stub import AllowAllPocGuardForTests
+
 TENANT = "tenant-a"
 REQUESTER = Principal(id="trainer-1", tenant=TENANT, roles=(Role.TRAINER,))
 
@@ -240,6 +242,7 @@ def build_env(tmp_path: Path) -> Env:
         store=workflow_store, registry=wf_registry, clock=clock, ids=ids, audit=sink
     )
     lifecycle = RangeLifecycleService(
+        poc_guard=AllowAllPocGuardForTests(),
         store=workflow_store,
         engine=engine,
         registry=wf_registry,
@@ -276,6 +279,7 @@ def build_env(tmp_path: Path) -> Env:
     )
     compute = mock_site.compute
     controller = RunController(
+        poc_guard=AllowAllPocGuardForTests(),
         store=InMemoryRunStore(),
         adapters=stimulus.adapters,
         catalog=SHIPPED,
