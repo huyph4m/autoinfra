@@ -46,6 +46,7 @@ synchronization of real hosts (`cyberrange health` lists the last as not checked
 | Explicit operator actions when the rollback itself fails, never silent | `tests/e2e/test_scenario1_authoring.py::test_a_failed_rollback_lists_operator_actions_never_silent`, `tests/workflow/test_compensation.py::test_compensation_that_cannot_finish_stops_with_operator_actions` |
 | Idempotent requests never allocate twice | `tests/api/test_idempotency.py::test_reservation_replay_allocates_once`, `tests/workflow/test_idempotency.py::test_second_provision_reuses_the_workflow_and_allocates_nothing` |
 | Reset to the checkpoint, expiry teardown | `tests/workflow/test_lifecycle.py::test_reset_reverts_workloads_and_returns_to_active`, `tests/workflow/test_lifecycle.py::test_expiry_tears_down_the_range` |
+| Image, configuration and adapter versions retained and pinned (plan 10.1) | `tests/e2e/test_t33_section10_clauses.py::test_image_configuration_and_adapter_versions_are_retained_and_pinned` |
 | Dry-run compile from the command line | `tests/cli/test_cli.py::test_compile_is_a_dry_run_that_provisions_nothing` |
 | ESXi (vCenter and distributed switch) path through the API composition | `tests/api/test_esxi_composition.py::test_esxi_range_provisions_runs_and_tears_down` |
 
@@ -64,6 +65,8 @@ smoke test exists for this and has not been run. Its logic is rehearsed on the f
 | Prerequisites: an incompatible case is rejected, a missing engine is `NEEDS_AUTHORING`, never a substitute | `tests/e2e/test_scenario3_testcase.py::test_an_incompatible_case_is_rejected_and_cannot_be_run`, `tests/e2e/test_scenario3_testcase.py::test_a_missing_engine_is_needs_authoring_never_a_substitute`, `tests/testcases/test_resolver.py::test_shipped_rules_declare_no_fallback_so_a_missing_engine_needs_authoring` |
 | Limits and approved content only | `tests/stimulus/test_allowlist.py::test_unapproved_trex_profile_is_rejected`, `tests/runs/test_monitors.py::test_path_violation_stops_revokes_identity_isolates_source_and_retains_evidence` |
 | Ground truth, phases, one correlation ID, scorecard validity (never pass or fail) | `tests/e2e/test_scenario3_testcase.py::test_the_resolver_explains_its_plan_and_the_run_scores_it`, `tests/runs/test_happy_path.py::test_every_adapter_call_and_artifact_carries_the_one_correlation_id` |
+| A monitor stops the run and invalidates it on path, telemetry, target-health or time-sync failure, keeping the evidence (plan 10.3) | `tests/e2e/test_t33_section10_clauses.py::test_a_monitor_stops_the_run_invalidates_it_and_keeps_the_evidence` |
+| Atomic Red Team and Caldera act only on range-owned endpoints with no external route (plan 10.3) | `tests/e2e/test_t33_section10_clauses.py::test_endpoint_engines_run_only_against_range_owned_endpoints`, `tests/e2e/test_t33_section10_clauses.py::test_an_endpoint_that_is_not_range_owned_is_never_a_target`, `tests/e2e/test_t33_section10_clauses.py::test_an_external_enclave_cannot_be_attached_without_an_explicit_egress_and_tunnel` |
 | Emergency stop keeps the evidence and is never a valid result | `tests/e2e/test_scenario3_testcase.py::test_a_stop_mid_run_is_never_valid_and_keeps_the_evidence`, `tests/api/test_emergency_stop.py::test_stop_halts_a_running_run_and_keeps_its_evidence` |
 | Evidence export verifies off-line; tampering is detected | `tests/e2e/test_scenario3_testcase.py::test_the_resolver_explains_its_plan_and_the_run_scores_it`, `tests/cli/test_cli.py::test_scenario_run_produces_a_verifiable_evidence_package`, `tests/cli/test_cli.py::test_verify_detects_a_tampered_artifact`, `tests/evidence/test_package.py::test_truncated_zip_reports_not_ok_instead_of_raising` |
 | Every shipped case resolves on a shipped template | `tests/e2e/test_template_to_run.py::test_every_shipped_test_case_is_compatible_with_an_instantiated_shipped_template` |
@@ -82,8 +85,11 @@ simulated signals.
 |---|---|
 | Charter gates everything; two approvers; an unapproved charter provisions nothing | `tests/e2e/test_scenario4_bakeoff.py::test_two_candidates_are_compared_on_one_pinned_manifest`, `tests/poc/test_charter.py::test_charter_is_not_approved_until_both_approvers_approve` |
 | DUT placement and management/data separation checked by blueprint gates | `tests/poc/test_blueprints.py::test_shipped_templates_pass_their_design_gates`, `tests/poc/test_blueprints.py::test_ips_gate_fails_when_a_bypass_path_exists` |
-| Bypass and fail mode agreed and observed before enforcement | `tests/poc/test_blueprints.py::test_ips_enforcement_stage_checks_the_observed_bypass_test`, `tests/e2e/test_scenario4_bakeoff.py::test_a_run_outside_the_charter_creates_nothing_and_drift_stops_runs` |
+| Bypass and fail mode agreed and observed before enforcement | `tests/poc/test_blueprints.py::test_ips_enforcement_stage_checks_the_observed_bypass_test` (the only test of this behaviour; the bake-off e2e test is cited below for drift, not for bypass) |
+| Stop on a boundary crossing, a target-health breach or an evidence-collection failure (plan 10.4) | `tests/e2e/test_t33_section10_clauses.py::test_a_monitor_stops_the_run_invalidates_it_and_keeps_the_evidence` (cases `path`, `target health`, `telemetry`) |
+| Product baseline drift stops further runs | `tests/e2e/test_scenario4_bakeoff.py::test_a_run_outside_the_charter_creates_nothing_and_drift_stops_runs` |
 | Two candidates, one pinned manifest, separate ranges, one comparison | `tests/e2e/test_scenario4_bakeoff.py::test_two_candidates_are_compared_on_one_pinned_manifest`, `tests/poc/test_bakeoff.py::test_candidates_get_manifests_identical_in_every_pinned_field`, `tests/poc/test_bakeoff.py::test_comparison_refuses_non_valid_evidence` |
+| Overlapping address space, NAT and MTU are checked before a tunnel exists (plan 10.5) | `tests/e2e/test_t33_site_to_site.py::test_overlapping_address_space_is_refused_unless_a_usable_nat_covers_it`, `tests/e2e/test_t33_site_to_site.py::test_an_unusable_tunnel_mtu_is_refused_and_creates_nothing` |
 | Version pinning and signed run manifest | `tests/runs/test_manifest.py::test_manifest_pins_what_determines_the_run`, `tests/runs/test_manifest.py::test_any_field_change_breaks_the_signature` |
 | Reproducible evidence package | `tests/cli/test_cli.py::test_scenario_run_is_reproducible` |
 | Closeout order: vendor access, evidence, restore, secrets and licences, release | `tests/poc/test_closeout.py::test_nothing_proceeds_before_vendor_access_is_revoked`, `tests/poc/test_closeout.py::test_the_range_is_never_released_with_an_open_item` |
@@ -106,19 +112,42 @@ because the API composition does not yet register the access adapter or a route-
 | Role-appropriate routes, no default route, one jump host per trainee | `tests/e2e/test_scenario2_access.py::test_grants_carry_only_assigned_routes_and_isolate_users`, `tests/access/test_grants.py::test_trainee_grant_has_only_assigned_routes` |
 | Management, default, broad and foreign routes are refused and audited | `tests/e2e/test_scenario2_access.py::test_requests_outside_the_allowlist_are_refused_and_audited`, `tests/access/test_grants.py::test_management_target_is_never_granted` |
 | Expiring access: sweep, session end, no config after expiry | `tests/e2e/test_scenario2_access.py::test_login_needs_mfa_and_ends_with_the_grant_lifetime`, `tests/access/test_grants.py::test_grant_never_outlives_the_reservation_window` |
-| Emergency disconnect and quarantine keep the evidence | `tests/e2e/test_scenario2_access.py::test_emergency_disconnect_quarantines_without_deleting_evidence`, `tests/access/test_emergency.py::test_emergency_disconnect_revokes_all_and_quarantines` |
+| Emergency disconnect and quarantine keep the evidence, over the served API (RBAC-gated, tenant-scoped, idempotent, audited) | `tests/e2e/test_t33_section10_clauses.py::test_the_emergency_route_disconnects_users_and_quarantines_the_served_lab`, `tests/api/test_t33_emergency.py::test_an_operator_cuts_every_session_and_grant_and_quarantines`, `tests/api/test_t33_emergency.py::test_the_route_only_cuts_access_and_touches_nothing_else`, `tests/api/test_t33_emergency.py::test_a_foreign_and_a_missing_reservation_are_the_same_404`, `tests/api/test_t33_emergency.py::test_repeating_it_is_a_no_op_with_or_without_a_key`, `tests/e2e/test_scenario2_access.py::test_emergency_disconnect_quarantines_without_deleting_evidence`, `tests/access/test_emergency.py::test_emergency_disconnect_revokes_all_and_quarantines` |
+| Source-address validation on every grant (plan 10.2) | `tests/e2e/test_t33_section10_clauses.py::test_every_grant_is_pinned_to_its_own_source_address` |
+| Bandwidth limits recorded, written into the gateway peer and capped (plan 10.2) | `tests/e2e/test_t33_section10_clauses.py::test_bandwidth_limits_are_recorded_enforced_in_the_gateway_peer_and_capped` |
+| Grantees recorded at reservation creation are charged to the quota and may name only grantable nodes | `tests/api/test_t32_access_grants.py::test_access_grants_on_create_count_against_the_access_grant_quota`, `tests/api/test_t32_access_grants.py::test_a_grantee_cannot_name_a_node_an_access_scope_cannot_grant` |
 | Access revoked before addresses are released | `tests/e2e/test_scenario2_access.py::test_teardown_revokes_access_before_releasing_addresses`, `tests/workflow/test_access_revocation_order.py::test_teardown_revokes_grants_and_tunnels_before_any_removal` |
 | A lab that failed to provision stays inaccessible | `tests/e2e/test_scenario2_access.py::test_a_range_that_failed_provisioning_stays_inaccessible` |
 | Cross-tenant isolation at the API | `tests/api/test_authorization.py::test_cross_tenant_probes_are_audited_without_leaking` |
 
 **Needs real infrastructure:** a real WireGuard or OpenVPN gateway enforcing the route and
-firewall policy (here the gateway is a recording backend and keys are `FAKE-` strings), source
-address validation on a real network, and bandwidth limits on real interfaces. A
-reservation created through the API records its cohort (`access_grants`, T32), and each
+firewall policy (here the gateway is a recording backend and keys are `FAKE-` strings). Source-address
+validation and bandwidth limits are asserted in the gateway peer configuration the platform
+renders (one `/32` accepted per peer; a Mbit/s limit line), not on a real network or interface.
+A reservation created through the API records its cohort (`access_grants`, T32), and each
 recorded trainee requests their own grant through the API
 (`tests/e2e/test_scenario2_access.py::test_trainees_recorded_at_reservation_creation_request_their_own_access_through_the_api`);
-the route and lifetime assertions still issue grants at the service level. **Known gap:**
-there is no API or CLI call for the emergency disconnect and quarantine, which exists only as a service method.
+the route and lifetime assertions still issue grants at the service level. The emergency
+disconnect and quarantine are API routes (T33). There is still no route to lift a quarantine:
+that is a service call (`AccessService.lift_quarantine`) and is covered at the service level only.
+
+## Not yet demonstrated
+
+Plan section 10 clauses that the platform does not yet demonstrate, even at mock level. This
+list is deliberately blunt; a clause leaves it only when a test above covers it.
+
+- **10.4 evidence-store failure mid-run.** "Evidence collection fails" is demonstrated as a
+  required evidence source going silent (the `telemetry` case of the monitor test above). A
+  failing artifact *store* during a run is not exercised, so what the controller does in that case
+  is unverified.
+- **10.4 product configuration drift stops the run.** Topology configuration drift is flagged
+  and the run continues with the manifest authoritative (`tests/runs/test_monitors.py`); only a
+  revoked POC baseline stops further runs. Plan 10.4 says "stop immediately" on drift; that
+  behaviour is not built.
+- **10.2 / 10.5 enforcement on a real data plane.** Bandwidth, source-address validation, MTU
+  and NAT are checked and recorded as configuration; nothing here shapes or filters a packet.
+- **10.2 lifting a quarantine over the API.** The service can; no route exposes it, so the
+  runbook's restore step depends on the platform owner.
 
 ## Pilot exit
 

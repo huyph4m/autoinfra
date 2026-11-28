@@ -9,11 +9,15 @@ from typing import Any
 
 import pytest
 
+from cyberrange.api import Settings
 from cyberrange.domain import DEFAULT_EPOCH, Role
 
 from .conftest import (
+    BIG_QUOTA,
     EVALUATOR,
     OPERATOR,
+    OTHER_TENANT,
+    TENANT,
     TRAINEE,
     TRAINER,
     Env,
@@ -106,3 +110,33 @@ def test_grants_are_part_of_the_idempotent_request(env: Env) -> None:
     )
     changed = _create(env, revision["id"], [], headers=headers)
     assert changed.status_code == 409 and changed.json()["code"] == "idempotency_conflict"
+
+
+def test_a_grantee_cannot_name_a_node_an_access_scope_cannot_grant(env: Env) -> None:
+    """Collectors, gateways and the like are never reachable by a grant; refused up front."""
+    revision = approved_revision(env.api, "trainee-sandbox")
+    for node in ("collector", "gw", "oob", "ws-1", "tgt-1"):
+        refused = _create(env, revision["id"], [{**GRANTEE, "targets": ["seg-1", node]}])
+        assert refused.status_code == 422, (node, refused.text)
+        body = refused.json()
+        assert body["code"] == "access_grant_invalid", body
+        assert body["details"]["ungrantable_targets"] == [node]
+    assert env.api.get("/reservations", TRAINER).json()["count"] == 0
+    # a jump host is grantable
+    assert _create(env, revision["id"], [{**GRANTEE, "targets": ["jump-1"]}]).status_code == 201
+
+
+def test_access_grants_on_create_count_against_the_access_grant_quota(make_env: Any) -> None:
+    """T32 review nit 2: the grantees are charged to the tenant's ``access_grants`` quota."""
+    quota = {**BIG_QUOTA, "access_grants": 1}
+    env = make_env(
+        settings=Settings(
+            identity="test_headers", tenant_quotas={TENANT: quota, OTHER_TENANT: quota}
+        )
+    )
+    revision = approved_revision(env.api, "trainee-sandbox")
+    two = [GRANTEE, {**GRANTEE, "principal": EVALUATOR.id, "role": "evaluator"}]
+    refused = _create(env, revision["id"], two)
+    assert refused.status_code == 403 and refused.json()["code"] == "quota_exceeded", refused.text
+    assert env.api.get("/reservations", TRAINER).json()["count"] == 0
+    assert _create(env, revision["id"], [GRANTEE]).status_code == 201  # exactly at the limit

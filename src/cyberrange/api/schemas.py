@@ -416,6 +416,39 @@ class AccessGrantList(View):
     count: int
 
 
+class EmergencyDisconnectRequest(StrictRequest):
+    reason: str = Field(min_length=1, max_length=500)
+    quarantine: bool = Field(
+        default=True,
+        description=(
+            "Also quarantine the reservation's access: no new grant or session until a "
+            "change-controlled lift. Set false only to cut the current grants."
+        ),
+    )
+
+
+class QuarantineView(View):
+    reservation_id: str
+    quarantined_at: datetime
+    actor: str
+    reason: str
+
+
+class QuarantineState(View):
+    reservation_id: str
+    quarantined: bool
+    quarantine: QuarantineView | None
+
+
+class EmergencyDisconnectView(View):
+    reservation_id: str
+    revoked_grants: list[str]
+    ended_sessions: list[str]
+    quarantined: bool
+    quarantine: QuarantineView | None
+    active_grants: int = Field(description="Grants still active after the call: always 0.")
+
+
 class RenderedConfigView(View):
     grant_id: str
     protocol: str

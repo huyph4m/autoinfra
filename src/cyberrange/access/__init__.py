@@ -76,7 +76,7 @@ from cyberrange.access.models import (
 )
 from cyberrange.access.revoker import ReservationAccessRevoker
 from cyberrange.access.route_policy import AccessPolicy, RouteViolation
-from cyberrange.access.scope import build_scope
+from cyberrange.access.scope import build_scope, grantable_nodes
 from cyberrange.access.service import AccessService
 from cyberrange.access.store import AccessStore, InMemoryAccessStore, SqliteAccessStore
 from cyberrange.access.tunnel_models import (
@@ -148,6 +148,7 @@ __all__ = [
     "access_manifest",
     "build_scope",
     "default_backends",
+    "grantable_nodes",
     "rules_for",
     "validate_route_matrix",
 ]

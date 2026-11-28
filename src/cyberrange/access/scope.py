@@ -18,6 +18,17 @@ _ASSIGNABLE_TYPES = frozenset({NodeType.JUMP_HOST, NodeType.NETWORK})
 _ASSIGNABLE_PLANES = frozenset({Plane.LAB_DATA, Plane.ACCESS})
 
 
+def grantable_nodes(topology: Topology) -> frozenset[str]:
+    """IDs of the nodes an access grant may name: jump hosts and lab segments on a lab-data or
+    access plane. Collectors, sensors, gateways, targets and management or evidence nodes are
+    not grantable. (A node also needs an allocated prefix to become a route target.)"""
+    return frozenset(
+        n.id
+        for n in topology.nodes
+        if n.type in _ASSIGNABLE_TYPES and n.plane in _ASSIGNABLE_PLANES
+    )
+
+
 def build_scope(
     reservation: Reservation,
     topology: Topology,
@@ -30,8 +41,9 @@ def build_scope(
 ) -> ReservationAccessScope:
     """Targets are every assignable node of ``topology`` with the prefixes allocated to it."""
     targets: dict[str, tuple[TargetRoute, ...]] = {}
+    grantable = grantable_nodes(topology)
     for node in topology.nodes:
-        if node.type not in _ASSIGNABLE_TYPES or node.plane not in _ASSIGNABLE_PLANES:
+        if node.id not in grantable:
             continue
         prefixes: set[str] = set()
         for port in node.ports:

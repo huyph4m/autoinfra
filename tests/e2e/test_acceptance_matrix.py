@@ -76,3 +76,26 @@ def test_cited_test_functions_are_collected_by_pytest_when_they_are_tests() -> N
         if name.startswith("test_"):
             source = (ROOT / path).read_text(encoding="utf-8")
             assert re.search(rf"^(?:async\s+)?def {re.escape(name)}\(", source, re.M), (path, name)
+
+
+def test_the_bypass_row_cites_only_a_test_that_exercises_bypass() -> None:
+    """T18 review finding 6: the row once cited the bake-off drift test for bypass behaviour
+    that test never exercises."""
+    row = next(
+        line
+        for line in DOC.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| Bypass and fail mode")
+    )
+    cited = {name for _, name in REFERENCE.findall(row)}
+    assert cited == {"test_ips_enforcement_stage_checks_the_observed_bypass_test"}
+
+
+def test_the_page_lists_what_is_not_yet_demonstrated() -> None:
+    """Clauses the platform cannot yet demonstrate are named, not left out (T33)."""
+    text = DOC.read_text(encoding="utf-8")
+    match = re.search(r"^## Not yet demonstrated$(.*?)(?=^## |\Z)", text, re.S | re.M)
+    assert match, "no 'Not yet demonstrated' section"
+    body = match.group(1)
+    for clause in ("evidence-store failure", "configuration drift", "quarantine"):
+        assert clause in body, clause
+    assert not REFERENCE.search(body), "a clause with a passing test does not belong here"

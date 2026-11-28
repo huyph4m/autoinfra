@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
+from cyberrange.access import grantable_nodes
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import Gate, GateDep, IdempotencyKeyDep, run_idempotent
@@ -44,9 +45,11 @@ def _full_view(g: Gate, record: Any) -> m.ReservationView:
 
 def _grantee_specs(body: m.ReservationCreateRequest, topology: Any) -> tuple[AccessGrantSpec, ...]:
     """The requested grantees as domain specs, refused (422) before anything is reserved when
-    one names a node the revision does not have or a principal appears twice. The compiler
-    checks the same again."""
+    one names a node the revision does not have, a node an access scope cannot grant (a
+    collector, sensor, gateway...: only jump hosts and lab segments), or a principal appears
+    twice. The compiler checks the node IDs again."""
     nodes = {n.id for n in topology.nodes}
+    grantable = grantable_nodes(topology)
     seen: set[str] = set()
     specs: list[AccessGrantSpec] = []
     for grantee in body.access_grants:
@@ -56,6 +59,13 @@ def _grantee_specs(body: m.ReservationCreateRequest, topology: Any) -> tuple[Acc
                 f"access grant for {grantee.principal} names nodes the topology does not have",
                 code="access_grant_invalid",
                 details={"principal": grantee.principal, "unknown_targets": unknown},
+            )
+        ungrantable = sorted(set(grantee.targets) - grantable)
+        if ungrantable:
+            raise DomainValidationError(
+                f"access grant for {grantee.principal} names nodes an access grant cannot reach",
+                code="access_grant_invalid",
+                details={"principal": grantee.principal, "ungrantable_targets": ungrantable},
             )
         if grantee.principal in seen:
             raise DomainValidationError(

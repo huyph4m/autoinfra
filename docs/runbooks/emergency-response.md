@@ -44,11 +44,29 @@ A site-to-site POC tunnel is withdrawn by the POC owner or a named stop authorit
 matrix: routes are withdrawn before credentials are revoked, and if withdrawal fails the
 firewall stays in place and the teardown record says so.
 
-**Known gap.** The service has an emergency disconnect that revokes every grant of a
-reservation and quarantines it (no new grant or login until lifted), and a tunnel suspend and
-stop, but neither is exposed as an API route or a CLI command yet. Until they are, revoke the
-grants one by one as above and stop the run. If you cannot revoke fast enough, cancel the
-reservation:
+**Emergency disconnect.** Faster than one grant at a time: one call ends every session, revokes
+every grant of the reservation and quarantines it (no new grant or login until the quarantine is
+lifted). It needs the access-revoke permission on the reservation (stop authorities, and the
+trainer who owns it), it works on an expired or cancelled reservation too, and it touches
+nothing but access: addresses are not released, the range is not torn down, evidence and the
+audit trail are untouched. Repeating it is a no-op, so run it again if you are unsure it landed.
+
+```bash
+curl -sS -X POST "$API/reservations/$RESERVATION_ID/emergency-disconnect" -H "$AUTH" -H "Content-Type: application/json" -d '{"reason": "suspected boundary violation"}'
+```
+
+The answer lists the grants revoked and sessions ended and the quarantine record (who, when, why).
+If it is `502 credential_revocation_failed`, access is already cut and quarantined but a
+credential could not be revoked: repeat the call until it succeeds. To cut the grants but not
+quarantine (rare), send `"quarantine": false`. Check the state at any time:
+
+```bash
+curl -sS "$API/reservations/$RESERVATION_ID/quarantine" -H "$AUTH"
+```
+
+There is no route to lift a quarantine yet. It is lifted through the service by the platform owner after
+step 7's change-control sign-off; until then the reservation takes no new grants. If the
+quarantine is not enough, cancel the reservation:
 
 ```bash
 curl -sS -X POST "$API/reservations/$RESERVATION_ID/cancel" -H "$AUTH"
@@ -56,7 +74,7 @@ curl -sS -X POST "$API/reservations/$RESERVATION_ID/cancel" -H "$AUTH"
 
 ## 3. Isolate
 
-There is no "quarantine this range" command today (see the known gap above). If the concern is
+Quarantining the reservation's access is step 2's emergency disconnect. If the concern is
 a path that should not exist, cut access (step 2), and do not provision, reset or extend
 anything on the range until step 5. For a POC, revoke the vendor's access (step 2 of the closeout
 runbook, `revoke-vendor-access`) and revoke the product baseline so no further negative stimulus

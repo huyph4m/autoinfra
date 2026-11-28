@@ -258,3 +258,19 @@ def test_a_made_up_route_would_be_caught() -> None:
     routes = openapi_routes()
     assert not any(m == "POST" and p.match("/ranges/ID/explode") for (m, p) in routes)
     assert any(m == "POST" and p.match("/ranges/ID/teardown") for (m, p) in routes)
+
+
+def test_the_emergency_runbook_uses_the_emergency_routes_and_has_no_manual_workaround() -> None:
+    """T33: the runbook calls the served disconnect and quarantine routes instead of
+    revoking grants one by one, and its 'known gap' paragraph is gone."""
+    text = (RUNBOOKS / "emergency-response.md").read_text(encoding="utf-8")
+    assert "known gap" not in text.lower()
+    assert "revoke the grants one by one" not in text
+    calls = {
+        (m, re.sub(r"\$\{?\w+\}?", "{id}", p))
+        for m, p, _ in (
+            curl_target(s.line) for s in snippets("curl") if s.file == "emergency-response.md"
+        )
+    }
+    assert ("POST", "/reservations/{id}/emergency-disconnect") in calls
+    assert ("GET", "/reservations/{id}/quarantine") in calls

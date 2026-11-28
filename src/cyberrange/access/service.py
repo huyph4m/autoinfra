@@ -534,13 +534,16 @@ class AccessService:
         actor: str,
         reason: str,
         quarantine: bool = True,
+        tenant: str | None = None,
     ) -> EmergencyDisconnectResult:
         """Quarantine, then disconnect and revoke everything of the reservation. Evidence,
-        compute and audit are not touched. Repeating it is a no-op."""
+        compute and audit are not touched. Repeating it is a no-op. ``tenant`` stamps the
+        quarantine record and audit event of a reservation that has no grants yet (a stored
+        grant's own tenant wins)."""
         actor, reason = check_actor(actor), check_reason(reason)
         with self._lock:
             grants = self._store.grants_for(reservation_id)
-            tenant = grants[0].tenant if grants else None
+            tenant = grants[0].tenant if grants else tenant
             record = self._store.get_quarantine(reservation_id)
             if quarantine and (record is None or not record.active):
                 record = QuarantineRecord(
