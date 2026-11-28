@@ -131,6 +131,11 @@ ROUTES: tuple[Route, ...] = (
         lambda w: {"reason": "test"},
     ),
     Route("GET", "/reservations/{sandbox}/quarantine"),
+    Route(
+        "POST",
+        "/reservations/{sandbox}/quarantine/lift",
+        lambda w: {"reason": "test"},
+    ),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})

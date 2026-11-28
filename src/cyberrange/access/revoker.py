@@ -61,12 +61,16 @@ class ReservationAccessRevoker:
         return incomplete
 
     def emergency_stop(
-        self, reservation_id: str, *, correlation_id: str, actor: str, reason: str
+        self, reservation_id: str, *, correlation_id: str, actor: str, reason: str, tenant: str
     ) -> tuple[TeardownRecord, ...]:
         """Quarantine and disconnect users, then tear every tunnel down. Returns the teardown
         records (kept, including incomplete ones); raises if a path remains."""
         self._access.emergency_disconnect(
-            reservation_id, correlation_id=correlation_id, actor=actor, reason=reason
+            reservation_id,
+            correlation_id=correlation_id,
+            actor=actor,
+            reason=reason,
+            tenant=tenant,
         )
         if self._s2s is None:
             return ()

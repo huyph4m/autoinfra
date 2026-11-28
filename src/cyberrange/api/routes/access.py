@@ -19,6 +19,12 @@
   but* cut access (no address is released, nothing is torn down, evidence and audit are
   untouched), and is idempotent: a repeat is a no-op that reports the same state. If a
   credential cannot be revoked the call fails (502, retry) after access is already cut.
+* Lifting a quarantine (``POST /reservations/{id}/quarantine/lift``) is a separate action,
+  ``access.quarantine.lift``, held by tenant admin and security approver only: not by
+  ``access.revoke`` and never by the reservation's member trainer, so the party whose lab
+  was contained cannot undo it. It needs a reason, is audited, is tenant-scoped (a foreign
+  reservation is the same 404 as a missing one) and idempotent (lifting a reservation that
+  is not quarantined changes nothing). It restores no grant: access is requested again.
 * The rendered client config is returned to the grant's owner only. Key material is never
   present, only ``secret://`` references inside the service's own records.
 """
@@ -26,6 +32,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
+from pydantic import Field
 
 from cyberrange.access import CredentialRevocationFailed, QuarantineRecord
 from cyberrange.api import lookups
@@ -293,6 +300,57 @@ def emergency_disconnect(
             ended_sessions=list(result.ended_sessions),
             quarantined=quarantine is not None,
             quarantine=None if quarantine is None else _quarantine_view(quarantine),
+            active_grants=len(g.s.access.active_grants(record.id)),
+        )
+
+    return run_idempotent(g.s, g.principal, request, key, body, 200, work)
+
+
+class QuarantineLiftRequest(m.StrictRequest):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class QuarantineLiftView(m.View):
+    reservation_id: str
+    lifted: bool = Field(description="False when the reservation was not quarantined (a no-op).")
+    quarantined: bool = Field(description="Always false after the call.")
+    active_grants: int = Field(
+        description="Grants active after the call. A lift restores none: request access again."
+    )
+
+
+@router.post(
+    "/reservations/{reservation_id}/quarantine/lift",
+    response_model=QuarantineLiftView,
+    summary="Lift a quarantine (tenant admin or security approver; restores no grant)",
+)
+def lift_quarantine(
+    reservation_id: str,
+    body: QuarantineLiftRequest,
+    request: Request,
+    g: GateDep,
+    key: IdempotencyKeyDep,
+):
+    record = lookups.reservation(g, reservation_id)
+    g.require(
+        Action.ACCESS_QUARANTINE_LIFT,
+        resource_type="reservation",
+        resource_id=record.id,
+        reservation=record,
+    )
+
+    def work() -> QuarantineLiftView:
+        lifted = True
+        try:
+            g.s.access.lift_quarantine(record.id, actor=g.principal.id, reason=body.reason)
+        except ConflictError as exc:
+            if exc.code != "not_quarantined":
+                raise
+            lifted = False  # nothing was quarantined (or a concurrent lift won): a no-op
+        return QuarantineLiftView(
+            reservation_id=record.id,
+            lifted=lifted,
+            quarantined=g.s.access.quarantine_of(record.id) is not None,
             active_grants=len(g.s.access.active_grants(record.id)),
         )
 

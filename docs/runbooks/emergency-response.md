@@ -64,9 +64,8 @@ quarantine (rare), send `"quarantine": false`. Check the state at any time:
 curl -sS "$API/reservations/$RESERVATION_ID/quarantine" -H "$AUTH"
 ```
 
-There is no route to lift a quarantine yet. It is lifted through the service by the platform owner after
-step 7's change-control sign-off; until then the reservation takes no new grants. If the
-quarantine is not enough, cancel the reservation:
+A quarantine is lifted only in step 7, under change control; until then the reservation takes
+no new grants. If the quarantine is not enough, cancel the reservation:
 
 ```bash
 curl -sS -X POST "$API/reservations/$RESERVATION_ID/cancel" -H "$AUTH"
@@ -131,7 +130,17 @@ and what you do not yet know. Manual; nothing in the platform sends notification
 ## 7. Restore only under change control
 
 Do not reset, re-provision or re-run until someone with change authority has signed off on the
-cause. Then:
+cause. Then lift the quarantine, if there is one. Lifting is a separate permission
+(`access.quarantine.lift`), held by the tenant admin and the security approver only. The trainer
+who owns the lab and the operator who stopped it cannot lift it, so the party that was contained
+(or triggered the stop) never undoes it alone. It needs a reason, is audited, and is a no-op on a
+reservation that is not quarantined. It restores no grant: every user requests access again.
+
+```bash
+curl -sS -X POST "$API/reservations/$RESERVATION_ID/quarantine/lift" -H "$AUTH" -H "Content-Type: application/json" -d '{"reason": "cause fixed, change CHG-123 signed off"}'
+```
+
+Then:
 
 ```bash
 curl -sS -X POST "$API/ranges/$RANGE_ID/reset" -H "$AUTH"

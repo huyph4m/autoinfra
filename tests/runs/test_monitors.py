@@ -245,25 +245,51 @@ def test_unrecovered_clock_drift_stops_and_invalidates(world: World) -> None:
 # --- configuration drift ------------------------------------------------------------------
 
 
-def test_config_drift_is_flagged_and_the_manifest_stays_authoritative(world: World) -> None:
+def test_config_drift_stops_the_run_immediately_and_invalidates_it(world: World) -> None:
+    """Plan 10.4: product configuration drift is a stop-immediately trigger. Evidence is
+    kept; the run is never valid and the stimulus does not run to completion."""
     world.probe.config_drift("sha256:" + "a" * 64, at(world, 120))
     record = world.run(CASE)
 
     (event,) = record.monitor_events
     assert event.kind is MonitorKind.CONFIG_DRIFT
-    assert event.behaviour is Behaviour.FLAG_DRIFT
+    assert event.behaviour is Behaviour.STOP_INVALIDATE
     assert event.subjects == ("topology",)
-    assert record.end_condition is EndCondition.DEGRADED
+    assert event.phase is RunPhase.STIMULUS
+    assert record.end_condition is EndCondition.INVALID
     seq = states(record)
-    assert seq[seq.index("degraded") + 1] == "executing"  # flagged, the run continues
+    assert "invalid" in seq and seq[-2:] == ["cleaning", "closed"]
+    assert "executing" not in seq[seq.index("invalid") :]  # not resumed
     assert "config_drift" in record.result.flags
-    # the stimulus ran to completion against the pinned manifest
-    assert record.stop is None
-    assert phase_validity(world, record)["stimulus"] == "valid"
+    assert record.result.validity is EvidenceValidity.INVALID
+    # engines were halted with their results retained; later phases never ran
+    halted = [a for a in world.artifacts.list(TENANT, run_id=record.id) if "stop_receipt" in a.name]
+    assert halted
+    validity = phase_validity(world, record)
+    assert validity["stimulus"] == "invalid"
+    assert validity["recovery"] == validity["cooldown"] == "failed"
+    assert scored_phases(world, record) == ["health_check", "baseline"]
     assert_cleaned_up_and_evidence_retained(world, record)
 
 
-def test_out_of_band_profile_change_is_detected_as_drift(world: World) -> None:
+def test_drift_that_clears_before_the_next_sample_still_stopped_the_run(world: World) -> None:
+    world.probe.config_drift("sha256:" + "a" * 64, at(world, 120), at(world, 125))
+    record = world.run(CASE)
+    assert record.end_condition is EndCondition.INVALID
+    assert record.result.validity is EvidenceValidity.INVALID
+
+
+def test_drift_with_a_coincident_stop_trigger_records_both(world: World) -> None:
+    world.probe.config_drift("sha256:" + "a" * 64, at(world, 120))
+    world.probe.target_outage("sink", at(world, 120))
+    record = world.run(CASE)
+    kinds = {e.kind for e in record.monitor_events}
+    assert kinds == {MonitorKind.TARGET_HEALTH, MonitorKind.CONFIG_DRIFT}
+    assert record.end_condition is EndCondition.INVALID
+    assert "config_drift" in record.result.flags
+
+
+def test_out_of_band_profile_change_is_detected_as_drift_and_stops_the_run(world: World) -> None:
     def hook(run_id, phase, elapsed):
         if phase is RunPhase.STIMULUS and elapsed == 20:
             (engine,) = world.site.trex.provider_inventory("res_000001")
@@ -276,8 +302,11 @@ def test_out_of_band_profile_change_is_detected_as_drift(world: World) -> None:
     record = world.run(CASE)
     (event,) = record.monitor_events
     assert event.kind is MonitorKind.CONFIG_DRIFT
+    assert event.behaviour is Behaviour.STOP_INVALIDATE
     assert event.subjects == ("profile:req_baseline_http",)
-    assert record.end_condition is EndCondition.DEGRADED
+    assert record.end_condition is EndCondition.INVALID
+    assert record.result.validity is EvidenceValidity.INVALID
+    assert_cleaned_up_and_evidence_retained(world, record)
 
 
 def test_mid_run_reconfigure_is_refused_by_the_engine(world: World) -> None:

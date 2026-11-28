@@ -69,6 +69,7 @@ from cyberrange.domain import (
     IdempotencyConflictError,
     IdFactory,
     IdPrefix,
+    NotFoundError,
     VpnProtocol,
     canonical_hash,
 )
@@ -534,16 +535,18 @@ class AccessService:
         actor: str,
         reason: str,
         quarantine: bool = True,
-        tenant: str | None = None,
+        tenant: str,
     ) -> EmergencyDisconnectResult:
         """Quarantine, then disconnect and revoke everything of the reservation. Evidence,
-        compute and audit are not touched. Repeating it is a no-op. ``tenant`` stamps the
-        quarantine record and audit event of a reservation that has no grants yet (a stored
-        grant's own tenant wins)."""
+        compute and audit are not touched. Repeating it is a no-op. ``tenant`` is required
+        (T34): it stamps the quarantine record and audit event, and a reservation that already
+        has grants must belong to it, otherwise the call is refused as not found (fail
+        closed: a cross-tenant call neither quarantines nor revokes anything)."""
         actor, reason = check_actor(actor), check_reason(reason)
         with self._lock:
             grants = self._store.grants_for(reservation_id)
-            tenant = grants[0].tenant if grants else tenant
+            if grants and any(g.tenant != tenant for g in grants):
+                raise NotFoundError("reservation not found", code="reservation_not_found")
             record = self._store.get_quarantine(reservation_id)
             if quarantine and (record is None or not record.active):
                 record = QuarantineRecord(
