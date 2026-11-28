@@ -11,6 +11,14 @@ class PocError(CyberRangeError):
     default_code = "poc_error"
 
 
+class PocGuardUnavailableError(CyberRangeError):
+    """The POC guard could not tell whether a reservation is charter-bound (its stores could
+    not be read). Every caller is refused (fail closed); it is never read as "not bound". The
+    underlying error is chained but not echoed."""
+
+    default_code = "poc_guard_unavailable"
+
+
 class CharterNotFoundError(NotFoundError):
     """No charter with that ID is visible to the caller (never reveals other tenants')."""
 

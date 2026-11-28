@@ -1,10 +1,11 @@
 """Scenario 2 (plan 10.2): remote trainee and trainer access, isolation and expiry.
 
 The range is provisioned and closed through the HTTP API. Grants are issued at the
-*service* level (``AccessService.issue_grant`` over a scope that names the cohort): the API
-route only issues the caller's own grant, and an API-created reservation cannot yet record
-the other grantees (T31 adds that at the compiler level). That gap is noted here rather than
-worked around in the API.
+*service* level (``AccessService.issue_grant`` over a scope that names the cohort) for the
+route, isolation and lifetime assertions. The API path is covered too: a reservation created
+through the API records its grantees (``access_grants``, T32) and each recorded trainee then
+requests their own grant through the API (``test_trainees_recorded_at_reservation_creation_...``);
+a trainee the reservation did not record is refused (fail closed).
 
 Asserted from the scenario's "Safeguards" paragraph: route allowlists, no default or
 management or foreign-tenant route, per-user isolation, MFA, short credential lifetime,
@@ -38,6 +39,7 @@ from cyberrange.domain import (
 )
 
 from .harness import (
+    OPERATOR,
     TRAINEE,
     TRAINER,
     Who,
@@ -47,6 +49,7 @@ from .harness import (
     held_reservation,
     provision,
     teardown,
+    window,
     world,
 )
 
@@ -303,9 +306,9 @@ def test_a_range_that_failed_provisioning_stays_inaccessible(
         assert_clean_world(w)
 
 
-def test_trainees_cannot_request_their_own_access_through_the_api_yet(tmp_path: Path) -> None:
-    """Documents the T31 gap: the API only lets reservation members request access, and an
-    API-created reservation has no grantee list, so the trainee is refused (fail closed)."""
+def test_a_trainee_the_reservation_did_not_record_is_refused(tmp_path: Path) -> None:
+    """The API only lets reservation members request access; this reservation recorded no
+    grantee, so the trainee is refused (fail closed)."""
     with world(tmp_path) as w:
         lab = open_lab(w)
         denied = w.api.post(
@@ -316,4 +319,55 @@ def test_trainees_cannot_request_their_own_access_through_the_api_yet(tmp_path: 
         assert denied.status_code == 403
         assert w.services.access.grants(lab.reservation_id) == ()
         assert teardown(w, lab.range_id)["result"]["state"] == "archived"
+        assert_clean_world(w)
+
+
+def test_trainees_recorded_at_reservation_creation_request_their_own_access_through_the_api(
+    tmp_path: Path,
+) -> None:
+    """T32: ``access_grants`` on reservation creation records the cohort, and each recorded
+    trainee then gets exactly their recorded grant through the API (and nothing wider)."""
+    with world(tmp_path) as w:
+        revision = approved_revision(w, "trainee-sandbox")
+        created = w.api.post(
+            "/reservations",
+            TRAINER,
+            {
+                "revision_id": revision["id"],
+                "window": window(days=1),
+                "access_grants": [
+                    {
+                        "principal": "trainee-1",
+                        "role": "trainee",
+                        "protocol": "wireguard",
+                        "targets": ["jump-1"],
+                    },
+                    {
+                        "principal": "trainee-2",
+                        "role": "trainee",
+                        "protocol": "wireguard",
+                        "targets": ["jump-2"],
+                    },
+                ],
+            },
+        )
+        assert created.status_code == 201, created.text
+        rid = created.json()["id"]
+        assert w.api.post(f"/reservations/{rid}/approve", OPERATOR).status_code == 200
+        job = provision(w, rid)
+        assert job["result"]["state"] == "active", job
+        w.clock.set(DEFAULT_EPOCH + timedelta(days=1))
+
+        path = f"/reservations/{rid}/access-grants"
+        mine = w.api.post(path, TRAINEE, {"protocol": "wireguard", "targets": ["jump-1"]})
+        assert mine.status_code == 201, mine.text
+        assert mine.json()["identity"] == "trainee-1" and mine.json()["targets"] == ["jump-1"]
+        # a trainee cannot reach the other trainee's jump host, nor can an unrecorded user
+        wider = w.api.post(path, TRAINEE, {"protocol": "wireguard", "targets": ["jump-2"]})
+        assert wider.status_code == 403 and wider.json()["code"] == "grant_not_requested"
+        stranger = Who("trainee-9", (Role.TRAINEE,))
+        refused = w.api.post(path, stranger, {"protocol": "wireguard", "targets": ["jump-1"]})
+        assert refused.status_code == 403
+        assert [g.identity for g in w.services.access.grants(rid)] == ["trainee-1"]
+        assert teardown(w, job["result"]["range_id"])["result"]["state"] == "archived"
         assert_clean_world(w)

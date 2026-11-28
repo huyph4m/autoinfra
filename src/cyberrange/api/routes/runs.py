@@ -127,7 +127,7 @@ def create_run(body: m.RunCreateRequest, request: Request, g: GateDep, key: Idem
         Action.RUN_CREATE,
         resource_type="run",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     if plan_reservation != ctx.reservation.id:
         raise ConflictError(
@@ -179,7 +179,7 @@ def list_runs(g: GateDep) -> m.RunList:
             Action.RUN_VIEW,
             resource_type="run",
             resource_id=record.id,
-            reservation=reservation.reservation,
+            reservation=reservation,
         ):
             items.append(render_run(g, record))
     return m.RunList(items=items, count=len(items))
@@ -192,7 +192,7 @@ def get_run(run_id: str, g: GateDep) -> m.RunView:
         Action.RUN_VIEW,
         resource_type="run",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     return render_run(g, ctx.record)
 
@@ -242,7 +242,7 @@ def start_run(run_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep)
         Action.RUN_START,
         resource_type="run",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     g.refuse_charter_bound(ctx.reservation.id)
     if ctx.record.state is RunState.DRAFT:
@@ -296,7 +296,7 @@ def stop_run(
         Action.RUN_EMERGENCY_STOP,
         resource_type="run",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
 
     def work() -> m.RunView:
@@ -322,7 +322,7 @@ def run_timeline(run_id: str, g: GateDep) -> m.TimelineView:
         Action.RUN_VIEW,
         resource_type="run",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     record = ctx.record
     return m.TimelineView(

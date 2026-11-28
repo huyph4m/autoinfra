@@ -10,6 +10,7 @@ from cyberrange.domain.common.errors import (
     InvalidTransitionError,
     InvariantViolationError,
     NotFoundError,
+    PocSessionRequiredError,
     PolicyDeniedError,
     UnauthenticatedError,
 )
@@ -102,6 +103,7 @@ __all__ = [
     "JsonData",
     "Name",
     "NotFoundError",
+    "PocSessionRequiredError",
     "PolicyDeniedError",
     "PortName",
     "RandomIdFactory",

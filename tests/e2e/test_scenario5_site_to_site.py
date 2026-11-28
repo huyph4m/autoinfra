@@ -73,6 +73,7 @@ from cyberrange.workflow import (
     WorkflowStatus,
 )
 
+from .poc_guard_stub import AllowAllPocGuardForTests
 from .test_site_to_site import (
     BASE,
     GATEWAY,
@@ -173,6 +174,7 @@ def poc() -> Poc5:
         route_matrices=EnclaveCharter(),
     )
     lifecycle = RangeLifecycleService(
+        poc_guard=AllowAllPocGuardForTests(),
         store=wf_store,
         engine=WorkflowEngine(store=wf_store, registry=registry, clock=clock, ids=ids, audit=audit),
         registry=registry,

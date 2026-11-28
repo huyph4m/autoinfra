@@ -164,3 +164,25 @@ def test_a_recorded_member_is_not_a_reservation_member_elsewhere(env: Env) -> No
     stored = env.services.reservations.get(w.reservation_id).reservation
     assert VENDOR.id not in {g.principal for g in stored.access_grants}  # nothing stored widens
     assert api.get(f"/reservations/{w.reservation_id}", VENDOR).status_code in (403, 404)
+
+
+def test_a_vendor_who_signed_the_agreement_but_is_not_a_listed_operator_is_refused(
+    env: Env,
+) -> None:
+    """T32 item 6: the roster is the charter's explicit ``vendor.operators``, not ``agreed_by``
+    (the fixture's charter has the vendor in ``agreed_by``)."""
+    from cyberrange.poc.models import VendorAccessTerms
+
+    revision = separate_management_revision(env)
+    held, plan = prepare_reservation(env, revision)
+    enter_window(env)
+    charter_id = approved_charter(
+        env, revision, vendor=VendorAccessTerms(max_access_seconds=3600, operators=())
+    )
+    w = provision_session(env, revision, held, plan, charter_id)
+    refused = w.api.post(
+        members_path(w), SEC_APPROVER, {"principal": VENDOR.id, "targets": ["dut"]}
+    )
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "vendor_member_not_named"
+    assert w.api.get(members_path(w), OPERATOR).json()["count"] == 0

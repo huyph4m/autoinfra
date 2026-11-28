@@ -104,3 +104,63 @@ def test_revoke_all_ends_members_and_closes_recording(world) -> None:
     ended = world.vendor.members_for(reservation.id, tenant=TENANT)
     assert [m.id for m in ended] == [member.id] and not ended[0].active
     assert world.vendor.with_members(reservation).access_grants == ()
+
+
+def _open_with(world, **charter_overrides):
+    revision = runs_fixtures.approved(management_topology())
+    world.open_session(
+        IPS, charter=make_charter(IPS, topology=revision, **charter_overrides), revision=revision
+    )
+    return reservation_for()
+
+
+def test_membership_is_checked_against_the_charters_vendor_operator_list_not_agreed_by(
+    world,
+) -> None:
+    """T32 item 6: ``vendor.operators`` is the approved roster. Signing the fail-mode
+    agreement (``agreed_by``) names nobody for vendor access."""
+    from cyberrange.poc.models import VendorAccessTerms
+
+    # vendor-1 signed the agreement but is not listed as an operator: refused
+    reservation = _open_with(world, vendor=VendorAccessTerms(max_access_seconds=3600))
+    with pytest.raises(VendorAccessDeniedError) as err:
+        record(world, reservation)
+    assert err.value.code == "vendor_member_not_named"
+    assert "vendor_member_not_named" in codes(world)
+    assert world.vendor.members_for(reservation.id, tenant=TENANT) == ()
+
+
+def test_an_operator_who_did_not_sign_the_agreement_can_be_recorded(world) -> None:
+    from cyberrange.poc import DutAgreements
+    from cyberrange.poc.models import BypassTest, FailMode, VendorAccessTerms
+
+    agreements = DutAgreements(
+        fail_mode=FailMode.FAIL_CLOSED,
+        agreed_by=("poc-lead",),  # the vendor did not sign
+        bypass_test=BypassTest(
+            path="hw-bypass", induced_failure="power_loss", expected=FailMode.FAIL_CLOSED
+        ),
+    )
+    reservation = _open_with(
+        world,
+        agreements=agreements,
+        vendor=VendorAccessTerms(max_access_seconds=3600, operators=(VENDOR.id,)),
+    )
+    assert record(world, reservation).principal == VENDOR.id
+    with pytest.raises(VendorAccessDeniedError) as err:  # a signer who is not an operator
+        record(world, reservation, principal="poc-lead")
+    assert err.value.code == "vendor_member_not_named"
+
+
+def test_the_vendor_operator_list_is_part_of_the_approved_charter_content() -> None:
+    """Changing the roster changes the charter hash, so approvers approve it with the rest."""
+    from cyberrange.domain import canonical_hash
+    from cyberrange.poc.models import VendorAccessTerms
+
+    base = make_charter(IPS)
+    other = make_charter(IPS, vendor=VendorAccessTerms(max_access_seconds=3600, operators=("x",)))
+    assert canonical_hash(base.to_data()) != canonical_hash(other.to_data())
+    assert (
+        make_charter(IPS, vendor=VendorAccessTerms(max_access_seconds=3600)).vendor.operators == ()
+    )
+    assert VendorAccessTerms(operators=("b", "a", "a")).operators == ("a", "b")

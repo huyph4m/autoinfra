@@ -31,7 +31,7 @@ def guarded(tmp_path: Path) -> tuple[World, FakeGuard]:
 def test_request_and_start_are_refused_for_a_charter_bound_reservation(
     guarded: tuple[World, FakeGuard],
 ) -> None:
-    from cyberrange.runs.controller import PocSessionRequiredError
+    from cyberrange.domain import PocSessionRequiredError
 
     world, guard = guarded
     plan = world.plan(CASE)
@@ -61,7 +61,7 @@ def test_request_and_start_are_refused_for_a_charter_bound_reservation(
 def test_a_repeat_of_an_existing_idempotency_key_is_also_refused(
     guarded: tuple[World, FakeGuard],
 ) -> None:
-    from cyberrange.runs.controller import PocSessionRequiredError
+    from cyberrange.domain import PocSessionRequiredError
 
     world, guard = guarded
     plan = world.plan(CASE)
@@ -90,3 +90,55 @@ def test_emergency_stop_and_reads_are_never_blocked(guarded: tuple[World, FakeGu
     assert world.controller.get(record.id).id == record.id
     stopped = world.controller.emergency_stop(record.id, principal=OPERATOR, reason="halt")
     assert stopped.state is RunState.CLOSED
+
+
+def test_the_controller_and_lifecycle_raise_the_one_shared_domain_error():
+    """T32 item 1: one class in ``cyberrange.domain`` - not one per package."""
+    import cyberrange.runs.controller as controller
+    import cyberrange.workflow.lifecycle as lifecycle
+    from cyberrange.domain import ConflictError, PocSessionRequiredError
+
+    assert controller.PocSessionRequiredError is PocSessionRequiredError
+    assert lifecycle.PocSessionRequiredError is PocSessionRequiredError
+    assert issubclass(PocSessionRequiredError, ConflictError)
+    assert PocSessionRequiredError("x").code == "poc_session_required"
+
+
+def test_the_controller_has_no_default_guard() -> None:
+    """T32 item 4: ``poc_guard`` is a required argument; there is no allow-all default."""
+    import inspect
+
+    from cyberrange.runs import RunController
+
+    parameter = inspect.signature(RunController).parameters["poc_guard"]
+    assert parameter.default is inspect.Parameter.empty
+    with pytest.raises(TypeError, match="poc_guard"):
+        RunController()  # type: ignore[call-arg]
+
+
+class _UnreadableCharters:
+    def binding_for(self, reservation_id: str) -> object:
+        raise RuntimeError("charter store is down")
+
+
+class _UnreadableStore:
+    def fetch(self, *args: object, **kwargs: object) -> object:
+        raise RuntimeError("poc store is down")
+
+
+def test_an_unreadable_guard_store_refuses_with_a_typed_error_on_every_controller_path(
+    tmp_path: Path,
+) -> None:
+    """T32 item 6: the typed ``poc_guard_unavailable`` comes from the guard itself, so the
+    controller (request and start), not just the HTTP route helper, fails closed with it."""
+    from cyberrange.poc import PocGuardUnavailableError
+    from cyberrange.poc.session import PocReservationGuard
+
+    guard = PocReservationGuard(charters=_UnreadableCharters(), store=_UnreadableStore())  # type: ignore[arg-type]
+    world = build_world(tmp_path, poc_guard=guard)
+    plan = world.plan(CASE)
+    with pytest.raises(PocGuardUnavailableError) as requested:
+        world.controller.request_run(world.request(plan, "x"))
+    assert requested.value.code == "poc_guard_unavailable"
+    assert "store is down" not in str(requested.value)
+    assert world.controller.list_runs() == ()  # nothing was created

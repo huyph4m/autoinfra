@@ -17,8 +17,11 @@ from cyberrange.api import schemas as m
 from cyberrange.api.context import Gate, GateDep, IdempotencyKeyDep, run_idempotent
 from cyberrange.api.views import plan_summary, reservation_view
 from cyberrange.domain import (
+    AccessGrantSpec,
+    AccessKind,
     ApprovalStatus,
     ConflictError,
+    DomainValidationError,
     NotFoundError,
     RangeState,
     TimeWindow,
@@ -39,6 +42,40 @@ def _full_view(g: Gate, record: Any) -> m.ReservationView:
     return reservation_view(record, plan=plan, allocations=tuple(allocations))
 
 
+def _grantee_specs(body: m.ReservationCreateRequest, topology: Any) -> tuple[AccessGrantSpec, ...]:
+    """The requested grantees as domain specs, refused (422) before anything is reserved when
+    one names a node the revision does not have or a principal appears twice. The compiler
+    checks the same again."""
+    nodes = {n.id for n in topology.nodes}
+    seen: set[str] = set()
+    specs: list[AccessGrantSpec] = []
+    for grantee in body.access_grants:
+        unknown = sorted(set(grantee.targets) - nodes)
+        if unknown:
+            raise DomainValidationError(
+                f"access grant for {grantee.principal} names nodes the topology does not have",
+                code="access_grant_invalid",
+                details={"principal": grantee.principal, "unknown_targets": unknown},
+            )
+        if grantee.principal in seen:
+            raise DomainValidationError(
+                f"{grantee.principal} has more than one access grant",
+                code="access_grant_invalid",
+                details={"principal": grantee.principal, "reason": "duplicate"},
+            )
+        seen.add(grantee.principal)
+        specs.append(
+            AccessGrantSpec(
+                principal=grantee.principal,
+                role=grantee.role,
+                kind=AccessKind.USER_VPN,
+                protocol=grantee.protocol,
+                targets=tuple(grantee.targets),
+            )
+        )
+    return tuple(specs)
+
+
 @router.post(
     "/reservations",
     status_code=201,
@@ -56,6 +93,7 @@ def create_reservation(
         project=body.project,
     )
     window = TimeWindow.parse({"start": body.window.start, "end": body.window.end})
+    grants = _grantee_specs(body, revision.topology)
 
     def work() -> m.ReservationView:
         result = g.s.compiler.compile(
@@ -64,6 +102,7 @@ def create_reservation(
             actor=g.principal.id,
             owner=g.principal.id,
             project=body.project,
+            access_grants=grants,
         )
         g.s.api_store.put_execution_plan(result.plan)
         return reservation_view(
@@ -81,7 +120,7 @@ def list_reservations(g: GateDep) -> m.ReservationList:
             Action.RESERVATION_VIEW,
             resource_type="reservation",
             resource_id=record.id,
-            reservation=record.reservation,
+            reservation=record,
             project=record.reservation.project,
         ):
             items.append(reservation_view(record))
@@ -95,7 +134,7 @@ def get_reservation(reservation_id: str, g: GateDep) -> m.ReservationView:
         Action.RESERVATION_VIEW,
         resource_type="reservation",
         resource_id=record.id,
-        reservation=record.reservation,
+        reservation=record,
         project=record.reservation.project,
     )
     return _full_view(g, record)
@@ -112,7 +151,7 @@ def get_plan(reservation_id: str, g: GateDep) -> m.PlanSummary:
         Action.RESERVATION_VIEW,
         resource_type="reservation",
         resource_id=record.id,
-        reservation=record.reservation,
+        reservation=record,
         project=record.reservation.project,
     )
     plan = g.s.api_store.get_execution_plan(record.id)
@@ -143,7 +182,7 @@ def _admin(g: Gate, action: Action, reservation_id: str) -> Any:
         action,
         resource_type="reservation",
         resource_id=record.id,
-        reservation=record.reservation,
+        reservation=record,
         project=record.reservation.project,
     )
     return record

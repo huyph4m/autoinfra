@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from cyberrange.domain import EvidenceValidity, Role, RunState, VpnProtocol
 from cyberrange.testcases import EnforcementMode
@@ -132,10 +132,46 @@ class WindowIn(StrictRequest):
     end: datetime
 
 
+GRANTEE_ROLES: frozenset[Role] = frozenset({Role.TRAINEE, Role.TRAINER, Role.EVALUATOR})
+"""Roles a reservation may record a user-VPN grantee under (the roles the policy lets reach a
+range: ``authz.range.connect``). Vendor operators get management access through the POC
+vendor flow, never through a grant recorded at reservation time."""
+
+
+class AccessGranteeIn(StrictRequest):
+    """A requested user-VPN grantee, recorded on the reservation when it is created."""
+
+    principal: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:@-]*$")
+    role: Role
+    protocol: VpnProtocol
+    targets: list[str] = Field(
+        min_length=1,
+        max_length=64,
+        description="Node IDs of the revision the grantee may reach (never a network).",
+    )
+
+    @field_validator("role")
+    @classmethod
+    def _grantee_role(cls, role: Role) -> Role:
+        if role not in GRANTEE_ROLES:
+            raise ValueError(
+                "a grantee's role must be one of "
+                + ", ".join(sorted(r.value for r in GRANTEE_ROLES))
+            )
+        return role
+
+
 class ReservationCreateRequest(StrictRequest):
     revision_id: str = Field(description="An approved topology revision to reserve and compile.")
     window: WindowIn
     project: str | None = None
+    access_grants: list[AccessGranteeIn] = Field(
+        default_factory=list,
+        max_length=64,
+        description="Other users to grant VPN access to nodes of the revision. They are "
+        "recorded on the reservation (and counted against its access-grant quota); only they "
+        "and the owner can later request a grant. One grant per principal.",
+    )
 
 
 class ReservationRejectRequest(StrictRequest):

@@ -60,7 +60,7 @@ def _authorize(g: Gate, run_id: str, action: Action) -> RunRecord:
         action,
         resource_type="evidence",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     return ctx.record
 

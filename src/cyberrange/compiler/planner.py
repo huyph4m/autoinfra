@@ -40,6 +40,7 @@ from cyberrange.compiler.model import (
     topological_order,
 )
 from cyberrange.compiler.realize import (
+    collector_capacity,
     device_of,
     is_collector,
     is_compute,
@@ -51,6 +52,7 @@ from cyberrange.domain import (
     AdapterFamily,
     AdapterPin,
     LinkType,
+    Node,
     NodeRole,
     Plane,
     Topology,
@@ -420,6 +422,7 @@ class _Builder:
                         params={
                             "template": template,
                             **self._sizing(node),
+                            **self._collector_sizing(node),
                             **self._placement_hints(node.id),
                         },
                         summary=f"clone collector VM {node.id} from {template}",
@@ -454,6 +457,12 @@ class _Builder:
             code="revision_invalid",
             details={"node": node.id},  # type: ignore[attr-defined]
         )
+
+    @staticmethod
+    def _collector_sizing(node: Node) -> dict[str, Any]:
+        """The collector clone's size: what the reservation's demand counted for it."""
+        size = collector_capacity(node)
+        return {"cpu": size.vcpu, "memory_mb": size.memory_mb, "disk_gb": size.storage_gb}
 
     def _sizing(self, node: object) -> dict[str, Any]:
         p = node.placement  # type: ignore[attr-defined]

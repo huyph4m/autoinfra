@@ -67,6 +67,7 @@ from cyberrange.poc.errors import (
     PinMismatchError,
     PocError,
     PocGateError,
+    PocGuardUnavailableError,
     VendorAccessDeniedError,
 )
 from cyberrange.poc.models import (
@@ -165,6 +166,7 @@ __all__ = [
     "PocCharter",
     "PocError",
     "PocGateError",
+    "PocGuardUnavailableError",
     "PocProvisioner",
     "PocScope",
     "PocSession",

@@ -87,7 +87,7 @@ def charter_content(**overrides: Any) -> dict[str, Any]:
                 path="hw-bypass", induced_failure="power_loss", expected=FailMode.FAIL_CLOSED
             ),
         ),
-        "vendor": VendorAccessTerms(max_access_seconds=3600),
+        "vendor": VendorAccessTerms(max_access_seconds=3600, operators=(VENDOR.id,)),
     }
     data.update(overrides)
     body = PocCharter.parse(data).to_data()

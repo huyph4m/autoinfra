@@ -113,10 +113,12 @@ because the API composition does not yet register the access adapter or a route-
 
 **Needs real infrastructure:** a real WireGuard or OpenVPN gateway enforcing the route and
 firewall policy (here the gateway is a recording backend and keys are `FAKE-` strings), source
-address validation on a real network, and bandwidth limits on real interfaces. **Known gap:**
-an API-created reservation cannot yet record the grantees of a cohort (T31 added that at the
-compiler level; the API route is T32), so the cohort scenario issues grants at the service level; and there is no API
-or CLI call for the emergency disconnect and quarantine, which exists only as a service method.
+address validation on a real network, and bandwidth limits on real interfaces. A
+reservation created through the API records its cohort (`access_grants`, T32), and each
+recorded trainee requests their own grant through the API
+(`tests/e2e/test_scenario2_access.py::test_trainees_recorded_at_reservation_creation_request_their_own_access_through_the_api`);
+the route and lifetime assertions still issue grants at the service level. **Known gap:**
+there is no API or CLI call for the emergency disconnect and quarantine, which exists only as a service method.
 
 ## Pilot exit
 

@@ -99,6 +99,25 @@ def node_capacity(node: Node) -> Capacity:
     )
 
 
+COLLECTOR_DEFAULT_VCPU = 1
+COLLECTOR_DEFAULT_MEMORY_MB = 1024
+COLLECTOR_DEFAULT_STORAGE_GB = 10
+
+
+def collector_capacity(node: Node) -> Capacity:
+    """The compute an ESXi site spends on a collector node's VM clone (T32).
+
+    A mock collector is a pure record and costs nothing; on an ESXi site the compiler clones
+    a real VM for it. It is sized by the node's placement, with the defaults above where the
+    node leaves a dimension open, so the reservation's demand and the clone's sizing agree."""
+    p = node.placement
+    return Capacity(
+        vcpu=p.vcpu if p.vcpu is not None else COLLECTOR_DEFAULT_VCPU,
+        memory_mb=p.memory_mb if p.memory_mb is not None else COLLECTOR_DEFAULT_MEMORY_MB,
+        storage_gb=p.storage_gb if p.storage_gb is not None else COLLECTOR_DEFAULT_STORAGE_GB,
+    )
+
+
 def device_of(node: Node) -> str:
     """The site resource ID a physical node binds (``placement.device`` or the node ID)."""
     return node.placement.device or node.id

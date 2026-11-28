@@ -18,6 +18,7 @@ the real client.
 from __future__ import annotations
 
 import contextlib
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -30,7 +31,14 @@ from cyberrange.adapters.mock import MockProvider, build_mock_adapters
 from cyberrange.adapters.store import ReceiptStore
 from cyberrange.api.settings import EsxiSiteSettings, Settings
 from cyberrange.catalog import ComponentCatalog
-from cyberrange.domain import ApprovalStatus, AuditSink, Clock, DomainValidationError, IdFactory
+from cyberrange.domain import (
+    ApprovalStatus,
+    AuditSink,
+    Clock,
+    CyberRangeError,
+    DomainValidationError,
+    IdFactory,
+)
 from cyberrange.inventory import Inventory, ProviderKind, Site
 from cyberrange.providers.esxi import (
     COLLECTOR_TEMPLATE,
@@ -44,6 +52,44 @@ from cyberrange.stimulus import build_stimulus_adapters
 _Approve = Callable[[CapabilityManifest], CapabilityManifest]
 _MakeReceipts = Callable[[], ReceiptStore]
 ClientFactory = Callable[[Site, EsxiSiteSettings], VSphereClient]
+
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 30.0
+"""How long startup waits for one vCenter to answer ``connect()`` before refusing to start."""
+
+
+class VCenterConnectTimeoutError(CyberRangeError):
+    """A vCenter did not answer ``connect()`` within the startup timeout (fail closed)."""
+
+    default_code = "vcenter_connect_timeout"
+
+
+def connect_with_timeout(client: VSphereClient, site: str, timeout_seconds: float) -> None:
+    """``client.connect()`` bounded by ``timeout_seconds``.
+
+    The call runs on a daemon thread so a hung vCenter cannot also hang interpreter exit. On
+    timeout the client is told to disconnect (best effort) and startup is refused; any error
+    ``connect`` itself raises propagates unchanged."""
+    outcome: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            client.connect()
+        except BaseException as exc:  # handed to the caller below, never dropped
+            outcome.append(exc)
+
+    worker = threading.Thread(target=run, name=f"vcenter-connect-{site}", daemon=True)
+    worker.start()
+    worker.join(timeout_seconds)
+    if worker.is_alive():
+        # Nothing is connected; this only releases a half-open session.
+        with contextlib.suppress(Exception):
+            client.disconnect()
+        raise VCenterConnectTimeoutError(
+            "vCenter did not answer within the startup timeout",
+            details={"site": site, "timeout_seconds": timeout_seconds},
+        )
+    if outcome:
+        raise outcome[0]
 
 
 @dataclass(frozen=True)
@@ -161,6 +207,7 @@ def build_site(
     audit: AuditSink,
     approve: _Approve,
     receipts: _MakeReceipts,
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
 ) -> SiteInfra:
     """Build one site's adapters and backend."""
     if site.provider is ProviderKind.MOCK:
@@ -179,22 +226,22 @@ def build_site(
             backend=provider,
             compute_receipts=mock.compute.receipt_store,
         )
-    if site.provider is not ProviderKind.ESXI:
-        raise DomainValidationError(
-            "unsupported site provider",
-            code="unsupported_site_provider",
-            details={"site": site.name},
-        )
+    # ProviderKind has exactly two members (a test pins that), so this is the ESXi site.
     client = client_factory(site, setting)
-    client.connect()  # fails closed: not vCenter, no VDS, credentials unresolved
-    esxi = build_esxi_adapters(
-        client, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
-    )
-    overlay = MockProvider(site=site.name, ids=ids)
-    backend = OverlayBackend(base=client.inventory, overlay=overlay)
-    stimulus = build_stimulus_adapters(
-        backend, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
-    )
+    # Fails closed: not vCenter, no VDS, credentials unresolved, or no answer in time.
+    connect_with_timeout(client, site.name, connect_timeout_seconds)
+    try:
+        esxi = build_esxi_adapters(
+            client, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
+        )
+        overlay = MockProvider(site=site.name, ids=ids)
+        backend = OverlayBackend(base=client.inventory, overlay=overlay)
+        stimulus = build_stimulus_adapters(
+            backend, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
+        )
+    except BaseException:
+        client.disconnect()  # connected, but the site did not compose: do not leak the session
+        raise
     return SiteInfra(
         site=site.name,
         provider_kind=ProviderKind.ESXI,
@@ -220,12 +267,15 @@ class MergedReceipts:
 
 
 __all__ = [
+    "DEFAULT_CONNECT_TIMEOUT_SECONDS",
     "ClientFactory",
     "MergedReceipts",
     "RangeNodeStore",
     "SiteInfra",
+    "VCenterConnectTimeoutError",
     "approved_template_names",
     "build_site",
+    "connect_with_timeout",
     "default_client_factory",
     "load_inventory_checked",
     "screen_inventory_data",

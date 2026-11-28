@@ -154,6 +154,12 @@ authorization:
   - id: authz.poc.charter_approve
     actions: [poc.charter_approve]
     roles: [security_approver, network_approver, tenant_admin]
+  - id: authz.poc.charter_view
+    description: >-
+      Reading a charter. Roles that author, approve or audit charters; the parties a charter
+      names read it through the POC route's own named-party check, not through a role.
+    actions: [poc.charter_view]
+    roles: [trainer, range_operator, tenant_admin, security_approver, network_approver, auditor]
   - id: authz.poc.session_attest
     description: >-
       Attesting or changing what a POC session's gates rely on (baseline, observations,

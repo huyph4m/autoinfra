@@ -71,6 +71,15 @@ class IdempotencyConflictError(ConflictError):
     default_code = "idempotency_conflict"
 
 
+class PocSessionRequiredError(ConflictError):
+    """The reservation is bound to a POC charter, and this call did not come through the POC
+    services (task T29/T32). The charter, safety and design-gate checks live there, so every
+    direct caller (run controller, lifecycle, plain routes) refuses with this one error.
+    Fail closed: nothing is created."""
+
+    default_code = "poc_session_required"
+
+
 class PolicyDeniedError(CyberRangeError):
     """Policy denied the action. Never carries an override path."""
 

@@ -6,10 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from cyberrange.domain import AuditOutcome, RunState
+from cyberrange.domain import AuditOutcome, PocSessionRequiredError, RunState
 from cyberrange.runs import RunRequest
-from cyberrange.runs.controller import PocSessionRequiredError as RunGuardError
-from cyberrange.workflow.lifecycle import PocSessionRequiredError as LifecycleGuardError
 
 from .conftest import OPERATOR, TRAINER, Env, approve_run, approved_revision, reservation, resolve
 from .poc_world import (
@@ -81,13 +79,13 @@ def test_the_plain_routes_refuse_a_charter_bound_reservation(bound: PocApiWorld)
 
 def test_the_controller_refuses_direct_calls_for_a_bound_reservation(bound: PocApiWorld) -> None:
     controller = bound.services.controller
-    with pytest.raises(RunGuardError) as raised:
+    with pytest.raises(PocSessionRequiredError) as raised:
         controller.request_run(direct_request(bound))
     assert raised.value.code == "poc_session_required"
     assert controller.list_runs() == ()  # nothing was created
 
     run = approve_run(bound.api, request_run(bound).json())
-    with pytest.raises(RunGuardError):
+    with pytest.raises(PocSessionRequiredError):
         controller.start(run["id"], actor="someone")
     assert controller.get(run["id"]).state is RunState.APPROVED
     denied = [
@@ -113,7 +111,7 @@ def test_the_lifecycle_refuses_a_direct_provision_of_a_bound_reservation(env: En
         actor=_trainer_principal(),
         correlation_id=plan.correlation_id,
     )
-    with pytest.raises(LifecycleGuardError) as raised:
+    with pytest.raises(PocSessionRequiredError) as raised:
         env.services.lifecycle.provision(plan, actor="operator-1")
     assert raised.value.code == "poc_session_required"
     assert env.api.get("/ranges", OPERATOR).json()["count"] == 0
