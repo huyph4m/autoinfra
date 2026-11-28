@@ -214,3 +214,41 @@ def test_package_is_produced_for_a_failed_run(tmp_path: Path) -> None:
     package = builder.export_dir(tmp_path / "pkg")
     assert package.manifest.overall_validity.value in {"failed", "invalid", "partial"}
     assert verify_package_dir(tmp_path / "pkg").ok
+
+
+def test_truncated_zip_reports_not_ok_instead_of_raising(tmp_path: Path) -> None:
+    _builder().export_zip(tmp_path / "pkg.zip")
+    data = (tmp_path / "pkg.zip").read_bytes()
+    (tmp_path / "cut.zip").write_bytes(data[: len(data) // 2])
+    result = verify_package_zip(tmp_path / "cut.zip")
+    assert not result.ok and result.problems == ("archive_unreadable",)
+
+
+def test_non_zip_file_reports_not_ok_instead_of_raising(tmp_path: Path) -> None:
+    (tmp_path / "junk.zip").write_bytes(b"this is not a zip archive")
+    result = verify_package_zip(tmp_path / "junk.zip")
+    assert not result.ok and result.problems == ("archive_unreadable",)
+
+
+def test_corrupt_compressed_member_reports_not_ok(tmp_path: Path) -> None:
+    src = tmp_path / "pkg.zip"
+    with zipfile.ZipFile(src, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(PACKAGE_JSON, "x" * 2000)
+    raw = bytearray(src.read_bytes())
+    # corrupt the deflate stream of the first member (just after the 30-byte header + name)
+    start = 30 + len(PACKAGE_JSON)
+    for i in range(start, start + 8):
+        raw[i] ^= 0xFF
+    (tmp_path / "bad.zip").write_bytes(bytes(raw))
+    result = verify_package_zip(tmp_path / "bad.zip")
+    assert not result.ok
+    assert result.problems and result.problems[0] in {
+        "archive_unreadable",
+        "package_manifest_invalid",
+    }
+
+
+def test_missing_archive_path_is_a_package_not_found_error(tmp_path: Path) -> None:
+    with pytest.raises(DomainValidationError) as excinfo:
+        verify_package_zip(tmp_path / "absent.zip")
+    assert excinfo.value.code == "package_not_found"

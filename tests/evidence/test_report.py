@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cyberrange.domain import FixedClock, NotFoundError, SequentialIdFactory
+from cyberrange.domain import ConflictError, FixedClock, NotFoundError, SequentialIdFactory
 from cyberrange.evidence import (
     ReportHistory,
     ReportStatus,
@@ -77,3 +77,22 @@ def test_versions_are_scoped_per_run() -> None:
     history.add_draft(_scorecard("run_000002"))
     assert len(history.versions("run_000001")) == 1
     assert len(history.versions("run_000002")) == 1
+
+
+def test_re_releasing_a_released_report_is_refused_and_changes_nothing() -> None:
+    history = _history()
+    released = history.release(history.add_draft(_scorecard()).id, reviewer="eva")
+    with pytest.raises(ConflictError) as excinfo:
+        history.release(released.id, reviewer="mallory")
+    assert excinfo.value.code == "report_not_draft"
+    assert history.get(released.id) == released
+    assert history.latest_released("run_000001").id == released.id
+
+
+def test_a_superseded_report_cannot_be_released_again() -> None:
+    history = _history()
+    v1 = history.release(history.add_draft(_scorecard()).id, reviewer="eva")
+    v2 = history.release(history.add_draft(_scorecard()).id, reviewer="eva")
+    with pytest.raises(ConflictError):
+        history.release(v1.id, reviewer="eva")
+    assert history.latest_released("run_000001").id == v2.id
