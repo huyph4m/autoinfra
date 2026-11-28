@@ -46,7 +46,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T31 | Policy, compiler and range-route follow-ups from T16/T29 reviews | 6 | T16 T29 | merged |
 | T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | merged |
 | T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | merged |
-| T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | in_progress |
+| T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | merged |
+| T35 | Real evidence-store hardening and small cleanups | 10 | T34 | pending |
 
 ---
 
@@ -1225,3 +1226,23 @@ real-infrastructure use.
 
 Acceptance: each item has a test that fails without the change; `docs/acceptance.md` moves
 the items out of "Not yet demonstrated"; all suites pass.
+
+---
+
+## T35 — Real evidence-store hardening and small cleanups
+
+**Plan:** §8, §10.4. Raised by the T34 review (`docs/reviews/T34.md`); schedule with the first
+real artifact-store backend.
+**Owns:** `src/cyberrange/evidence/`, `tests/evidence/`, `src/cyberrange/runs/controller.py`, `tests/runs/`, `src/cyberrange/api/services.py`, `tests/api/test_t35_*.py`, `tests/e2e/`, `frontend/src/`
+**Depends:** T34
+
+1. An `ArtifactStore.ping()` (or write-probe) so a store that reads back but silently fails
+   writes is caught mid-run, not only at the next write.
+2. Recovery: re-ingest a verified exported package's refused artifacts into the store, audited,
+   without changing the package hash; mark refused entries in the package manifest.
+3. Test or remove the read-back rotation in `_check_store`.
+4. `build_services(probe=..., artifacts=...)` overrides so e2e tests stop reaching into
+   `controller._probe` / `controller._artifacts`.
+5. Add `MonitorKind.EVIDENCE_STORE` to the designer's frontend types.
+
+Acceptance: each item has a test that fails without the change; all suites pass.
