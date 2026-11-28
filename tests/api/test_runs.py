@@ -116,8 +116,11 @@ def test_a_run_needs_an_active_range_and_a_future_or_current_start(world: World)
     torn = api.job_of(api.post(f"/ranges/{world.ids['range']}/teardown", TRAINER, {}), TRAINER)
     assert torn["status"] == "succeeded"
     after = api.post("/runs", TRAINER, plan)
-    assert after.status_code == 409
-    assert after.json()["code"] in ("reservation_closed", "range_not_active")
+    # T32: the gate tells the policy the reservation is released, so the policy refuses
+    # (403) before the route's own closed-reservation check (409) is reached.
+    assert after.status_code == 403
+    assert after.json()["code"] == "policy_denied"
+    assert any("released" in reason for reason in after.json()["details"]["reasons"])
 
 
 def test_approvals_need_distinct_approvers_holding_the_role(world: World) -> None:
