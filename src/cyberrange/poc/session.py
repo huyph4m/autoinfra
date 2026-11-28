@@ -72,6 +72,7 @@ from cyberrange.poc.errors import (
     CharterNotFoundError,
     OutsideCharterError,
     PocGateError,
+    PocGuardUnavailableError,
 )
 from cyberrange.poc.models import PocCharter
 from cyberrange.poc.records import (
@@ -142,10 +143,17 @@ class PocReservationGuard:
     def refuses(self, reservation_id: str) -> bool:
         if self._open().get(reservation_id, 0) > 0:
             return False
-        return (
-            self._charters.binding_for(reservation_id) is not None
-            or self._store.fetch(K_SESSION, reservation_id, PocSession) is not None
-        )
+        try:
+            return (
+                self._charters.binding_for(reservation_id) is not None
+                or self._store.fetch(K_SESSION, reservation_id, PocSession) is not None
+            )
+        except Exception as exc:
+            # Fail closed with a typed error for every caller (routes, controller, lifecycle).
+            raise PocGuardUnavailableError(
+                "the POC guard could not be consulted; the request is refused",
+                details={"reservation_id": reservation_id},
+            ) from exc
 
     @contextmanager
     def passage(self, reservation_id: str) -> Iterator[None]:

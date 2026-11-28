@@ -247,6 +247,17 @@ class VendorAccessTerms(DomainModel):
     """Limits on just-in-time vendor management access."""
 
     max_access_seconds: Annotated[int, Field(ge=60, le=8 * 3600)] = 4 * 3600
+    operators: tuple[Name, ...] = ()
+    """The vendor operators the charter names. Approvers approve this list as part of the
+    charter content (it is in the charter hash); only a party listed here can be recorded as a
+    member of a reservation for vendor access. Empty means no vendor operator is named, and
+    none can be recorded (fail closed). It is not ``agreements.agreed_by``, which lists who
+    agreed the fail mode, not who may operate the device."""
+
+    @field_validator("operators")
+    @classmethod
+    def _operators(cls, names: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(sorted(set(names)))
 
 
 class SiteToSiteRoute(DomainModel):

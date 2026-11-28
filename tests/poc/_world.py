@@ -189,7 +189,7 @@ def make_charter(
         "safety_mode": SafetyClass.CONTROLLED_VALIDATION,
         "stop_authority": StopAuthority(primary="poc-lead", deputies=("operator-1",)),
         "agreements": agreements,
-        "vendor": VendorAccessTerms(max_access_seconds=3600),
+        "vendor": VendorAccessTerms(max_access_seconds=3600, operators=("vendor-1",)),
     }
     data.update(overrides)
     return PocCharter.parse(data)

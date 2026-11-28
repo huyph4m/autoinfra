@@ -569,7 +569,7 @@ class TopologyCompiler:
             project=project,
             site=site.name,
             window=window,
-            compute=placement_mod.total_compute(topology),
+            compute=placement_mod.total_compute(topology, site),
             resources=tuple(claims),
             access_grants=grants,
             topology_revision_id=revision.id,

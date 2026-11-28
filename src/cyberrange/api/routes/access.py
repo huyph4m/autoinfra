@@ -24,7 +24,6 @@ from fastapi import APIRouter, Request
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import GateDep, IdempotencyKeyDep, not_found, run_idempotent
-from cyberrange.api.routes.ranges import require_for_record
 from cyberrange.api.views import grant_view
 from cyberrange.domain import (
     AccessGrantSpec,
@@ -111,10 +110,9 @@ def issue_grant(
     record = lookups.reservation(g, reservation_id)
     # The policy knows the reservation state: a released (or expired, revoked) reservation
     # has freed its addresses and is never approved, so no access is issued behind it.
-    require_for_record(
-        g,
+    g.require(
         Action.ACCESS_REQUEST,
-        record,
+        reservation=record,
         resource_type="access_grant",
         resource_id=record.id,
     )
@@ -174,7 +172,7 @@ def list_grants(reservation_id: str, g: GateDep) -> m.AccessGrantList:
         Action.RANGE_VIEW,
         resource_type="access_grant",
         resource_id=record.id,
-        reservation=record.reservation,
+        reservation=record,
     )
     oversight = bool(set(g.principal.roles) & _OVERSIGHT_ROLES)
     items = [
@@ -193,8 +191,11 @@ def list_grants(reservation_id: str, g: GateDep) -> m.AccessGrantList:
 def render_config(grant_id: str, g: GateDep) -> m.RenderedConfigView:
     grant = lookups.grant(g, grant_id)
     reservation = lookups.reservation_of(g, grant.reservation_id)
-    require_for_record(
-        g, Action.RANGE_CONNECT, reservation, resource_type="access_grant", resource_id=grant.id
+    g.require(
+        Action.RANGE_CONNECT,
+        reservation=reservation,
+        resource_type="access_grant",
+        resource_id=grant.id,
     )
     if grant.identity != g.principal.id:
         raise not_found("access_grant", grant.id)  # someone else's grant: no existence
@@ -221,7 +222,7 @@ def revoke_grant(grant_id: str, g: GateDep) -> m.AccessGrantView:
         Action.ACCESS_REVOKE,
         resource_type="access_grant",
         resource_id=grant.id,
-        reservation=reservation.reservation,
+        reservation=reservation,
     )
     try:
         revoked = g.s.access.revoke_grant(

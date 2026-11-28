@@ -41,10 +41,8 @@ from cyberrange.api.context import (
 )
 from cyberrange.api.routes.evidence import load_package
 from cyberrange.api.routes.ranges import (
-    decide_for_record,
     job_location,
     job_view,
-    require_for_record,
 )
 from cyberrange.api.routes.reservations import require_provisionable
 from cyberrange.api.routes.runs import render_run, snapshot_receipts
@@ -164,16 +162,13 @@ def _charter_view(g: Gate, record: CharterRecord) -> p.CharterView:
 def _can_view_charter(g: Gate, record: CharterRecord | None) -> bool:
     if record is not None and _named(g.principal, record):
         return True
-    return any(
-        g.allowed(action, resource_type="poc_charter")
-        for action in (Action.POC_CHARTER_CREATE, Action.POC_CHARTER_APPROVE, Action.AUDIT_VIEW)
-    )
+    return g.allowed(Action.POC_CHARTER_VIEW, resource_type="poc_charter")
 
 
 def _require_charter_view(g: Gate, record: CharterRecord) -> None:
     if not _can_view_charter(g, record):
         g.require(
-            Action.POC_CHARTER_APPROVE, resource_type="poc_charter", resource_id=record.charter.id
+            Action.POC_CHARTER_VIEW, resource_type="poc_charter", resource_id=record.charter.id
         )
 
 
@@ -207,7 +202,7 @@ def _view_session(g: Gate, raw: str) -> lookups.SessionContext:
         Action.RUN_VIEW,
         resource_type="poc_session",
         resource_id=ctx.reservation.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     return ctx
 
@@ -403,7 +398,7 @@ def provision(
         Action.RANGE_PROVISION,
         resource_type="range",
         resource_id=record.id,
-        reservation=record.reservation,
+        reservation=record,
     )
     require_provisionable(record)
     plan = g.s.api_store.get_execution_plan(record.id)
@@ -631,7 +626,7 @@ def create_run(
         Action.RUN_CREATE,
         resource_type="run",
         resource_id=ctx.session.range_id or res.id,
-        reservation=res.reservation,
+        reservation=res,
     )
     if plan_reservation != res.id:
         raise ConflictError(
@@ -695,8 +690,11 @@ def create_run(
 )
 def start_run(run_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep):
     ctx = lookups.run(g, run_id)
-    require_for_record(
-        g, Action.RUN_START, ctx.reservation, resource_type="run", resource_id=ctx.record.id
+    g.require(
+        Action.RUN_START,
+        reservation=ctx.reservation,
+        resource_type="run",
+        resource_id=ctx.record.id,
     )
     session = g.s.poc_store.fetch(K_SESSION, ctx.record.reservation_id, PocSession)
     if session is None or all(r.run_id != ctx.record.id for r in session.runs):
@@ -749,19 +747,17 @@ def start_run(run_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep)
 def request_vendor_access(reservation_id: str, body: p.VendorAccessRequestBody, g: GateDep):
     ctx = lookups.poc_session(g, reservation_id)
     res = _with_vendor_members(g, ctx.reservation)
-    decision = decide_for_record(
-        g,
+    decision = g.decide(
         Action.VENDOR_MANAGEMENT_ACCESS,
-        res,
+        reservation=res,
         resource_type="vendor_access",
         resource_id=res.id,
         site=res.reservation.site,
     )
     if decision.denied:  # approval_required is the expected effect; anything else is refused
-        require_for_record(
-            g,
+        g.require(
             Action.VENDOR_MANAGEMENT_ACCESS,
-            res,
+            reservation=res,
             resource_type="vendor_access",
             resource_id=res.id,
             site=res.reservation.site,
@@ -904,8 +900,8 @@ def _require_grantee_action(g: Gate, grant: VendorGrant) -> None:
         "resource_id": grant.id,
         "site": res.reservation.site,
     }
-    if decide_for_record(g, Action.VENDOR_MANAGEMENT_ACCESS, res, **kwargs).denied:
-        require_for_record(g, Action.VENDOR_MANAGEMENT_ACCESS, res, **kwargs)
+    if g.decide(Action.VENDOR_MANAGEMENT_ACCESS, reservation=res, **kwargs).denied:
+        g.require(Action.VENDOR_MANAGEMENT_ACCESS, reservation=res, **kwargs)
 
 
 @router.post(
@@ -942,7 +938,7 @@ def revoke_vendor_grant(grant_id: str, body: p.ReasonRequest, g: GateDep):
         Action.ACCESS_REVOKE,
         resource_type="vendor_access",
         resource_id=grant.id,
-        reservation=res.reservation,
+        reservation=res,
     )
     return _grant_view(
         g.s.poc_vendor.revoke(grant.id, actor=g.principal, reason=body.reason or "revoked")
@@ -971,7 +967,7 @@ def _closeout_ctx(g: Gate, raw: str, action: Action) -> lookups.SessionContext:
         action,
         resource_type="poc_closeout",
         resource_id=ctx.reservation.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     return ctx
 
@@ -1147,7 +1143,7 @@ def _authorize_bakeoff(g: Gate, spec: Any, *actions: Action) -> None:
                 action,
                 resource_type="bakeoff",
                 resource_id=spec.id,
-                reservation=res.reservation,
+                reservation=res,
             )
 
 
@@ -1156,6 +1152,12 @@ def _authorize_bakeoff(g: Gate, spec: Any, *actions: Action) -> None:
     status_code=201,
     response_model=p.BakeOffView,
     summary="Prepare a bake-off: identical pinned inputs per candidate, one draft run each",
+    description=(
+        "Each candidate runs on its own reservation and range, one after another on a shared "
+        "clock, so each has its own start: a candidate's ``starts_at`` wins, else the "
+        "request's ``starts_at``, else now. Start times affect scheduling only; they are not "
+        "part of the pinned inputs, so candidates with different starts still compare."
+    ),
 )
 def create_bakeoff(
     body: p.BakeOffCreateRequest, request: Request, g: GateDep, key: IdempotencyKeyDep
@@ -1167,7 +1169,7 @@ def create_bakeoff(
             Action.RUN_CREATE,
             resource_type="bakeoff",
             resource_id=ctx.reservation.id,
-            reservation=ctx.reservation.reservation,
+            reservation=ctx.reservation,
         )
     sites = set()
     for ctx in contexts.values():

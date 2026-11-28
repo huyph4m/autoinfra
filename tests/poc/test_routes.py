@@ -141,6 +141,24 @@ def test_compile_takes_the_matrix_from_the_approved_charter() -> None:
     assert again.plan.reservation_id == result.plan.reservation_id
 
 
+def test_compiling_s2s_binds_the_reservation_and_the_guard_then_refuses_it() -> None:
+    """T32 item 3 (T29 nit 4): the compile-time binding is a side effect with a consequence:
+    a plain (non-POC) caller is refused for that reservation from then on."""
+    from cyberrange.poc.session import PocReservationGuard
+
+    rig = Rig()
+    guard = PocReservationGuard(charters=rig.charters, store=rig.store)
+    rig.approve(rig.charter())
+    assert guard.refuses("res_000001") is False  # nothing bound yet
+    result = rig.compile()
+    reservation_id = result.plan.reservation_id
+    assert rig.charters.binding_for(reservation_id) is not None
+    assert guard.refuses(reservation_id) is True
+    with guard.passage(reservation_id):  # only the POC services' passage is let through
+        assert guard.refuses(reservation_id) is False
+    assert guard.refuses(reservation_id) is True
+
+
 def test_compile_without_any_charter_fails_closed_and_leaves_nothing() -> None:
     rig = Rig()
     with pytest.raises(CompilationError) as err:

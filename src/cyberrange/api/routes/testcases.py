@@ -78,7 +78,7 @@ def resolve_test_case(
         Action.TESTCASE_RESOLVE,
         resource_type="testcase",
         resource_id=test_case_id,
-        reservation=reservation.reservation,
+        reservation=reservation,
     )
     if reservation.state is not ReservationState.HELD:
         raise ConflictError(

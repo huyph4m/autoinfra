@@ -188,6 +188,14 @@ def provision_workloads(
         )
 
 
+class AllowAllPocGuardForTests:
+    """Test-only guard: no reservation is POC-bound. Production code never has a default; a
+    test that is not about the POC guard passes this one explicitly (task T32)."""
+
+    def refuses(self, reservation_id: str) -> bool:
+        return False
+
+
 def build_world(
     tmp_path: Path,
     *,
@@ -255,7 +263,7 @@ def build_world(
         ids=ids,
         package_root=package_root,
         tick_hook=dispatch,
-        **controller_kwargs,
+        **{"poc_guard": AllowAllPocGuardForTests(), **controller_kwargs},
     )
     return World(
         clock=clock,

@@ -57,13 +57,14 @@ from cyberrange.domain import (
     CyberRangeError,
     IdFactory,
     IdPrefix,
+    PocSessionRequiredError,
     RangeState,
     StateMachine,
     derive_key,
 )
 from cyberrange.inventory import AllocationService, ReservationService, ReservationState
 from cyberrange.workflow.engine import DEFAULT_CONTEXT_TTL, WorkflowEngine
-from cyberrange.workflow.errors import WorkflowError, WorkflowNotFoundError, WorkflowStateError
+from cyberrange.workflow.errors import WorkflowNotFoundError, WorkflowStateError
 from cyberrange.workflow.model import (
     Checkpoint,
     RangeRecord,
@@ -76,15 +77,7 @@ from cyberrange.workflow.reconcile import Reconciler, ReconciliationReport
 from cyberrange.workflow.screening import screen_actor, screen_reason
 from cyberrange.workflow.store import WorkflowStore
 
-POC_SESSION_REQUIRED = "poc_session_required"
-
-
-class PocSessionRequiredError(WorkflowError):
-    """The reservation is bound to a POC charter, and this provision did not come through the
-    POC provisioner (task T29): the charter, safety and design-gate checks live there. Fail
-    closed: nothing is provisioned."""
-
-    default_code = POC_SESSION_REQUIRED
+POC_SESSION_REQUIRED = PocSessionRequiredError.default_code
 
 
 @runtime_checkable
@@ -213,11 +206,11 @@ class RangeLifecycleService:
         clock: Clock,
         ids: IdFactory,
         audit: AuditSink,
+        poc_guard: PocGuard,
         readiness_gate: ReadinessGate | None = None,
         access_revoker: AccessRevoker | None = None,
         access_sweepers: Sequence[AccessSweeper] = (),
         context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
-        poc_guard: PocGuard | None = None,
     ) -> None:
         self._poc_guard = poc_guard
         self._store = store
@@ -293,8 +286,7 @@ class RangeLifecycleService:
 
     def _refuse_poc(self, plan: ExecutionPlan, actor: str) -> None:
         """Refuse (and audit) a direct provision of a charter-bound reservation (task T29)."""
-        guard = self._poc_guard
-        if guard is None or not guard.refuses(plan.reservation_id):
+        if not self._poc_guard.refuses(plan.reservation_id):
             return
         self._audit.emit(
             AuditEvent.new(

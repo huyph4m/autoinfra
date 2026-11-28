@@ -11,7 +11,7 @@ from cyberrange.adapters import AdapterRequest, WorkloadContext
 from cyberrange.domain import RunPhase, RunState
 from cyberrange.runs import EndCondition, RunController, load_run_catalog
 
-from .conftest import OPERATOR, World
+from .conftest import OPERATOR, AllowAllPocGuardForTests, World
 
 CASE = "tcs_ipsBaselineHttp"
 
@@ -147,6 +147,7 @@ def test_a_restarted_controller_can_stop_and_finish_an_orphaned_run(world: World
         clock=world.clock,
         ids=world.ids,
         package_root=world.package_root,
+        poc_guard=AllowAllPocGuardForTests(),
     )
     closed = restarted.emergency_stop(record.id, principal=OPERATOR, reason="after restart")
     assert closed.state is RunState.CLOSED and closed.end_condition is EndCondition.STOPPED

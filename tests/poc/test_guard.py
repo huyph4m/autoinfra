@@ -7,10 +7,16 @@ import threading
 
 import pytest
 
-from cyberrange.domain import AuditOutcome, ControlClass, Principal, Role, RunState
+from cyberrange.domain import (
+    AuditOutcome,
+    ControlClass,
+    PocSessionRequiredError,
+    Principal,
+    Role,
+    RunState,
+)
 from cyberrange.poc import AttestationDeniedError
 from cyberrange.policy import Action, PolicyEngine, ResourceContext
-from cyberrange.runs.controller import PocSessionRequiredError
 
 from ._world import OPERATOR, RESERVATION, RESERVATION_2, TENANT, VENDOR, make_charter
 

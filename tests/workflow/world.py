@@ -161,7 +161,16 @@ class World:
             clock=self.clock,
             ids=self.ids,
             audit=self.audit,
+            poc_guard=self.lifecycle._poc_guard,
         )
+
+
+class AllowAllPocGuardForTests:
+    """Test-only guard: no reservation is POC-bound. Production code never has a default; a
+    test that is not about the POC guard gets this one explicitly (task T32)."""
+
+    def refuses(self, reservation_id: str) -> bool:
+        return False
 
 
 def build_world(
@@ -230,7 +239,7 @@ def build_world(
         clock=clock,
         ids=ids,
         audit=audit,
-        **lifecycle_kwargs,
+        **{"poc_guard": AllowAllPocGuardForTests(), **lifecycle_kwargs},
     )
     return World(
         clock=clock,

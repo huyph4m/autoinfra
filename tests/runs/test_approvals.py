@@ -16,7 +16,7 @@ from cyberrange.runs import (
     sign_manifest,
 )
 
-from .conftest import World, approver
+from .conftest import AllowAllPocGuardForTests, World, approver
 
 
 def _draft(world: World, test_case: str = "tcs_ipsBaselineHttp"):
@@ -159,6 +159,7 @@ def test_a_changed_policy_bundle_blocks_the_start(world: World) -> None:
         clock=world.clock,
         ids=world.ids,
         package_root=world.package_root,
+        poc_guard=AllowAllPocGuardForTests(),
     )
     with pytest.raises(RunPreconditionError) as err:
         other.start(approved.id)

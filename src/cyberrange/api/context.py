@@ -29,14 +29,14 @@ from cyberrange.domain import (
     DomainValidationError,
     IdPrefix,
     NotFoundError,
+    PocSessionRequiredError,
     Principal,
-    Reservation,
     canonical_hash,
     derive_key,
     is_entity_id,
 )
+from cyberrange.inventory import ReservationRecord
 from cyberrange.policy import Action, PolicyDecision, ResourceContext, decision_audit_event
-from cyberrange.runs.controller import PocSessionRequiredError
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 _KEY_PATTERN_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:/-")
@@ -120,17 +120,20 @@ class Gate:
         self,
         resource_type: str,
         resource_id: str,
-        reservation: Reservation | None,
+        reservation: ReservationRecord | None,
         project: str | None,
         site: str | None,
     ) -> ResourceContext:
+        # The stored record carries the lifecycle state, so the policy sees it for every
+        # route: a released, expired or revoked reservation is never active (fail closed).
         return ResourceContext(
             tenant=self.principal.tenant,
             resource_type=resource_type,
             resource_id=resource_id[:200],
             project=project,
             site=site,
-            reservation=reservation,
+            reservation=None if reservation is None else reservation.reservation,
+            reservation_state=None if reservation is None else reservation.state.value,
         )
 
     def refuse_charter_bound(self, reservation_id: str) -> None:
@@ -150,7 +153,7 @@ class Gate:
         *,
         resource_type: str,
         resource_id: str = "-",
-        reservation: Reservation | None = None,
+        reservation: ReservationRecord | None = None,
         project: str | None = None,
         site: str | None = None,
     ) -> PolicyDecision:
@@ -171,7 +174,7 @@ class Gate:
         *,
         resource_type: str,
         resource_id: str = "-",
-        reservation: Reservation | None = None,
+        reservation: ReservationRecord | None = None,
         project: str | None = None,
         site: str | None = None,
     ) -> PolicyDecision:
@@ -193,7 +196,7 @@ class Gate:
                     actor=self.principal.id,
                     tenant=self.principal.tenant,
                     correlation_id=(
-                        reservation.correlation_id
+                        reservation.reservation.correlation_id
                         if reservation is not None
                         else self.s.ids.new_id(IdPrefix.CORRELATION)
                     ),

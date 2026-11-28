@@ -171,6 +171,7 @@ Exception states, in both lifecycles:
 | `NotFoundError` | Referenced entity missing or invisible (`not_found`). |
 | `ConflictError` | Conflicts with existing state (`conflict`). |
 | `IdempotencyConflictError` | Idempotency key reused with a different payload (`idempotency_conflict`). |
+| `PocSessionRequiredError` | A POC-charter-bound reservation was used outside the POC services; one class shared by the run controller, lifecycle and routes (`poc_session_required`, a `ConflictError`). |
 | `PolicyDeniedError` | Policy denied the action; no override path (`policy_denied`). |
 | `UnauthenticatedError` | No valid identity (`unauthenticated`). |
 | `InvalidTransitionError` | Illegal lifecycle transition (`invalid_transition`, `unknown_state`). |

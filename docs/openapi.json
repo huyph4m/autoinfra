@@ -196,6 +196,43 @@
         "title": "AccessGrantView",
         "type": "object"
       },
+      "AccessGranteeIn": {
+        "additionalProperties": false,
+        "description": "A requested user-VPN grantee, recorded on the reservation when it is created.",
+        "properties": {
+          "principal": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]*$",
+            "title": "Principal",
+            "type": "string"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/VpnProtocol"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "targets": {
+            "description": "Node IDs of the revision the grantee may reach (never a network).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "principal",
+          "role",
+          "protocol",
+          "targets"
+        ],
+        "title": "AccessGranteeIn",
+        "type": "object"
+      },
       "AuditPage": {
         "additionalProperties": false,
         "properties": {
@@ -1741,6 +1778,15 @@
       "ReservationCreateRequest": {
         "additionalProperties": false,
         "properties": {
+          "access_grants": {
+            "description": "Other users to grant VPN access to nodes of the revision. They are recorded on the reservation (and counted against its access-grant quota); only they and the owner can later request a grant. One grant per principal.",
+            "items": {
+              "$ref": "#/components/schemas/AccessGranteeIn"
+            },
+            "maxItems": 64,
+            "title": "Access Grants",
+            "type": "array"
+          },
           "project": {
             "anyOf": [
               {
@@ -3958,6 +4004,7 @@
     },
     "/api/v1/poc/bakeoffs": {
       "post": {
+        "description": "Each candidate runs on its own reservation and range, one after another on a shared clock, so each has its own start: a candidate's ``starts_at`` wins, else the request's ``starts_at``, else now. Start times affect scheduling only; they are not part of the pinned inputs, so candidates with different starts still compare.",
         "operationId": "create_bakeoff_api_v1_poc_bakeoffs_post",
         "parameters": [
           {

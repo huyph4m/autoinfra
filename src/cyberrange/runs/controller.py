@@ -61,6 +61,7 @@ from cyberrange.domain import (
     IdFactory,
     IdPrefix,
     Plane,
+    PocSessionRequiredError,
     PolicyDeniedError,
     Principal,
     PrincipalKind,
@@ -112,7 +113,6 @@ from cyberrange.runs.containment import (
 from cyberrange.runs.errors import (
     AdapterCallError,
     ManifestIntegrityError,
-    RunError,
     RunIdentityRevokedError,
     RunNotApprovedError,
     RunNotFoundError,
@@ -150,15 +150,7 @@ from cyberrange.workflow import WorkflowStore
 TickHook = Callable[[str, RunPhase, int], None]
 """Called after every monitor tick: ``(run_id, phase, seconds_elapsed_in_phase)``."""
 
-POC_SESSION_REQUIRED = "poc_session_required"
-
-
-class PocSessionRequiredError(RunError):
-    """The reservation is bound to a POC charter, and this call did not come through the POC
-    session service (task T29). The T15 gates (charter, baseline, enforcement) live there, so
-    the controller refuses to be the way around them. Fail closed: nothing is created."""
-
-    default_code = POC_SESSION_REQUIRED
+POC_SESSION_REQUIRED = PocSessionRequiredError.default_code
 
 
 class PocGuard(Protocol):
@@ -260,11 +252,11 @@ class RunController:
         clock: Clock,
         ids: IdFactory,
         package_root: str | Path,
+        poc_guard: PocGuard,
         workflow_store: WorkflowStore | None = None,
         snapshot_stores: Sequence[ReceiptStore] = (),
         snapshot_inventory: Inventory | None = None,
         tick_hook: TickHook | None = None,
-        poc_guard: PocGuard | None = None,
     ) -> None:
         self._poc_guard = poc_guard
         self._store = store
@@ -515,8 +507,7 @@ class RunController:
         run_id: str | None = None,
     ) -> None:
         """Refuse (and audit) a direct call for a charter-bound reservation (task T29)."""
-        guard = self._poc_guard
-        if guard is None or not guard.refuses(reservation_id):
+        if not self._poc_guard.refuses(reservation_id):
             return
         if tenant is None:
             tenant = self.get(run_id).tenant if run_id is not None else ""

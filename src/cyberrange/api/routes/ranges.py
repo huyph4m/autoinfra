@@ -25,98 +25,21 @@ from cyberrange.api.views import (
 )
 from cyberrange.domain import (
     ConflictError,
-    CyberRangeError,
     NotFoundError,
     RangeState,
     RunState,
 )
-from cyberrange.inventory import ReservationRecord
 from cyberrange.policy import (
     Action,
-    PolicyDecision,
-    ResourceContext,
-    decision_audit_event,
 )
 
 router = APIRouter(tags=["ranges"])
 
 
-def decide_for_record(
-    g: Gate,
-    action: Action,
-    record: ReservationRecord,
-    *,
-    resource_type: str,
-    resource_id: str,
-    site: str | None = None,
-) -> PolicyDecision:
-    """Authorize ``action`` on a resource of the stored reservation ``record``.
-
-    Unlike ``Gate.decide`` this tells the policy the reservation's lifecycle state, so a
-    released, expired or revoked reservation is never active, whatever its approval status
-    says (T31: the policy fails closed at the source, no per-route state check needed)."""
-    return g.s.policy.authorize(
-        g.principal,
-        action,
-        ResourceContext(
-            tenant=g.principal.tenant,
-            resource_type=resource_type,
-            resource_id=resource_id[:200],
-            site=site,
-            reservation=record.reservation,
-            reservation_state=record.state.value,
-        ),
-        at=g.s.clock.now(),
-    )
-
-
-def require_for_record(
-    g: Gate,
-    action: Action,
-    record: ReservationRecord,
-    *,
-    resource_type: str,
-    resource_id: str,
-    site: str | None = None,
-) -> PolicyDecision:
-    """:func:`decide_for_record`, auditing and raising ``PolicyDeniedError`` on a refusal."""
-    decision = decide_for_record(
-        g, action, record, resource_type=resource_type, resource_id=resource_id, site=site
-    )
-    if not decision.allowed:
-        g.s.audit.emit(
-            decision_audit_event(
-                decision,
-                clock=g.s.clock,
-                ids=g.s.ids,
-                actor=g.principal.id,
-                tenant=g.principal.tenant,
-                correlation_id=record.reservation.correlation_id,
-                subject_type=resource_type,
-                subject_id=resource_id[:200],
-            )
-        )
-    return decision.enforce()
-
-
-class PocGuardUnavailableError(CyberRangeError):
-    """The POC guard could not be consulted. The request is refused (fail closed)."""
-
-    default_code = "poc_guard_unavailable"
-
-
 def poc_bound(g: Gate, reservation_id: str) -> bool:
-    """Whether the reservation is POC (charter) bound.
-
-    A store error inside the guard is a typed, fail-closed refusal (``poc_guard_unavailable``),
-    never an untyped 500 and never "not bound" (T29 nit 3)."""
-    try:
-        return bool(g.s.poc_guard.refuses(reservation_id))
-    except Exception as exc:
-        raise PocGuardUnavailableError(
-            "the POC guard could not be consulted; the request is refused",
-            details={"reservation_id": reservation_id},
-        ) from exc
+    """Whether the reservation is POC (charter) bound. The guard itself raises the typed,
+    fail-closed ``poc_guard_unavailable`` when it cannot tell (T29 nit 3, T32)."""
+    return bool(g.s.poc_guard.refuses(reservation_id))
 
 
 def refuse_charter_bound(g: Gate, reservation_id: str) -> None:
@@ -207,7 +130,7 @@ def provision_range(body: m.ProvisionRequest, request: Request, g: GateDep, key:
         Action.RANGE_PROVISION,
         resource_type="range",
         resource_id=record.id,
-        reservation=record.reservation,
+        reservation=record,
     )
     require_provisionable(record)
     refuse_charter_bound(g, record.id)  # a charter-bound reservation goes through /poc
@@ -248,7 +171,7 @@ def list_ranges(g: GateDep) -> m.RangeList:
             Action.RANGE_VIEW,
             resource_type="range",
             resource_id=record.id,
-            reservation=reservation.reservation,
+            reservation=reservation,
         ):
             ctx = lookups.RangeContext(record, reservation)
             items.append(_range_view(g, ctx))
@@ -262,7 +185,7 @@ def get_range(range_id: str, g: GateDep) -> m.RangeView:
         Action.RANGE_VIEW,
         resource_type="range",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     return _range_view(g, ctx)
 
@@ -275,8 +198,11 @@ def get_range(range_id: str, g: GateDep) -> m.RangeView:
 )
 def reset_range(range_id: str, request: Request, g: GateDep, key: IdempotencyKeyDep):
     ctx = lookups.range_(g, range_id)
-    require_for_record(
-        g, Action.RANGE_RESET, ctx.reservation, resource_type="range", resource_id=ctx.record.id
+    g.require(
+        Action.RANGE_RESET,
+        reservation=ctx.reservation,
+        resource_type="range",
+        resource_id=ctx.record.id,
     )
     state = g.s.lifecycle.range_state(ctx.record.id)
     if state is not RangeState.ACTIVE:
@@ -330,7 +256,7 @@ def teardown_range(
         Action.RANGE_TEARDOWN,
         resource_type="range",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     refuse_poc_teardown(g, ctx.reservation.id)
     actor = g.principal.id
@@ -369,7 +295,7 @@ def reconcile_range(range_id: str, g: GateDep) -> dict[str, Any]:
         Action.RANGE_RECONCILE,
         resource_type="range",
         resource_id=ctx.record.id,
-        reservation=ctx.reservation.reservation,
+        reservation=ctx.reservation,
     )
     return reconcile_data(ctx.record.id, g.s.lifecycle.reconcile(ctx.record.id))
 
@@ -381,9 +307,7 @@ def reconcile_range(range_id: str, g: GateDep) -> dict[str, Any]:
 )
 def get_job(job_id: str, g: GateDep) -> m.JobView:
     job = lookups.job(g, job_id)
-    reservation = (
-        lookups.reservation_of(g, job.reservation_id).reservation if job.reservation_id else None
-    )
+    reservation = lookups.reservation_of(g, job.reservation_id) if job.reservation_id else None
     g.require(
         Action(job.view_action),
         resource_type="job",

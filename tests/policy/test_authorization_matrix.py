@@ -144,6 +144,17 @@ EXPECTED: dict[Action, dict[Role, Effect]] = {
     A.POC_CHARTER_APPROVE: dict.fromkeys(
         (R.SECURITY_APPROVER, R.NETWORK_APPROVER, R.TENANT_ADMIN), ALLOW
     ),
+    A.POC_CHARTER_VIEW: dict.fromkeys(
+        (
+            R.TRAINER,
+            R.RANGE_OPERATOR,
+            R.TENANT_ADMIN,
+            R.SECURITY_APPROVER,
+            R.NETWORK_APPROVER,
+            R.AUDITOR,
+        ),
+        ALLOW,
+    ),
     A.POC_SESSION_ATTEST: dict.fromkeys((R.RANGE_OPERATOR, R.EVALUATOR), ALLOW),
     A.AUDIT_VIEW: dict.fromkeys((R.AUDITOR, R.TENANT_ADMIN, R.SECURITY_APPROVER), ALLOW),
     A.POLICY_VIEW: dict.fromkeys((R.AUDITOR, R.TENANT_ADMIN, R.SECURITY_APPROVER), ALLOW),

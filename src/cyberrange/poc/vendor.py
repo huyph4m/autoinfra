@@ -25,7 +25,8 @@ target nobody approved. The service enforces that in four layers:
 reservation, and the compiler records only the grantees named when the reservation is made.
 :meth:`VendorAccessService.record_member` is the audited way to name a vendor later: an
 approver (``poc.charter_approve`` roles) records a party the approved charter names (it is
-in ``agreements.agreed_by``) for DUT nodes the charter approves, in the approver's own
+in ``vendor.operators``, the explicit vendor-operator list the approvers approved with the
+charter) for DUT nodes the charter approves, in the approver's own
 tenant. The record is overlaid on the reservation by :meth:`VendorAccessService.with_members`
 for the vendor flow only (it never widens the reservation's grants elsewhere), and
 :meth:`VendorAccessService.revoke_all` ends it with the grants.
@@ -331,7 +332,7 @@ class VendorAccessService:
             self._require_open(reservation.id)
             if principal == actor.id:
                 raise denied(V_MEMBER_SELF, "an approver cannot record themselves", {})
-            if principal not in charter.agreements.agreed_by:
+            if principal not in charter.vendor.operators:
                 raise denied(
                     V_MEMBER_NOT_NAMED, "the approved charter does not name this party", {}
                 )

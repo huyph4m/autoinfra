@@ -59,6 +59,7 @@ from cyberrange.adapters.backend import SiteRoutedBackend
 from cyberrange.api.jobs import InlineExecutor, JobRunner
 from cyberrange.api.settings import EsxiSiteSettings, Settings
 from cyberrange.api.sites import (
+    DEFAULT_CONNECT_TIMEOUT_SECONDS,
     ClientFactory,
     MergedReceipts,
     SiteInfra,
@@ -226,12 +227,50 @@ def build_services(
     keys: KeyProvider | None = None,
     tick_hook: TickHook | None = None,
     client_factory: ClientFactory | None = None,
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
 ) -> Services:
-    """Wire the platform. See the module docstring for what is real and what is simulated."""
+    """Wire the platform. See the module docstring for what is real and what is simulated.
+
+    If composition fails part-way (a vCenter that does not answer, a missing VDS, a bad
+    store), everything opened so far - already-connected vCenter clients, stores, the scratch
+    directory - is closed before the error propagates (task T32)."""
+    closers: list[Callable[[], None]] = []
+    try:
+        return _build_services(
+            settings,
+            clock=clock,
+            ids=ids,
+            signer=signer,
+            keys=keys,
+            tick_hook=tick_hook,
+            client_factory=client_factory,
+            connect_timeout_seconds=connect_timeout_seconds,
+            closers=closers,
+        )
+    except BaseException as exc:
+        for closer in reversed(closers):
+            try:
+                closer()
+            except Exception as close_error:  # the composition error is the one that propagates
+                exc.add_note(f"cleanup failed: {type(close_error).__name__}: {close_error}")
+        raise
+
+
+def _build_services(
+    settings: Settings | None,
+    *,
+    clock: Clock | None,
+    ids: IdFactory | None,
+    signer: Signer | None,
+    keys: KeyProvider | None,
+    tick_hook: TickHook | None,
+    client_factory: ClientFactory | None,
+    connect_timeout_seconds: float,
+    closers: list[Callable[[], None]],
+) -> Services:
     settings = settings or Settings()
     clock = clock or SystemClock()
     ids = ids or RandomIdFactory()
-    closers: list[Callable[[], None]] = []
 
     if settings.data_dir is not None:
         root = Path(settings.data_dir)
@@ -318,6 +357,7 @@ def build_services(
             audit=audit,
             approve=approve,
             receipts=make_receipts,
+            connect_timeout_seconds=connect_timeout_seconds,
         )
         if built.client is not None:
             closers.append(built.client.disconnect)

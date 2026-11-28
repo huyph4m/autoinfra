@@ -21,8 +21,10 @@ from collections.abc import Mapping
 
 from cyberrange.compiler.model import SiteCandidate, SitePlacement, WorkloadPlacement
 from cyberrange.compiler.realize import (
+    collector_capacity,
     device_kind,
     device_of,
+    is_collector,
     is_compute,
     is_physical,
     node_capacity,
@@ -44,10 +46,14 @@ def required_isolation_tier(topology: Topology) -> int:
     return max((n.placement.min_isolation_tier or 0 for n in topology.nodes), default=0)
 
 
-def total_compute(topology: Topology) -> Capacity:
+def total_compute(topology: Topology, site: Site | None = None) -> Capacity:
+    """The compute demand of ``topology``. On an ESXi ``site`` the collector VMs the compiler
+    clones count too (a mock collector is a record and costs nothing)."""
     total = Capacity()
     for node in topology.nodes:
         total = total.plus(node_capacity(node))
+        if site is not None and site.esxi is not None and is_collector(node):
+            total = total.plus(collector_capacity(node))
     return total
 
 
@@ -77,8 +83,9 @@ def _fit_workloads(site: Site, topology: Topology) -> tuple[list[WorkloadPlaceme
     free_disk = {d.name: d.free_gb for d in site.esxi.datastores}
     placements: list[WorkloadPlacement] = []
     reasons: list[str] = []
-    for node in sorted((n for n in topology.nodes if is_compute(n)), key=lambda n: n.id):
-        demand = node_capacity(node)
+    workloads = (n for n in topology.nodes if is_compute(n) or is_collector(n))
+    for node in sorted(workloads, key=lambda n: n.id):
+        demand = collector_capacity(node) if is_collector(node) else node_capacity(node)
         placed = False
         for cluster in clusters:
             if free_cpu[cluster.name] < demand.vcpu or free_mem[cluster.name] < demand.memory_mb:
@@ -132,7 +139,7 @@ def _evaluate(
     if availability.maintenance_conflict:
         reasons.append("a maintenance window overlaps the reservation window")
 
-    demand = total_compute(topology)
+    demand = total_compute(topology, site)
     over = demand.exceeding(availability.free_capacity)
     if over:
         reasons.append(
