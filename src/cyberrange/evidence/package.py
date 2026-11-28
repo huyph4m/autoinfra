@@ -19,6 +19,7 @@ stays ``invalid`` / ``partial``, never a pass or a fail.
 from __future__ import annotations
 
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -350,27 +351,47 @@ def verify_package_dir(path: str | Path) -> PackageVerification:
 
 
 def verify_package_zip(path: str | Path) -> PackageVerification:
-    """Verify a package exported as a zip archive."""
-    with zipfile.ZipFile(Path(path), "r") as archive:
-        names = set(archive.namelist())
-        if PACKAGE_JSON not in names:
-            raise DomainValidationError(
-                "package.json not found in archive", code="package_not_found"
-            )
-        try:
-            package = _load_package(archive.read(PACKAGE_JSON).decode("utf-8"))
-        except PackageVerificationError as exc:
-            return PackageVerification(
-                ok=False, package_id="unknown", problems=tuple(exc.details["problems"])
-            )
-        prefix = f"{ARTIFACT_DIR}/"
-        present = {n[len(prefix) :] for n in names if n.startswith(prefix) and n != prefix}
+    """Verify a package exported as a zip archive.
 
-        def read_content(name: str) -> bytes | None:
-            member = f"{ARTIFACT_DIR}/{name}"
-            return archive.read(member) if member in names else None
+    A truncated, corrupt or non-zip archive is reported as ``ok=False`` with the problem
+    ``archive_unreadable`` (it never raises and is never reported ok). A path that is not a
+    file, or an archive without ``package.json``, is still a ``package_not_found`` error.
+    """
+    archive_path = Path(path)
+    if not archive_path.is_file():
+        raise DomainValidationError(
+            "package archive not found", code="package_not_found", details={"path": str(path)}
+        )
+    unreadable = PackageVerification(
+        ok=False, package_id="unknown", problems=("archive_unreadable",)
+    )
+    try:
+        with zipfile.ZipFile(archive_path, "r") as archive:
+            names = set(archive.namelist())
+            if PACKAGE_JSON not in names:
+                raise DomainValidationError(
+                    "package.json not found in archive", code="package_not_found"
+                )
+            try:
+                package = _load_package(archive.read(PACKAGE_JSON).decode("utf-8"))
+            except PackageVerificationError as exc:
+                return PackageVerification(
+                    ok=False, package_id="unknown", problems=tuple(exc.details["problems"])
+                )
+            except UnicodeDecodeError:
+                return PackageVerification(
+                    ok=False, package_id="unknown", problems=("package_manifest_invalid",)
+                )
+            prefix = f"{ARTIFACT_DIR}/"
+            present = {n[len(prefix) :] for n in names if n.startswith(prefix) and n != prefix}
 
-        problems = _verify_entries(package, read_content, present)
+            def read_content(name: str) -> bytes | None:
+                member = f"{ARTIFACT_DIR}/{name}"
+                return archive.read(member) if member in names else None
+
+            problems = _verify_entries(package, read_content, present)
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError):
+        return unreadable
     return PackageVerification(
         ok=not problems, package_id=package.package_id, problems=tuple(problems)
     )
