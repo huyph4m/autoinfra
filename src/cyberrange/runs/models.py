@@ -110,6 +110,7 @@ class MonitorKind(StrEnum):
     TELEMETRY_LOSS = "telemetry_loss"
     CLOCK_DRIFT = "clock_drift"
     CONFIG_DRIFT = "config_drift"
+    EVIDENCE_STORE = "evidence_store"
 
 
 class Behaviour(StrEnum):
@@ -124,7 +125,8 @@ class Behaviour(StrEnum):
     """Pause, mark the phase unqualified, resume only when evidence qualification is
     restored within the grace period; otherwise stop and invalidate."""
     FLAG_DRIFT = "flag_drift"
-    """The manifest stays authoritative; the drift is flagged and the run continues degraded."""
+    """Retired by T34: configuration drift now stops the run (``STOP_INVALIDATE``, plan 10.4).
+    Kept so records written earlier still parse; the controller no longer emits it."""
 
 
 class EndCondition(StrEnum):

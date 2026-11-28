@@ -145,6 +145,12 @@ authorization:
     actions: [access.revoke]
     roles: [trainer]
     conditions: [reservation_member]
+  - id: authz.access.quarantine_lift
+    description: >-
+      Lifting an emergency quarantine. Deliberately not access.revoke and not the reservation
+      member trainer: the party whose lab was contained must not undo the containment.
+    actions: [access.quarantine.lift]
+    roles: [tenant_admin, security_approver]
 
   # ---- POC ------------------------------------------------------------------------------
   - id: authz.poc.charter_create

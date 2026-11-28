@@ -40,6 +40,7 @@ from cyberrange.domain import (
 
 from .harness import (
     OPERATOR,
+    TENANT,
     TRAINEE,
     TRAINER,
     Who,
@@ -204,6 +205,7 @@ def test_emergency_disconnect_quarantines_without_deleting_evidence(tmp_path: Pa
             correlation_id=lab.scope.correlation_id,
             actor="operator-1",
             reason="suspected boundary violation",
+            tenant=TENANT,
         )
         assert set(result.revoked_grants) == {g.id for g in grants}
         assert len(result.ended_sessions) == 2 and result.failures == ()
@@ -224,6 +226,7 @@ def test_emergency_disconnect_quarantines_without_deleting_evidence(tmp_path: Pa
             correlation_id=lab.scope.correlation_id,
             actor="operator-1",
             reason="again",
+            tenant=TENANT,
         )
         assert again.failures == ()
         torn = teardown(w, lab.range_id)

@@ -52,6 +52,7 @@ class Action(StrEnum):
     # access
     ACCESS_REQUEST = "access.request"
     ACCESS_REVOKE = "access.revoke"
+    ACCESS_QUARANTINE_LIFT = "access.quarantine.lift"
     VENDOR_MANAGEMENT_ACCESS = "vendor.management_access"
     # POC
     POC_CHARTER_CREATE = "poc.charter_create"

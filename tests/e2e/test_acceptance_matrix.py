@@ -96,6 +96,14 @@ def test_the_page_lists_what_is_not_yet_demonstrated() -> None:
     match = re.search(r"^## Not yet demonstrated$(.*?)(?=^## |\Z)", text, re.S | re.M)
     assert match, "no 'Not yet demonstrated' section"
     body = match.group(1)
-    for clause in ("evidence-store failure", "configuration drift", "quarantine"):
-        assert clause in body, clause
+    assert "real data plane" in body
+    # T34 demonstrated these; they are cited in the matrix and no longer listed as gaps
+    for clause in ("evidence-store failure", "configuration drift", "lifting a quarantine"):
+        assert clause not in body, clause
+    for test in (
+        "test_configuration_drift_stops_the_run_and_keeps_the_evidence",
+        "test_an_evidence_store_failure_mid_run_stops_it_invalid_and_loses_nothing",
+        "test_a_quarantine_is_lifted_over_the_api_by_an_authority_and_restores_no_grant",
+    ):
+        assert test in text, test
     assert not REFERENCE.search(body), "a clause with a passing test does not belong here"

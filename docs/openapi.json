@@ -1628,6 +1628,54 @@
         "title": "ProvisionRequest",
         "type": "object"
       },
+      "QuarantineLiftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "QuarantineLiftRequest",
+        "type": "object"
+      },
+      "QuarantineLiftView": {
+        "additionalProperties": false,
+        "properties": {
+          "active_grants": {
+            "description": "Grants active after the call. A lift restores none: request access again.",
+            "title": "Active Grants",
+            "type": "integer"
+          },
+          "lifted": {
+            "description": "False when the reservation was not quarantined (a no-op).",
+            "title": "Lifted",
+            "type": "boolean"
+          },
+          "quarantined": {
+            "description": "Always false after the call.",
+            "title": "Quarantined",
+            "type": "boolean"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "lifted",
+          "quarantined",
+          "active_grants"
+        ],
+        "title": "QuarantineLiftView",
+        "type": "object"
+      },
       "QuarantineState": {
         "additionalProperties": false,
         "properties": {
@@ -9093,6 +9141,116 @@
           }
         },
         "summary": "Whether the reservation's access is quarantined",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/reservations/{reservation_id}/quarantine/lift": {
+      "post": {
+        "operationId": "lift_quarantine_api_v1_reservations__reservation_id__quarantine_lift_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reservation_id",
+            "required": true,
+            "schema": {
+              "title": "Reservation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuarantineLiftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuarantineLiftView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Lift a quarantine (tenant admin or security approver; restores no grant)",
         "tags": [
           "access"
         ]

@@ -184,8 +184,8 @@ def test_config_drift_is_recorded_in_the_qualification_reasons(world: World) -> 
     record = world.run(CASE)
     qualification = world.package_json(record, "qualification.json")
     stimulus = next(p for p in qualification["phases"] if p["phase"] == "stimulus")
-    assert stimulus["validity"] == "valid"  # flagged, not invalidated
-    assert any("configuration drift flagged: topology" in r for r in stimulus["reasons"])
+    assert stimulus["validity"] == "invalid"  # drift stops the run (plan 10.4)
+    assert any("configuration drift detected: topology" in r for r in stimulus["reasons"])
 
 
 # --- round 2: topology, range and snapshot receipts bound to the manifest ----------------------

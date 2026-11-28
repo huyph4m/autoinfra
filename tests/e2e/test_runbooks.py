@@ -274,3 +274,5 @@ def test_the_emergency_runbook_uses_the_emergency_routes_and_has_no_manual_worka
     }
     assert ("POST", "/reservations/{id}/emergency-disconnect") in calls
     assert ("GET", "/reservations/{id}/quarantine") in calls
+    assert ("POST", "/reservations/{id}/quarantine/lift") in calls
+    assert "no route to lift" not in text.lower()

@@ -140,6 +140,7 @@ EXPECTED: dict[Action, dict[Role, Effect]] = {
         ),
         ALLOW,
     ),
+    A.ACCESS_QUARANTINE_LIFT: dict.fromkeys((R.TENANT_ADMIN, R.SECURITY_APPROVER), ALLOW),
     A.POC_CHARTER_CREATE: dict.fromkeys((R.TRAINER, R.RANGE_OPERATOR, R.TENANT_ADMIN), ALLOW),
     A.POC_CHARTER_APPROVE: dict.fromkeys(
         (R.SECURITY_APPROVER, R.NETWORK_APPROVER, R.TENANT_ADMIN), ALLOW

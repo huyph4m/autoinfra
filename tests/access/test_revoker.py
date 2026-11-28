@@ -64,6 +64,7 @@ def test_emergency_stop_quarantines_and_tears_down(world: World) -> None:
         correlation_id=world.scope.correlation_id,
         actor="trainer",
         reason="drill",
+        tenant=world.scope.tenant,
     )
     assert world.access.quarantine_of(world.scope.reservation_id) is not None
     assert world.backend.remaining_paths(tunnel.id) == ()
@@ -106,6 +107,7 @@ def test_emergency_stop_keeps_incomplete_records_and_raises(world: World) -> Non
             correlation_id=world.scope.correlation_id,
             actor="trainer",
             reason="drill",
+            tenant=world.scope.tenant,
         )
     (record,) = world.s2s.teardown_records(tunnel.id)
     assert not record.complete and record.verify()
