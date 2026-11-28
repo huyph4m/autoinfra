@@ -13,6 +13,12 @@
   the same grant; a repeat with different parameters is refused by the service.
 * A released, expired or revoked reservation is refused by the policy itself (the route
   passes the stored reservation state), never approved again.
+* Emergency disconnect (``POST /reservations/{id}/emergency-disconnect``) cuts every grant of
+  the reservation and, by default, quarantines it. It is looked up tenant-scoped (a foreign
+  reservation is the same 404 as a missing one), gated by ``access.revoke``, does *nothing
+  but* cut access (no address is released, nothing is torn down, evidence and audit are
+  untouched), and is idempotent: a repeat is a no-op that reports the same state. If a
+  credential cannot be revoked the call fails (502, retry) after access is already cut.
 * The rendered client config is returned to the grant's owner only. Key material is never
   present, only ``secret://`` references inside the service's own records.
 """
@@ -21,6 +27,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
+from cyberrange.access import CredentialRevocationFailed, QuarantineRecord
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import GateDep, IdempotencyKeyDep, not_found, run_idempotent
@@ -231,3 +238,83 @@ def revoke_grant(grant_id: str, g: GateDep) -> m.AccessGrantView:
     except NotFoundError:
         raise not_found("access_grant", grant.id) from None
     return grant_view(revoked)
+
+
+def _quarantine_view(record: QuarantineRecord) -> m.QuarantineView:
+    return m.QuarantineView(
+        reservation_id=record.reservation_id,
+        quarantined_at=record.quarantined_at,
+        actor=record.actor,
+        reason=record.reason,
+    )
+
+
+@router.post(
+    "/reservations/{reservation_id}/emergency-disconnect",
+    response_model=m.EmergencyDisconnectView,
+    summary="Emergency: end every session, revoke every grant and quarantine the reservation",
+)
+def emergency_disconnect(
+    reservation_id: str,
+    body: m.EmergencyDisconnectRequest,
+    request: Request,
+    g: GateDep,
+    key: IdempotencyKeyDep,
+):
+    record = lookups.reservation(g, reservation_id)
+    # Not window-bound: an emergency works on an expired or released reservation too.
+    g.require(
+        Action.ACCESS_REVOKE,
+        resource_type="reservation",
+        resource_id=record.id,
+        reservation=record,
+    )
+
+    def work() -> m.EmergencyDisconnectView:
+        result = g.s.access.emergency_disconnect(
+            record.id,
+            correlation_id=record.reservation.correlation_id,
+            actor=g.principal.id,
+            reason=body.reason,
+            quarantine=body.quarantine,
+            tenant=record.tenant,
+        )
+        if result.failures:
+            # Access is already cut and quarantined; fail loudly so the caller retries
+            # (the retry only finishes the credentials) and no stale answer is replayed.
+            raise CredentialRevocationFailed(
+                "access is cut but some credentials could not be revoked; repeat the request",
+                details={"grant_ids": list(result.failures)},
+            )
+        quarantine = g.s.access.quarantine_of(record.id)
+        return m.EmergencyDisconnectView(
+            reservation_id=record.id,
+            revoked_grants=list(result.revoked_grants),
+            ended_sessions=list(result.ended_sessions),
+            quarantined=quarantine is not None,
+            quarantine=None if quarantine is None else _quarantine_view(quarantine),
+            active_grants=len(g.s.access.active_grants(record.id)),
+        )
+
+    return run_idempotent(g.s, g.principal, request, key, body, 200, work)
+
+
+@router.get(
+    "/reservations/{reservation_id}/quarantine",
+    response_model=m.QuarantineState,
+    summary="Whether the reservation's access is quarantined",
+)
+def quarantine_state(reservation_id: str, g: GateDep) -> m.QuarantineState:
+    record = lookups.reservation(g, reservation_id)
+    g.require(
+        Action.RANGE_VIEW,
+        resource_type="access_grant",
+        resource_id=record.id,
+        reservation=record,
+    )
+    quarantine = g.s.access.quarantine_of(record.id)
+    return m.QuarantineState(
+        reservation_id=record.id,
+        quarantined=quarantine is not None,
+        quarantine=None if quarantine is None else _quarantine_view(quarantine),
+    )
