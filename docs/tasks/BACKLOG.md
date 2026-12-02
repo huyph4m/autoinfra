@@ -47,7 +47,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | merged |
 | T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | merged |
 | T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | merged |
-| T35 | Real evidence-store hardening and small cleanups | 10 | T34 | in_progress |
+| T35 | Real evidence-store hardening and small cleanups | 10 | T34 | merged |
+| T36 | Evidence recovery route, bounded read-back, verifier docs | 11 | T35 | in_progress |
 
 ---
 
@@ -1244,5 +1245,27 @@ real artifact-store backend.
 4. `build_services(probe=..., artifacts=...)` overrides so e2e tests stop reaching into
    `controller._probe` / `controller._artifacts`.
 5. Add `MonitorKind.EVIDENCE_STORE` to the designer's frontend types.
+
+Acceptance: each item has a test that fails without the change; all suites pass.
+
+---
+
+## T36 — Evidence recovery route, bounded read-back, verifier docs
+
+**Plan:** §8, §9. Raised by the T35 review (`docs/reviews/T35.md`).
+**Owns:** `src/cyberrange/api/routes/runs.py`, `src/cyberrange/api/schemas.py`, `src/cyberrange/policy/`, `tests/policy/`, `tests/api/test_t36_*.py`, `tests/api/routes_table.py`, `docs/openapi.json`, `src/cyberrange/cli.py`, `tests/cli/`, `src/cyberrange/runs/controller.py`, `tests/runs/`, `tests/web/test_designer_contract.py`, `docs/evidence-format.md`, `docs/runbooks/`, `tests/e2e/test_runbooks.py`
+**Depends:** T35
+
+1. `POST /runs/{id}/evidence/recover` over `RunController.recover_evidence`, gated by a new
+   T03 action (operator / tenant admin / security approver; never trainee or vendor),
+   tenant-scoped (identical 404s), idempotent, audited; optional CLI command against the
+   served API only if it fits the existing CLI pattern. Document it in the closeout runbook.
+2. Bound the per-sample read-back (e.g. verify newly stored artifacts plus a bounded rotating
+   sample of older ones) so cost does not grow with run length; keep a test that every stored
+   artifact is eventually checked.
+3. `docs/evidence-format.md`: the package manifest and digest rule (including
+   `refused_by_store` excluded while empty) for external verifiers.
+4. Fold the T35 monitor-vocabulary drift guard into `tests/web/test_designer_contract.py`
+   and remove the duplicate.
 
 Acceptance: each item has a test that fails without the change; all suites pass.
