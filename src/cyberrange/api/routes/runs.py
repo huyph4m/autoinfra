@@ -359,7 +359,11 @@ def recover_evidence(
     (``evidence_package_unavailable``), a package that fails verification
     (``evidence_integrity_failed``), a package that is not the one the run recorded
     (``recovery_package_mismatch``) and a store that holds different bytes
-    (``recovery_conflict``)."""
+    (``recovery_conflict``).
+
+    One failed call writes two audit events: this route's ``evidence.recover.request`` and
+    the ``evidence.package.recover`` event from ``evidence/recovery.py`` (which the controller
+    emits for the failures it detects). A refused request (403, 404, 422 body) writes neither."""
     ctx = lookups.run(g, run_id)
     g.require(
         Action.EVIDENCE_RECOVER,

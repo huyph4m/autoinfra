@@ -131,3 +131,17 @@ def test_the_documented_verifier_accepts_a_real_failed_runs_package(world: World
     assert flaky.refused and record.result is not None
     assert record.result.package_dir is not None
     assert _verifier()(record.result.package_dir) == []
+
+
+def test_the_documented_verifier_handles_a_non_zero_microsecond_created_at(
+    tmp_path: Path,
+) -> None:
+    """package.json keeps a non-zero fraction; the digest hashes it with six digits."""
+    root = _package(tmp_path, refused=False)
+    legacy = EvidencePackage.from_json((root / "package.json").read_text("utf-8"))
+    stamp = legacy.manifest.created_at.replace(microsecond=123456)
+    manifest = legacy.manifest.model_copy(update={"created_at": stamp})
+    package = EvidencePackage(manifest=manifest, digest=manifest_digest(manifest))
+    (root / "package.json").write_text(package.to_json(), "utf-8")
+    assert "2026-01-01T00:00:00.123456Z" in (root / "package.json").read_text()
+    assert _verifier()(str(root)) == []

@@ -60,8 +60,8 @@ The envelope has two keys:
 1. Take every field of the manifest object, and every field of each entry, including those
    whose value is `null` or `false`.
 2. Write `created_at` with microseconds: `YYYY-MM-DDTHH:MM:SS.ffffffZ` (for example
-   `2026-01-01T00:00:00.000000Z`). The `package.json` spelling has no fraction, so a verifier
-   that hashes the file's text unchanged gets the wrong digest.
+   `2026-01-01T00:00:00.000000Z`). The `package.json` spelling drops a zero fraction (and keeps
+   a non-zero one), so a verifier that hashes the file's text unchanged gets the wrong digest.
 3. **`refused_by_store` is excluded from the hashed form while it is empty, and committed
    (included, sorted) when it is not.** Every package exported before the field existed has
    no such key and still verifies; a package that lists a refusal cannot have the listing

@@ -325,3 +325,24 @@ def test_a_store_holding_different_bytes_is_409_recovery_conflict(scene: Scene) 
     assert response.status_code == 409 and response.json()["code"] == "recovery_conflict"
     (event,) = scene.audit("evidence.recover.request")
     assert event.outcome is AuditOutcome.FAILURE and event.details["result"] == "recovery_conflict"
+
+
+@pytest.mark.parametrize("reason", ["password=hunter2 restored", "api_key: abc123 restored"])
+def test_a_secret_like_reason_is_refused_before_any_work(scene: Scene, reason: str) -> None:
+    scene.heal()
+    before = scene.env.services.artifacts.list("tenant-a")
+    response = scene.api.post(scene.url, OPERATOR, {"reason": reason})
+    assert response.status_code == 422, response.text
+    assert "hunter2" not in response.text and "abc123" not in response.text
+    assert scene.env.services.artifacts.list("tenant-a") == before, "no recovery ran"
+    assert not scene.audit("evidence.recover.request")
+    assert not scene.audit("evidence.package.recover")
+    assert scene.api.post(scene.url, OPERATOR, BODY).status_code == 200  # still recoverable
+
+
+@pytest.mark.parametrize("reason", [" ", "\t\n", "   "])
+def test_a_blank_reason_is_refused(scene: Scene, reason: str) -> None:
+    scene.heal()
+    response = scene.api.post(scene.url, OPERATOR, {"reason": reason})
+    assert response.status_code == 422, response.text
+    assert not scene.audit("evidence.package.recover")
