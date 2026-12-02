@@ -324,7 +324,11 @@ class RunController:
             raise RunStateError(
                 "evidence can be recovered only from a closed run", details={"run_id": run_id}
             )
-        if record.result.package_dir is None:
+        if (
+            record.result.package_dir is None
+            or record.result.package_id is None
+            or record.result.package_digest is None
+        ):
             raise RunPreconditionError(
                 "the run has no exported evidence package", details={"run_id": run_id}
             )
@@ -337,6 +341,8 @@ class RunController:
             tenant=record.tenant,
             run_id=record.id,
             correlation_id=record.correlation_id,
+            expected_package_id=record.result.package_id,
+            expected_digest=record.result.package_digest,
             actor=actor,
         )
 

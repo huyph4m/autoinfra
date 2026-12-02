@@ -80,3 +80,20 @@ def test_a_callable_receives_the_default_and_returns_the_replacement() -> None:
         assert services.artifacts is services.controller._artifacts
     finally:
         services.close()
+
+
+def test_a_callable_store_object_is_a_replacement_not_a_factory() -> None:
+    """A replacement store that happens to define ``__call__`` must not be misread as a
+    factory and called with the default."""
+    clock, ids = FixedClock(DEFAULT_EPOCH), SequentialIdFactory()
+
+    class CallableStore(InMemoryArtifactStore):
+        def __call__(self, default: Any) -> Any:  # pragma: no cover - must never run
+            raise AssertionError("treated as a factory")
+
+    store = CallableStore(clock=clock, ids=ids)
+    services = _build(artifacts=store)
+    try:
+        assert services.artifacts is store
+    finally:
+        services.close()

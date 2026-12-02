@@ -65,12 +65,17 @@ def recover_refused_artifacts(
     tenant: str,
     run_id: str,
     correlation_id: str,
+    expected_package_id: str,
+    expected_digest: str,
     actor: str,
 ) -> RecoveryResult:
     """Re-ingest the refused artifacts of the verified package at ``package_dir``.
 
     ``tenant``, ``run_id`` and ``correlation_id`` are the run's own (from its record): a
-    package that is not that run's, or is another tenant's, is "not found". Idempotent:
+    package that is not that run's, or is another tenant's, is "not found". ``expected_package_id``
+    and ``expected_digest`` are what the run recorded when it exported the package: a package
+    that is merely self-consistent (for example forged and re-hashed) is refused with
+    ``recovery_package_mismatch`` before anything is read or written. Idempotent:
     running it again after a full recovery changes nothing."""
     root = Path(package_dir)
     verification = verify_package_dir(root)  # package_not_found is raised, not swallowed
@@ -87,6 +92,14 @@ def recover_refused_artifacts(
     ):
         _emit_unverified(audit, clock, ids, actor, tenant, run_id, correlation_id, "wrong_package")
         raise NotFoundError("evidence package not found", code="package_not_found")
+
+    if package.package_id != expected_package_id or package.digest != expected_digest:
+        _emit(audit, clock, ids, actor, package, tenant, AuditOutcome.FAILURE, "package_mismatch")
+        raise ConflictError(
+            "the package is not the one the run recorded",
+            code="recovery_package_mismatch",
+            details={"run_id": run_id},
+        )
 
     manifest = package.manifest
     if manifest.reservation_id is None:

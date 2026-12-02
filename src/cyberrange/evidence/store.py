@@ -331,8 +331,13 @@ class _BaseArtifactStore:
             self._write_blob(PROBE_TENANT, probe_hash, payload)
             try:
                 back = self._read_blob(PROBE_TENANT, probe_hash)
-            finally:
-                self._delete_blob(PROBE_TENANT, probe_hash)
+            except BaseException as exc:
+                try:
+                    self._delete_blob(PROBE_TENANT, probe_hash)
+                except Exception as cleanup:  # the read error is the one that propagates
+                    exc.add_note(f"probe cleanup failed: {type(cleanup).__name__}")
+                raise
+            self._delete_blob(PROBE_TENANT, probe_hash)
         if back != payload:
             raise EvidenceStoreUnavailableError("the store did not read back a probe it wrote")
 

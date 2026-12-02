@@ -129,15 +129,13 @@ def test_a_ping_failure_ranks_with_the_store_check_after_path_and_health(world: 
 def test_the_read_back_catches_a_stored_artifact_that_no_longer_hashes_true(
     world: World,
 ) -> None:
-    """The ping cannot see corruption of what is already stored; the read-back can. (Only the
-    early artifacts exist while the monitors sample, so the read-back covers all of them
-    rather than rotating through a list that has one entry.)"""
+    """The ping cannot see corruption of what is already stored; the read-back can. Here the
+    first (and, at sample time, only) stored artifact is the one corrupted."""
 
     def corrupt(run_id: str, phase: Any, elapsed: int) -> None:
         if phase is RunPhase.STIMULUS and elapsed >= 20:
-            tenant_blobs = world.artifacts._blobs[TENANT]
-            for content_hash in tenant_blobs:
-                tenant_blobs[content_hash] = b"tampered"
+            first = world.artifacts.list(TENANT, run_id=run_id)[0]  # first stored only
+            world.artifacts._blobs[TENANT][first.content_hash] = b"tampered"
 
     world.on_tick(corrupt)
     record = world.run(CASE)
@@ -181,6 +179,36 @@ def test_a_healthy_run_marks_nothing(world: World) -> None:
     record = world.run(CASE)
     raw = json.loads((Path(record.result.package_dir) / "package.json").read_text("utf-8"))
     assert "refused_by_store" not in raw["manifest"]
+
+
+@pytest.mark.parametrize("bad", ["art_a", "art_b", "art_c"])
+def test_the_read_back_checks_every_stored_artifact_not_just_one(world: World, bad: str) -> None:
+    """Only one artifact exists while a real run samples, so pin the loop directly: whichever
+    stored artifact is the corrupt one (first, middle or last), the check finds it."""
+    from types import SimpleNamespace
+
+    record = world.run(CASE)
+    verified: list[str] = []
+
+    class Store:
+        def ping(self) -> None:
+            return None
+
+        def verify(self, tenant: str, artifact_id: str) -> None:
+            verified.append(artifact_id)
+            if artifact_id == bad:
+                raise OSError("corrupt")
+
+    noted: list[str] = []
+    controller = world.controller
+    controller._artifacts = Store()  # type: ignore[assignment]
+    controller._note_store_failure = lambda run_id, work, name, exc: (  # type: ignore[method-assign]
+        noted.append(name),
+        work.store_failures.setdefault(name, "x"),
+    )
+    work = SimpleNamespace(store_failures={}, artifact_ids=["art_a", "art_b", "art_c"])
+    assert controller._check_store(record.id, work) == ["store_check"]
+    assert noted == ["store_check"] and bad in verified
 
 
 def test_recovery_restores_the_store_but_not_the_validity(world: World) -> None:
@@ -247,6 +275,43 @@ def test_recovery_refuses_a_tampered_package(world: World) -> None:
         world.controller.recover_evidence(record.id, tenant=TENANT, actor="operator-1")
     assert getattr(raised.value, "code", "") == "package_verification_failed"
     assert world.artifacts.list(TENANT) == before
+
+
+def test_recovery_refuses_a_forged_but_self_consistent_package(world: World) -> None:
+    """Reviewer's attack: change a refused artifact's bytes and entry hash, recompute the
+    digest. The package verifies on its own but is not the package the run recorded."""
+    import hashlib
+
+    from cyberrange.evidence.package import PackageManifest, manifest_digest
+
+    record, flaky, _ = _failed_run(world)
+    root = Path(record.result.package_dir)
+    package = EvidencePackage.from_json((root / "package.json").read_text("utf-8"))
+    victim = package.manifest.refused_by_store[0]
+    forged_bytes = b'{"forged": true}'
+    (root / "artifacts" / victim).write_bytes(forged_bytes)
+    doc = json.loads((root / "package.json").read_text("utf-8"))
+    entry = next(e for e in doc["manifest"]["entries"] if e["name"] == victim)
+    entry["content_hash"] = "sha256:" + hashlib.sha256(forged_bytes).hexdigest()
+    entry["size_bytes"] = len(forged_bytes)
+    manifest = PackageManifest.parse(doc["manifest"])
+    forged = EvidencePackage(manifest=manifest, digest=manifest_digest(manifest))
+    (root / "package.json").write_text(forged.to_json(), "utf-8")
+    assert verify_package_dir(root).ok and forged.digest != record.result.package_digest
+    _heal(world, flaky)
+    before = world.artifacts.list(TENANT)
+
+    with pytest.raises(Exception) as raised:
+        world.controller.recover_evidence(record.id, tenant=TENANT, actor="operator-1")
+    assert getattr(raised.value, "code", "") == "recovery_package_mismatch"
+    assert world.artifacts.list(TENANT) == before
+    events = [
+        r.event
+        for r in world.audit.query(subject_id=record.id)
+        if r.event.action == "evidence.package.recover"
+    ]
+    (event,) = events
+    assert event.outcome is AuditOutcome.FAILURE and event.details["result"] == "package_mismatch"
 
 
 def test_recovery_is_scoped_to_the_runs_tenant_and_to_closed_runs(world: World) -> None:

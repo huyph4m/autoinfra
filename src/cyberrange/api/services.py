@@ -223,14 +223,17 @@ def _inventory(settings: Settings) -> Inventory:
     return inventory
 
 
-def _override[T](override: T | Callable[[T], T] | None, default: T) -> T:
-    """The test-only override for a composed part: nothing keeps the default, a callable maps
-    the default to its replacement, anything else is the replacement."""
+def _override[T](override: T | Callable[[T], T] | None, default: T, kind: type) -> T:
+    """The test-only override for a composed part: nothing keeps the default; an object that
+    implements the part's protocol (``kind``) is the replacement, even if it is also callable;
+    any other callable maps the default to its replacement."""
     if override is None:
         return default
+    if isinstance(override, kind):
+        return override
     if callable(override):
-        return override(default)  # type: ignore[no-any-return]
-    return override
+        return override(default)
+    raise TypeError(f"override must implement {kind.__name__} or be a callable returning one")
 
 
 def build_services(
@@ -471,11 +474,11 @@ def _build_services(
         if sqlite
         else InMemoryArtifactStore(clock=clock, ids=ids, audit=audit)
     )
-    artifacts = _override(artifacts, default_artifacts)
+    artifacts = _override(artifacts, default_artifacts, ArtifactStore)
     default_probe: RangeProbe = SimulatedRangeProbe(
         clock=clock, provider=provider, seed=settings.probe_seed
     )
-    probe = _override(probe, default_probe)
+    probe = _override(probe, default_probe, RangeProbe)
     controller = RunController(
         store=track(SqliteRunStore(root / "runs.db")) if sqlite else InMemoryRunStore(),
         adapters=stimulus_adapters,

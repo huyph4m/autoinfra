@@ -196,6 +196,9 @@ def _recover(env: Env, package_dir: Path, **overrides: Any) -> Any:
         "correlation_id": COR,
         "actor": "operator-1",
     }
+    recorded = EvidencePackage.from_json((package_dir / PACKAGE_JSON).read_text("utf-8"))
+    kwargs["expected_package_id"] = recorded.package_id  # what the run would have recorded
+    kwargs["expected_digest"] = recorded.digest
     kwargs.update(overrides)
     return recover_refused_artifacts(package_dir, **kwargs)
 
@@ -313,6 +316,44 @@ def test_recovery_rechecks_the_bytes_it_ingests_even_if_they_change_after_verifi
     assert event.details["result"] == "hash_mismatch"
 
 
+def test_recovery_refuses_a_coherent_forgery_that_is_not_the_recorded_package(
+    env: Env, tmp_path: Path
+) -> None:
+    """Change a refused artifact's bytes AND its entry hash AND recompute the digest: the
+    package is self-consistent and verifies, but it is not the one the run recorded."""
+    from cyberrange.evidence.package import PackageManifest, manifest_digest
+
+    genuine = _builder(refused=REFUSED).export_dir(tmp_path / "p")
+    root = tmp_path / "p"
+    forged_bytes = b'{"alerts": 999}'
+    (root / ARTIFACT_DIR / "ids_alerts.json").write_bytes(forged_bytes)
+    doc = json.loads((root / PACKAGE_JSON).read_text("utf-8"))
+    entry = next(e for e in doc["manifest"]["entries"] if e["name"] == "ids_alerts.json")
+    entry["content_hash"] = "sha256:" + hashlib.sha256(forged_bytes).hexdigest()
+    entry["size_bytes"] = len(forged_bytes)
+    manifest = PackageManifest.parse(doc["manifest"])
+    forged = EvidencePackage(manifest=manifest, digest=manifest_digest(manifest))
+    (root / PACKAGE_JSON).write_text(forged.to_json(), "utf-8")
+    assert verify_package_dir(root).ok and forged.digest != genuine.digest  # coherent forgery
+
+    with pytest.raises(ConflictError) as raised:
+        _recover(
+            env,
+            root,
+            expected_package_id=genuine.package_id,
+            expected_digest=genuine.digest,
+        )
+    assert raised.value.code == "recovery_package_mismatch"
+    assert env.store.list(TENANT) == ()  # nothing written
+    (event,) = _recovery_events(env)
+    assert event.outcome is AuditOutcome.FAILURE and event.details["result"] == "package_mismatch"
+
+    # a package with the right digest but another package ID is refused as well
+    with pytest.raises(ConflictError):
+        _recover(env, root, expected_package_id="evp_999999", expected_digest=forged.digest)
+    assert env.store.list(TENANT) == ()
+
+
 def test_recovery_refuses_a_missing_artifact_file(env: Env, tmp_path: Path) -> None:
     _builder(refused=REFUSED).export_dir(tmp_path / "p")
     (tmp_path / "p" / ARTIFACT_DIR / "trex_counters.json").unlink()
@@ -374,3 +415,16 @@ def test_recovery_needs_a_reservation(env: Env, tmp_path: Path) -> None:
 
 def test_recording_sink_fixture_is_the_real_one(env: Env) -> None:
     assert isinstance(env.audit, RecordingAuditSink)
+
+
+def test_a_failing_probe_cleanup_does_not_mask_the_original_error() -> None:
+    class Broken(InMemoryArtifactStore):
+        def _read_blob(self, tenant: str, content_hash: str) -> bytes | None:
+            raise OSError("read failed")
+
+        def _delete_blob(self, tenant: str, content_hash: str) -> None:
+            raise PermissionError("cannot delete")
+
+    with pytest.raises(OSError, match="read failed") as raised:
+        Broken(clock=FixedClock(), ids=SequentialIdFactory()).ping()
+    assert any("cleanup failed" in n for n in raised.value.__notes__)
