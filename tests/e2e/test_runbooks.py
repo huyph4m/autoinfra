@@ -276,3 +276,20 @@ def test_the_emergency_runbook_uses_the_emergency_routes_and_has_no_manual_worka
     assert ("GET", "/reservations/{id}/quarantine") in calls
     assert ("POST", "/reservations/{id}/quarantine/lift") in calls
     assert "no route to lift" not in text.lower()
+
+
+def test_the_closeout_runbook_documents_evidence_recovery() -> None:
+    """T36: the closeout runbook calls the served recovery route (with a reason and an
+    Idempotency-Key, and no package path, ID or digest) and says the run stays invalid."""
+    text = (RUNBOOKS / "closeout.md").read_text(encoding="utf-8")
+    calls = [
+        curl_target(s.line)
+        for s in snippets("curl")
+        if s.file == "closeout.md" and "/evidence/recover" in s.line
+    ]
+    assert len(calls) == 1
+    method, path, body = calls[0]
+    assert (method, path) == ("POST", "/runs/$RUN_ID/evidence/recover")
+    assert body is not None and set(json.loads(body)) == {"reason"}
+    assert "Idempotency-Key" in text and "stays `invalid`" in text
+    assert "recovery_conflict" in text and "recovery_package_mismatch" in text

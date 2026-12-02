@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from cyberrange.domain import EvidenceValidity, Role, RunState, VpnProtocol
+from cyberrange.domain import EvidenceValidity, Role, RunState, VpnProtocol, check_no_secrets
 from cyberrange.testcases import EnforcementMode
 
 
@@ -371,6 +371,31 @@ class EvidenceView(View):
     verified: bool
     problems: list[str]
     entries: list[dict[str, Any]]
+
+
+class EvidenceRecoverRequest(StrictRequest):
+    """Why the operator is recovering. Nothing else is accepted: the package, its ID and its
+    digest all come from the run record, never from the caller."""
+
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_is_recordable(cls, value: str) -> str:
+        """The reason goes into the audit trail, which refuses secrets and commands. Screen
+        it here, before any recovery work, with the same check; and refuse a blank one."""
+        if not value.strip():
+            raise ValueError("a reason is required")
+        check_no_secrets({"reason": value})
+        return value
+
+
+class EvidenceRecoverView(View):
+    run_id: str
+    package_id: str
+    recovered: list[str]
+    already_present: list[str]
+    artifact_ids: list[str]
 
 
 class ScorecardView(View):

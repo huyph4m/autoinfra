@@ -37,11 +37,13 @@ from cyberrange.api.context import (
 from cyberrange.api.routes.ranges import job_location, job_view
 from cyberrange.api.views import run_view
 from cyberrange.domain import (
+    AuditOutcome,
     ConflictError,
     DomainValidationError,
     IdPrefix,
     LinkType,
     NodeType,
+    NotFoundError,
     Plane,
     RangeState,
     Role,
@@ -49,6 +51,7 @@ from cyberrange.domain import (
     SafetyClass,
     derive_key,
 )
+from cyberrange.evidence import PackageVerificationError
 from cyberrange.inventory import ReservationState
 from cyberrange.policy import Action
 from cyberrange.runs import RunNotApprovedError, RunRecord, RunRequest
@@ -333,3 +336,93 @@ def run_timeline(run_id: str, g: GateDep) -> m.TimelineView:
         monitor_events=[e.to_data() for e in record.monitor_events],
         stop=record.stop.to_data() if record.stop else None,
     )
+
+
+@router.post(
+    "/runs/{run_id}/evidence/recover",
+    response_model=m.EvidenceRecoverView,
+    summary="Re-ingest into the evidence store what it refused during this closed run (audited)",
+)
+def recover_evidence(
+    run_id: str,
+    body: m.EvidenceRecoverRequest,
+    request: Request,
+    g: GateDep,
+    key: IdempotencyKeyDep,
+):
+    """Recovery restores storage, never validity: the run stays ``invalid``.
+
+    The package, its ID and its digest come from the run record alone; the caller supplies
+    only a ``reason``. Statuses: 404 for a run that is missing or another tenant's (identical
+    bodies), 409 for a run that is not closed (``run_state_invalid``), a run with no package
+    (``run_precondition_failed``), a package that is missing or not the run's
+    (``evidence_package_unavailable``), a package that fails verification
+    (``evidence_integrity_failed``), a package that is not the one the run recorded
+    (``recovery_package_mismatch``) and a store that holds different bytes
+    (``recovery_conflict``).
+
+    One failed call writes two audit events: this route's ``evidence.recover.request`` and
+    the ``evidence.package.recover`` event from ``evidence/recovery.py`` (which the controller
+    emits for the failures it detects). A refused request (403, 404, 422 body) writes neither."""
+    ctx = lookups.run(g, run_id)
+    g.require(
+        Action.EVIDENCE_RECOVER,
+        resource_type="evidence",
+        resource_id=ctx.record.id,
+        reservation=ctx.reservation,
+    )
+    record = ctx.record
+
+    def audit(outcome: AuditOutcome, details: dict[str, Any]) -> None:
+        g.event(
+            "evidence.recover.request",
+            "run",
+            record.id,
+            outcome,
+            correlation_id=record.correlation_id,
+            details={"reason": body.reason, **details},
+        )
+
+    def work() -> m.EvidenceRecoverView:
+        try:
+            result = g.s.controller.recover_evidence(
+                record.id, tenant=g.principal.tenant, actor=g.principal.id
+            )
+        except PackageVerificationError as exc:
+            problems = list(exc.details.get("problems", []))
+            audit(AuditOutcome.FAILURE, {"result": "evidence_integrity_failed"})
+            raise ConflictError(
+                "the evidence package failed verification; nothing was recovered",
+                code="evidence_integrity_failed",
+                details={"problems": problems},
+            ) from exc
+        except (NotFoundError, DomainValidationError) as exc:
+            if exc.code != "package_not_found":
+                audit(AuditOutcome.FAILURE, {"result": exc.code})
+                raise
+            audit(AuditOutcome.FAILURE, {"result": "evidence_package_unavailable"})
+            raise ConflictError(
+                "the run's evidence package is missing or is not this run's",
+                code="evidence_package_unavailable",
+            ) from exc
+        except Exception as exc:
+            audit(AuditOutcome.FAILURE, {"result": getattr(exc, "code", type(exc).__name__)})
+            raise
+        audit(
+            AuditOutcome.SUCCESS,
+            {
+                "result": "recovered",
+                "package_id": result.package_id,
+                "recovered": list(result.recovered),
+                "already_present": list(result.already_present),
+            },
+        )
+        return m.EvidenceRecoverView(
+            run_id=result.run_id,
+            package_id=result.package_id,
+            recovered=list(result.recovered),
+            already_present=list(result.already_present),
+            artifact_ids=list(result.artifact_ids),
+        )
+
+    return run_idempotent(g.s, g.principal, request, key, body, 200, work)

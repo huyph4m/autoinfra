@@ -1033,6 +1033,66 @@
         "title": "EnforcementRequestView",
         "type": "object"
       },
+      "EvidenceRecoverRequest": {
+        "additionalProperties": false,
+        "description": "Why the operator is recovering. Nothing else is accepted: the package, its ID and its\ndigest all come from the run record, never from the caller.",
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "EvidenceRecoverRequest",
+        "type": "object"
+      },
+      "EvidenceRecoverView": {
+        "additionalProperties": false,
+        "properties": {
+          "already_present": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Already Present",
+            "type": "array"
+          },
+          "artifact_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Artifact Ids",
+            "type": "array"
+          },
+          "package_id": {
+            "title": "Package Id",
+            "type": "string"
+          },
+          "recovered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovered",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "package_id",
+          "recovered",
+          "already_present",
+          "artifact_ids"
+        ],
+        "title": "EvidenceRecoverView",
+        "type": "object"
+      },
       "EvidenceValidity": {
         "description": "Evidence qualification of a phase or run (plan §6.2 step 6, §9).",
         "enum": [
@@ -10452,6 +10512,117 @@
         "summary": "Download the verified evidence package as a zip (audited)",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/v1/runs/{run_id}/evidence/recover": {
+      "post": {
+        "description": "Recovery restores storage, never validity: the run stays ``invalid``.\n\nThe package, its ID and its digest come from the run record alone; the caller supplies\nonly a ``reason``. Statuses: 404 for a run that is missing or another tenant's (identical\nbodies), 409 for a run that is not closed (``run_state_invalid``), a run with no package\n(``run_precondition_failed``), a package that is missing or not the run's\n(``evidence_package_unavailable``), a package that fails verification\n(``evidence_integrity_failed``), a package that is not the one the run recorded\n(``recovery_package_mismatch``) and a store that holds different bytes\n(``recovery_conflict``).\n\nOne failed call writes two audit events: this route's ``evidence.recover.request`` and\nthe ``evidence.package.recover`` event from ``evidence/recovery.py`` (which the controller\nemits for the failures it detects). A refused request (403, 404, 422 body) writes neither.",
+        "operationId": "recover_evidence_api_v1_runs__run_id__evidence_recover_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceRecoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceRecoverView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Re-ingest into the evidence store what it refused during this closed run (audited)",
+        "tags": [
+          "runs"
         ]
       }
     },

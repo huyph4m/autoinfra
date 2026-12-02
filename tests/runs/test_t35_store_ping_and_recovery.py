@@ -181,10 +181,13 @@ def test_a_healthy_run_marks_nothing(world: World) -> None:
     assert "refused_by_store" not in raw["manifest"]
 
 
-@pytest.mark.parametrize("bad", ["art_a", "art_b", "art_c"])
-def test_the_read_back_checks_every_stored_artifact_not_just_one(world: World, bad: str) -> None:
-    """Only one artifact exists while a real run samples, so pin the loop directly: whichever
-    stored artifact is the corrupt one (first, middle or last), the check finds it."""
+@pytest.mark.parametrize("bad", ["art_00", "art_05", "art_11"])
+def test_the_read_back_eventually_checks_every_stored_artifact_not_just_one(
+    world: World, bad: str
+) -> None:
+    """T36 bounded it (new artifacts plus a rotating window of older ones), so the guarantee
+    is "eventually": whichever stored artifact is the corrupt one (first, middle or last),
+    repeated samples find it. Pinned on the loop directly, since a real run samples few."""
     from types import SimpleNamespace
 
     record = world.run(CASE)
@@ -206,8 +209,17 @@ def test_the_read_back_checks_every_stored_artifact_not_just_one(world: World, b
         noted.append(name),
         work.store_failures.setdefault(name, "x"),
     )
-    work = SimpleNamespace(store_failures={}, artifact_ids=["art_a", "art_b", "art_c"])
-    assert controller._check_store(record.id, work) == ["store_check"]
+    work = SimpleNamespace(
+        store_failures={},
+        artifact_ids=[f"art_{i:02d}" for i in range(12)],
+        readback_seen=0,
+        readback_cursor=0,
+    )
+    samples = 0
+    while not work.store_failures:
+        samples += 1
+        assert samples <= 12, "the corrupt artifact was never found"
+        controller._check_store(record.id, work)
     assert noted == ["store_check"] and bad in verified
 
 
