@@ -11,8 +11,8 @@
 
 Everything runs on the API composition with simulated backends. Monitor faults are injected
 into the run controller's simulated range probe (the same hook ``tests/runs`` uses); the
-probe is not part of the composition root's public surface, so ``probe_of`` reaches it
-through the controller and asserts its type.
+probe is on the composition root (``Services.probe``, overridable through
+``build_services(probe=...)``), so ``probe_of`` reads it there and asserts its type.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ RUN_START = DEFAULT_EPOCH + timedelta(days=1)
 
 
 def probe_of(w: World) -> SimulatedRangeProbe:
-    probe = w.services.controller._probe
+    probe = w.services.probe
     assert isinstance(probe, SimulatedRangeProbe)
     return probe
 

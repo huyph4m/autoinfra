@@ -58,6 +58,17 @@ class RetentionHoldError(ConflictError):
         )
 
 
+class EvidenceStoreUnavailableError(InvariantViolationError):
+    """The store failed its write-and-read-back probe: it cannot be trusted with evidence."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            "evidence store failed its write probe",
+            code="evidence_store_unavailable",
+            details={"reason": reason},
+        )
+
+
 class PackageVerificationError(InvariantViolationError):
     """An exported evidence package failed verification."""
 

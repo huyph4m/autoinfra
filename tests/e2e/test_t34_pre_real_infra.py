@@ -5,8 +5,9 @@
 * a quarantine is lifted over the API by an authorised role only, and restores no grant.
 
 Faults are injected through test-only seams: the simulated probe (as in T33) and
-``FlakyArtifactStore``, which wraps the real store on the controller and starts raising
-``OSError`` at an injected moment. Nothing in ``src`` can be told to fail."""
+``FlakyArtifactStore``, which wraps the real store through the ``build_services(artifacts=...)``
+override and starts raising ``OSError`` at an injected moment. Nothing in ``src`` can be told
+to fail."""
 
 from __future__ import annotations
 
@@ -39,6 +40,11 @@ class FlakyArtifactStore:
             self.refused.append(spec.name)
             raise OSError("evidence store unavailable")
         return self.inner.put(spec, content)
+
+    def ping(self) -> None:
+        if self.broken():
+            raise OSError("evidence store unavailable")
+        self.inner.ping()
 
     def verify(self, tenant: str, artifact_id: str) -> None:
         if self.broken():
@@ -85,11 +91,17 @@ def test_configuration_drift_stops_the_run_and_keeps_the_evidence(tmp_path: Path
 def test_an_evidence_store_failure_mid_run_stops_it_invalid_and_loses_nothing(
     tmp_path: Path,
 ) -> None:
-    with world(tmp_path) as w:
+    holder: dict[str, Any] = {}
+
+    def wrap(default: Any) -> FlakyArtifactStore:  # the build_services(artifacts=...) override
+        return FlakyArtifactStore(default, lambda: holder["w"].clock.now() >= at(120))
+
+    with world(tmp_path, artifacts=wrap) as w:
+        holder["w"] = w
         _, held, range_id, plan_id = ready_lab(w)
         controller = w.services.controller
-        flaky = FlakyArtifactStore(controller._artifacts, lambda: w.clock.now() >= at(120))
-        controller._artifacts = flaky  # test-only seam
+        flaky = w.services.artifacts
+        assert isinstance(flaky, FlakyArtifactStore)
 
         run = run_to_completion(w, range_id, plan_id)
 

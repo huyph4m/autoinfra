@@ -15,6 +15,7 @@ Public surface (import from ``cyberrange.evidence``):
 * Package - :class:`EvidencePackageBuilder`, :class:`EvidencePackage`,
   :class:`PackageManifest`, :class:`PackageEntry`, :func:`verify_package_dir`,
   :func:`verify_package_zip`, :class:`PackageVerification`.
+* Recovery - :func:`recover_refused_artifacts`, :class:`RecoveryResult` (T35).
 * Errors - :class:`ArtifactNotFoundError`, :class:`ArtifactDisposedError`,
   :class:`EvidenceIntegrityError`, :class:`RetentionHoldError`,
   :class:`PackageVerificationError`.
@@ -33,6 +34,7 @@ from cyberrange.evidence.errors import (
     ArtifactDisposedError,
     ArtifactNotFoundError,
     EvidenceIntegrityError,
+    EvidenceStoreUnavailableError,
     PackageVerificationError,
     RetentionHoldError,
 )
@@ -53,6 +55,7 @@ from cyberrange.evidence.qualification import (
     RequiredSource,
     qualify,
 )
+from cyberrange.evidence.recovery import RecoveryResult, recover_refused_artifacts
 from cyberrange.evidence.report import (
     ReportHistory,
     ReportStatus,
@@ -93,6 +96,7 @@ __all__ = [
     "EvidenceIntegrityError",
     "EvidencePackage",
     "EvidencePackageBuilder",
+    "EvidenceStoreUnavailableError",
     "ExpectedVsObservedRow",
     "FilesystemArtifactStore",
     "GroundTruthRecord",
@@ -108,6 +112,7 @@ __all__ = [
     "PhaseQualification",
     "PhaseScore",
     "QualificationResult",
+    "RecoveryResult",
     "ReportHistory",
     "ReportStatus",
     "RequiredSource",
@@ -122,6 +127,7 @@ __all__ = [
     "Tombstone",
     "build_scorecard",
     "qualify",
+    "recover_refused_artifacts",
     "verify_package_dir",
     "verify_package_zip",
 ]

@@ -83,7 +83,7 @@ from cyberrange.domain import (
     Role,
     SystemClock,
 )
-from cyberrange.evidence import FilesystemArtifactStore, InMemoryArtifactStore
+from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
 from cyberrange.inventory import (
     AllocationService,
     InMemoryInventoryStore,
@@ -116,6 +116,7 @@ from cyberrange.runs import (
     HmacSigner,
     InMemoryRunIdentityService,
     InMemoryRunStore,
+    RangeProbe,
     RecordingSourceIsolator,
     RunController,
     Signer,
@@ -157,6 +158,10 @@ class Services:
     resolver: StimulusResolver
     approvals: ApprovalService
     controller: RunController
+    probe: RangeProbe
+    """The range probe the run controller samples (the simulated one unless overridden)."""
+    artifacts: ArtifactStore
+    """The evidence artifact store the run controller writes to."""
     access: AccessService
     access_space: AccessAddressSpace
     provider: SiteRoutedBackend
@@ -218,6 +223,16 @@ def _inventory(settings: Settings) -> Inventory:
     return inventory
 
 
+def _override[T](override: T | Callable[[T], T] | None, default: T) -> T:
+    """The test-only override for a composed part: nothing keeps the default, a callable maps
+    the default to its replacement, anything else is the replacement."""
+    if override is None:
+        return default
+    if callable(override):
+        return override(default)  # type: ignore[no-any-return]
+    return override
+
+
 def build_services(
     settings: Settings | None = None,
     *,
@@ -228,8 +243,15 @@ def build_services(
     tick_hook: TickHook | None = None,
     client_factory: ClientFactory | None = None,
     connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    probe: RangeProbe | Callable[[RangeProbe], RangeProbe] | None = None,
+    artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None = None,
 ) -> Services:
     """Wire the platform. See the module docstring for what is real and what is simulated.
+
+    ``probe`` and ``artifacts`` are **test-only** overrides of the run controller's range
+    probe and evidence store (T35); production passes neither and gets the defaults. Each is
+    either a replacement instance or a callable that receives the default and returns the
+    replacement (so a test can wrap the real store to inject a failure).
 
     If composition fails part-way (a vCenter that does not answer, a missing VDS, a bad
     store), everything opened so far - already-connected vCenter clients, stores, the scratch
@@ -245,6 +267,8 @@ def build_services(
             tick_hook=tick_hook,
             client_factory=client_factory,
             connect_timeout_seconds=connect_timeout_seconds,
+            probe=probe,
+            artifacts=artifacts,
             closers=closers,
         )
     except BaseException as exc:
@@ -266,6 +290,8 @@ def _build_services(
     tick_hook: TickHook | None,
     client_factory: ClientFactory | None,
     connect_timeout_seconds: float,
+    probe: RangeProbe | Callable[[RangeProbe], RangeProbe] | None,
+    artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None,
     closers: list[Callable[[], None]],
 ) -> Services:
     settings = settings or Settings()
@@ -440,11 +466,16 @@ def _build_services(
         audit=audit,
     )
     package_root = root / "packages"
-    artifacts = (
+    default_artifacts: ArtifactStore = (
         FilesystemArtifactStore(root / "artifacts", clock=clock, ids=ids, audit=audit)
         if sqlite
         else InMemoryArtifactStore(clock=clock, ids=ids, audit=audit)
     )
+    artifacts = _override(artifacts, default_artifacts)
+    default_probe: RangeProbe = SimulatedRangeProbe(
+        clock=clock, provider=provider, seed=settings.probe_seed
+    )
+    probe = _override(probe, default_probe)
     controller = RunController(
         store=track(SqliteRunStore(root / "runs.db")) if sqlite else InMemoryRunStore(),
         adapters=stimulus_adapters,
@@ -454,7 +485,7 @@ def _build_services(
         signer=signer or HmacSigner.for_testing(settings.signing_key_ref),
         artifacts=artifacts,
         audit=audit,
-        probe=SimulatedRangeProbe(clock=clock, provider=provider, seed=settings.probe_seed),
+        probe=probe,
         identities=InMemoryRunIdentityService(),
         isolator=RecordingSourceIsolator(),
         provider=provider,
@@ -541,6 +572,8 @@ def _build_services(
         resolver=resolver,
         approvals=approvals,
         controller=controller,
+        probe=probe,
+        artifacts=artifacts,
         access=access,
         access_space=access_space,
         provider=provider,

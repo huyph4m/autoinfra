@@ -22,9 +22,9 @@ import zipfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 from pydantic_core import PydanticCustomError
 
 from cyberrange.domain import (
@@ -43,7 +43,7 @@ from cyberrange.domain import (
     canonical_hash,
     hash_bytes,
 )
-from cyberrange.evidence.artifacts import ArtifactKind, PackageEntry
+from cyberrange.evidence.artifacts import ArtifactKind, ArtifactName, PackageEntry
 from cyberrange.evidence.errors import PackageVerificationError
 from cyberrange.evidence.qualification import QualificationResult
 from cyberrange.evidence.scorecard import Scorecard
@@ -69,6 +69,21 @@ class PackageManifest(DomainModel):
     created_at: UtcDatetime
     overall_validity: EvidenceValidity | None = None
     entries: tuple[PackageEntry, ...] = Field(min_length=1)
+    refused_by_store: tuple[ArtifactName, ...] = ()
+    """Names of entries the artifact store refused while the run was live (T35). Their bytes
+    are in the package but not in the store; recovery re-ingests exactly these. Empty for a
+    package whose every artifact was stored, and for every package written before T35."""
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_refusals(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Serialise without ``refused_by_store`` while it is empty.
+
+        That is exactly the shape of every package exported before T35 (see
+        :func:`manifest_digest` for the matching digest rule)."""
+        data: dict[str, Any] = handler(self)
+        if not data.get("refused_by_store"):
+            data.pop("refused_by_store", None)
+        return data
 
     @model_validator(mode="after")
     def _unique_sorted(self) -> PackageManifest:
@@ -77,6 +92,15 @@ class PackageManifest(DomainModel):
             raise PydanticCustomError("duplicate_entry", "artifact names must be unique")
         if names != sorted(names):
             raise PydanticCustomError("unsorted_entries", "entries must be sorted by name")
+        refused = list(self.refused_by_store)
+        if refused != sorted(set(refused)):
+            raise PydanticCustomError(
+                "unsorted_refused", "refused entries must be unique and sorted by name"
+            )
+        if not set(refused) <= set(names):
+            raise PydanticCustomError(
+                "unknown_refused", "a refused entry must be an entry of the package"
+            )
         return self
 
     def entry(self, name: str) -> PackageEntry | None:
@@ -84,6 +108,19 @@ class PackageManifest(DomainModel):
             if item.name == name:
                 return item
         return None
+
+
+def manifest_digest(manifest: PackageManifest) -> str:
+    """The canonical hash that commits to a package manifest.
+
+    ``refused_by_store`` joined the manifest after packages were already being exported. While
+    it is empty it is left out of the hashed form, which is exactly the form every earlier
+    package was hashed in, so older packages keep verifying (the serialised JSON drops it
+    too). Once it lists a refusal it is part of the digest, so the marking cannot be added or
+    removed without breaking verification."""
+    if manifest.refused_by_store:
+        return canonical_hash(manifest)
+    return canonical_hash(manifest, exclude=("refused_by_store",))
 
 
 class EvidencePackage(DomainModel):
@@ -94,7 +131,7 @@ class EvidencePackage(DomainModel):
 
     @model_validator(mode="after")
     def _digest_matches(self) -> EvidencePackage:
-        if self.digest != canonical_hash(self.manifest):
+        if self.digest != manifest_digest(self.manifest):
             raise PydanticCustomError(
                 "package_digest_mismatch", "digest does not match the package manifest"
             )
@@ -158,6 +195,17 @@ class EvidencePackageBuilder:
         self._scorecard: Scorecard | None = None
         self._qualification: QualificationResult | None = None
         self._overall_validity: EvidenceValidity | None = None
+        self._refused: set[str] = set()
+
+    def mark_refused(self, name: str) -> None:
+        """Record that the artifact store refused ``name``; the manifest will say so."""
+        if name not in self._entries:
+            raise DomainValidationError(
+                "cannot mark an unknown artifact as refused",
+                code="unknown_artifact",
+                details={"name": name},
+            )
+        self._refused.add(name)
 
     def add_artifact(
         self,
@@ -251,8 +299,9 @@ class EvidencePackageBuilder:
             created_at=self._clock.now(),
             overall_validity=self._overall_validity,
             entries=entries,
+            refused_by_store=tuple(sorted(self._refused)),
         )
-        return EvidencePackage(manifest=manifest, digest=canonical_hash(manifest))
+        return EvidencePackage(manifest=manifest, digest=manifest_digest(manifest))
 
     # --- export -----------------------------------------------------------
 
@@ -299,7 +348,7 @@ def _verify_entries(
 ) -> list[str]:
     problems: list[str] = []
     manifest = package.manifest
-    if package.digest != canonical_hash(manifest):
+    if package.digest != manifest_digest(manifest):
         problems.append("manifest_digest_mismatch")
     expected = {e.name for e in manifest.entries}
     for extra in sorted(present_names - expected):
