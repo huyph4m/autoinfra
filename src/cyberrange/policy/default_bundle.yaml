@@ -137,6 +137,10 @@ authorization:
     roles: [evaluator]
     conditions: [reservation_member]
 
+  - id: authz.evidence.recover_admin
+    actions: [evidence.recover]
+    roles: [range_operator, tenant_admin, security_approver]
+
   # ---- access ---------------------------------------------------------------------------
   - id: authz.access.revoke_admin
     actions: [access.revoke]

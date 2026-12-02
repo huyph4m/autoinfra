@@ -130,6 +130,9 @@ EXPECTED: dict[Action, dict[Role, Effect]] = {
         (R.RANGE_OPERATOR, R.TENANT_ADMIN, R.AUDITOR, R.TRAINER, R.EVALUATOR), ALLOW
     ),
     A.EVIDENCE_EXPORT: dict.fromkeys((R.TENANT_ADMIN, R.AUDITOR, R.EVALUATOR), ALLOW),
+    A.EVIDENCE_RECOVER: dict.fromkeys(
+        (R.RANGE_OPERATOR, R.TENANT_ADMIN, R.SECURITY_APPROVER), ALLOW
+    ),
     A.ACCESS_REVOKE: dict.fromkeys(
         (
             R.RANGE_OPERATOR,

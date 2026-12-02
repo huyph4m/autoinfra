@@ -207,6 +207,29 @@ class _Unstored:
     content_hash: str
 
 
+READBACK_WINDOW = 4
+"""Older artifacts re-verified per monitor sample (on top of every artifact stored since the
+previous sample), so a sample's cost does not grow with the length of the run."""
+
+
+def readback_batch(
+    artifact_ids: Sequence[str], seen: int, cursor: int, window: int = READBACK_WINDOW
+) -> tuple[list[str], int]:
+    """The artifact IDs one sample verifies, and the cursor for the next sample.
+
+    Always every ID stored since the last sample (``artifact_ids[seen:]``), plus up to
+    ``window`` of the older ones taken round-robin from ``cursor``: every older artifact is
+    therefore re-verified within ``ceil(older / window)`` samples."""
+    fresh = list(artifact_ids[seen:])
+    older = list(artifact_ids[:seen])
+    if not older or window <= 0:
+        return fresh, 0
+    start = cursor % len(older)
+    count = min(window, len(older))
+    rotating = [older[(start + i) % len(older)] for i in range(count)]
+    return fresh + rotating, (start + count) % len(older)
+
+
 @dataclass
 class _RunWork:
     """Per-run working state that lives only while the controller drives the run."""
@@ -223,6 +246,10 @@ class _RunWork:
     health_hash: str | None = None
     artifacts: dict[str, tuple[ArtifactKind, bytes, str | None]] = field(default_factory=dict)
     artifact_ids: list[str] = field(default_factory=list)
+    readback_seen: int = 0
+    """How many of ``artifact_ids`` an earlier sample's read-back has already covered."""
+    readback_cursor: int = 0
+    """Where the rotating window over those older artifacts resumes."""
     invalid_phases: dict[RunPhase, list[str]] = field(default_factory=dict)
     interrupted: dict[RunPhase, str] = field(default_factory=dict)
     engines_started_at: datetime | None = None
@@ -2537,9 +2564,11 @@ class RunController:
 
         * ``ping`` proves the store can write and read back right now, so a store that
           silently drops writes is caught at the next sample, not at the next real write;
-        * a read-back of every artifact stored so far catches content that no longer hashes
-          true (corruption), which a ping cannot see. Only the early artifacts exist while
-          the monitors sample (the rest are written after the stimulus), so this is cheap.
+        * a read-back catches content that no longer hashes true (corruption), which a ping
+          cannot see. Its cost per sample is bounded: every artifact stored since the previous
+          sample, plus a fixed-size rotating window (:data:`READBACK_WINDOW`) of older ones, so
+          each stored artifact is re-verified within a bounded number of samples however long
+          the run is.
 
         Neither writes into run evidence: the ping object lives outside every tenant."""
         if not work.store_failures:
@@ -2549,11 +2578,17 @@ class RunController:
                 self._note_store_failure(run_id, work, "store_ping", exc)
         if not work.store_failures and work.artifact_ids:
             record = self.get(run_id)
+            batch, cursor = readback_batch(
+                work.artifact_ids, work.readback_seen, work.readback_cursor
+            )
             try:
-                for artifact_id in work.artifact_ids:
+                for artifact_id in batch:
                     self._artifacts.verify(record.tenant, artifact_id)
             except Exception as exc:
                 self._note_store_failure(run_id, work, "store_check", exc)
+            else:
+                work.readback_seen = len(work.artifact_ids)
+                work.readback_cursor = cursor
         return sorted(work.store_failures)
 
     def _emit(

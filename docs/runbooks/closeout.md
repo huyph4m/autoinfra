@@ -27,6 +27,24 @@ cyberrange verify "$PACKAGE"
 Do this before teardown even though teardown keeps the evidence: the copy is for people outside
 the platform. Store the package digest separately from the package.
 
+If the run's evidence store failed mid-run, the run is `invalid` and its package lists the
+artifacts the store refused (`refused_by_store` in `package.json`; see
+`docs/evidence-format.md`). Once the store is healthy again, put them back into the store.
+This restores storage only: the run stays `invalid`, and the package and its digest do not
+change. The route takes no package path, ID or digest, only a reason; it uses the package the
+run recorded and refuses one that differs. It needs the range operator, tenant admin or
+security approver role, is audited, and is safe to repeat:
+
+```bash
+curl -sS -X POST "$API/runs/$RUN_ID/evidence/recover" -H "$AUTH" -H "Idempotency-Key: recover-$RUN_ID" -H "Content-Type: application/json" -d '{"reason": "evidence store restored"}'
+```
+
+`recovered` names what was re-ingested and `already_present` what the store already held.
+`409 recovery_conflict` means the store holds different bytes under a name: stop and raise it,
+never overwrite. `409 recovery_package_mismatch` or `evidence_integrity_failed` means the
+package on disk is not the one the run recorded or no longer verifies: treat it as tampering.
+`409 run_state_invalid` means the run has not closed yet.
+
 ## 2. Preserve or sanitize
 
 Apply the retention class and data handling the charter or event agreed. The platform keeps

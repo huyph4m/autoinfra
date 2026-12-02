@@ -48,7 +48,8 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | merged |
 | T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | merged |
 | T35 | Real evidence-store hardening and small cleanups | 10 | T34 | merged |
-| T36 | Evidence recovery route, bounded read-back, verifier docs | 11 | T35 | in_progress |
+| T36 | Evidence recovery route, bounded read-back, verifier docs | 11 | T35 | merged |
+| T37 | API status-code polish from the T36 review | 12 | T36 | pending |
 
 ---
 
@@ -1267,5 +1268,20 @@ Acceptance: each item has a test that fails without the change; all suites pass.
    `refused_by_store` excluded while empty) for external verifiers.
 4. Fold the T35 monitor-vocabulary drift guard into `tests/web/test_designer_contract.py`
    and remove the duplicate.
+
+Acceptance: each item has a test that fails without the change; all suites pass.
+
+---
+
+## T37 — API status-code polish from the T36 review
+
+**Plan:** §9. Raised by the T36 review (`docs/reviews/T36.md`). Low priority; nothing here is a
+safety gap (all paths fail closed and are audited).
+**Owns:** `src/cyberrange/api/errors.py`, `src/cyberrange/api/routes/runs.py`, `tests/api/test_t37_*.py`, `docs/openapi.json`
+**Depends:** T36
+
+1. `recovery_unbound` answers 409 (state precondition), not 422.
+2. Evidence recovery while the artifact store is unavailable answers 503 with a stable code
+   (and `Retry-After`), not 500; still audited, still writes nothing.
 
 Acceptance: each item has a test that fails without the change; all suites pass.

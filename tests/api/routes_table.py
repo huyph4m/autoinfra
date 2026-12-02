@@ -116,6 +116,7 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/runs/{run}/evidence"),
     Route("GET", "/runs/{run}/scorecard"),
     Route("GET", "/runs/{run}/evidence/export"),
+    Route("POST", "/runs/{run}/evidence/recover", lambda w: {"reason": "store restored"}),
     # access
     Route(
         "POST",
