@@ -88,6 +88,7 @@ from cyberrange.evidence import (
     NewArtifact,
     ObservedSource,
     PhaseExecution,
+    RecoveryResult,
     RequiredSource,
     RetentionClass,
     Scorecard,
@@ -95,6 +96,7 @@ from cyberrange.evidence import (
     TargetHealthSample,
     build_scorecard,
     qualify,
+    recover_refused_artifacts,
     verify_package_dir,
 )
 from cyberrange.evidence import GroundTruthRecord as ScoredStimulus
@@ -307,6 +309,42 @@ class RunController:
 
     def list_runs(self, tenant: str | None = None) -> tuple[RunRecord, ...]:
         return self._store.list(tenant)
+
+    def recover_evidence(self, run_id: str, *, tenant: str, actor: str) -> RecoveryResult:
+        """Re-ingest into the artifact store what it refused during this closed run (T35).
+
+        Reads only the run's own verified, exported package; audited under the run's
+        correlation ID. Storage is restored; the run's validity, result and package digest
+        are not touched (an incomplete evidence chain stays ``INVALID``). A run of another
+        tenant is "not found"; a run that is not closed, or has no package, is refused."""
+        record = self.get(run_id)
+        if record.tenant != tenant:
+            raise RunNotFoundError(f"run {run_id} does not exist", details={"run_id": run_id})
+        if record.state is not RunState.CLOSED or record.result is None:
+            raise RunStateError(
+                "evidence can be recovered only from a closed run", details={"run_id": run_id}
+            )
+        if (
+            record.result.package_dir is None
+            or record.result.package_id is None
+            or record.result.package_digest is None
+        ):
+            raise RunPreconditionError(
+                "the run has no exported evidence package", details={"run_id": run_id}
+            )
+        return recover_refused_artifacts(
+            record.result.package_dir,
+            store=self._artifacts,
+            audit=self._audit,
+            clock=self._clock,
+            ids=self._ids,
+            tenant=record.tenant,
+            run_id=record.id,
+            correlation_id=record.correlation_id,
+            expected_package_id=record.result.package_id,
+            expected_digest=record.result.package_digest,
+            actor=actor,
+        )
 
     def request_run(self, request: RunRequest) -> RunRecord:
         """Create a ``Draft`` run for ``request`` -- idempotently.
@@ -2128,6 +2166,11 @@ class RunController:
             record.manifest.to_json().encode("utf-8"),
             source=_SERVICE,
         )
+        # Mark what the store refused, so the package says which of its entries are not in the
+        # store (the recovery operation re-ingests exactly these).
+        for name in sorted(work.store_failures):
+            if name in builder.contents:
+                builder.mark_refused(name)
         target = self._package_root / run_id
         package = builder.export_dir(target)
         verification = verify_package_dir(target)
@@ -2486,15 +2529,29 @@ class RunController:
         self._note_condition(run_id, EndCondition.INVALID)
 
     def _check_store(self, run_id: str, work: _RunWork) -> list[str]:
-        """Mid-run evidence-store check; the names of the artifacts (or ``store_check``) the
-        store has failed on so far. Re-verifies one artifact stored earlier, rotating through
-        them sample by sample: a store that no longer reads back, or whose content no longer
-        hashes true, is failing. Detection only; the caller decides what the run does."""
+        """Mid-run evidence-store check; the names of the artifacts (or ``store_ping`` /
+        ``store_check``) the store has failed on so far. Detection only; the caller decides
+        what the run does.
+
+        Two probes, every sample, until the store has failed once:
+
+        * ``ping`` proves the store can write and read back right now, so a store that
+          silently drops writes is caught at the next sample, not at the next real write;
+        * a read-back of every artifact stored so far catches content that no longer hashes
+          true (corruption), which a ping cannot see. Only the early artifacts exist while
+          the monitors sample (the rest are written after the stimulus), so this is cheap.
+
+        Neither writes into run evidence: the ping object lives outside every tenant."""
+        if not work.store_failures:
+            try:
+                self._artifacts.ping()
+            except Exception as exc:
+                self._note_store_failure(run_id, work, "store_ping", exc)
         if not work.store_failures and work.artifact_ids:
             record = self.get(run_id)
-            n = sum(work.samples.values())
             try:
-                self._artifacts.verify(record.tenant, work.artifact_ids[n % len(work.artifact_ids)])
+                for artifact_id in work.artifact_ids:
+                    self._artifacts.verify(record.tenant, artifact_id)
             except Exception as exc:
                 self._note_store_failure(run_id, work, "store_check", exc)
         return sorted(work.store_failures)

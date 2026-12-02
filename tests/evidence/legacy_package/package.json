@@ -1,0 +1,39 @@
+{
+  "manifest": {
+    "schema_version": 1,
+    "package_id": "pkg_000001",
+    "run_id": "run_000001",
+    "tenant": "tenant-a",
+    "correlation_id": "cor_000001",
+    "reservation_id": "res_000001",
+    "created_at": "2026-01-01T00:00:00Z",
+    "overall_validity": null,
+    "entries": [
+      {
+        "name": "ids_alerts.json",
+        "kind": "dut_evidence",
+        "content_hash": "sha256:264e50c5977e00271f78f0fbc3d8b14d18dcada39b48af7e79e0ff2ac541282d",
+        "size_bytes": 13,
+        "restricted": false,
+        "source": null
+      },
+      {
+        "name": "run_manifest.json",
+        "kind": "run_manifest",
+        "content_hash": "sha256:1532d14ce978ee760256031e73c6473ef4fcce73f91b53348cf95cb43c652ee4",
+        "size_bytes": 1563,
+        "restricted": false,
+        "source": null
+      },
+      {
+        "name": "trex_counters.json",
+        "kind": "ground_truth",
+        "content_hash": "sha256:ec9c86599b3de50a3f99076f00b6677d072c14e86c5c5838a029bf4d9520f0c7",
+        "size_bytes": 12,
+        "restricted": false,
+        "source": null
+      }
+    ]
+  },
+  "digest": "sha256:bda8f3ae9df339a0b89909c1a1f6c7ec58dc4b3dafd893243031cb5cf9400895"
+}

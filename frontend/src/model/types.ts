@@ -234,3 +234,25 @@ export interface Problem {
   detail: string
   details?: Record<string, unknown>
 }
+
+// Run monitors (plan 10.4): what stopped or paused a run, and what the run controller did about
+// it. Mirrors the server's `MonitorKind` and `Behaviour`; a drift-guard test
+// (tests/runs/test_t35_frontend_vocabulary.py) fails when either side changes alone.
+// `flag_drift` is retired but still appears in records written before T34, so it stays listed.
+export const MONITOR_KINDS = [
+  'traffic_path',
+  'target_health',
+  'telemetry_loss',
+  'clock_drift',
+  'config_drift',
+  'evidence_store',
+] as const
+export type MonitorKind = (typeof MONITOR_KINDS)[number]
+
+export const MONITOR_BEHAVIOURS = [
+  'stop_revoke_isolate',
+  'stop_invalidate',
+  'pause_invalidate',
+  'flag_drift',
+] as const
+export type MonitorBehaviour = (typeof MONITOR_BEHAVIOURS)[number]

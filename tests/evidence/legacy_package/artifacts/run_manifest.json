@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "run_id": "run_000001",
+  "tenant": "tenant-a",
+  "reservation_id": "res_000001",
+  "correlation_id": "cor_000001",
+  "safety_class": "standard_training",
+  "control_class": null,
+  "topology": {
+    "id": "rev_000001",
+    "number": 1,
+    "content_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "test_case": {
+    "id": "tcr_000001",
+    "number": 1,
+    "content_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "test_case_variant": null,
+  "stimulus_plan_hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "targets": [],
+  "adapters": [
+    {
+      "name": "mock-trex",
+      "version": "1.0",
+      "family": "traffic_attack",
+      "manifest_hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ],
+  "profiles": [],
+  "seed": 7,
+  "parameters": {},
+  "limits": {
+    "max_duration_seconds": 600,
+    "max_rate_pps": null,
+    "max_bandwidth_mbps": null,
+    "max_volume_bytes": null,
+    "max_concurrent_sessions": null
+  },
+  "policy": {
+    "version": "1",
+    "content_hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "schedule": {
+    "window": {
+      "start": "2026-01-02T00:00:00Z",
+      "end": "2026-01-02T01:00:00Z"
+    },
+    "phases": [
+      {
+        "phase": "baseline",
+        "duration_seconds": 60
+      }
+    ]
+  },
+  "stop_authority": null,
+  "created_at": "2026-01-02T00:00:00Z",
+  "approvals": [],
+  "signature": null
+}

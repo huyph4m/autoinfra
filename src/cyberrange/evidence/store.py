@@ -47,8 +47,12 @@ from cyberrange.evidence.errors import (
     ArtifactDisposedError,
     ArtifactNotFoundError,
     EvidenceIntegrityError,
+    EvidenceStoreUnavailableError,
     RetentionHoldError,
 )
+
+PROBE_TENANT = "_ping"
+"""Reserved storage namespace for :meth:`ArtifactStore.ping`; never a valid tenant name."""
 
 
 @runtime_checkable
@@ -92,6 +96,15 @@ class ArtifactStore(Protocol):
         """The tombstone for a disposed artifact, if any."""
         ...
 
+    def ping(self) -> None:
+        """Prove the store can currently write *and* read back, or raise.
+
+        Writes a throwaway probe object outside every tenant, reads it back, compares it and
+        removes it. It never creates an artifact, never touches a package or run evidence, and
+        emits no audit event. A store that accepts writes without keeping them (or that no
+        longer reads them back) raises, so a run can notice before the next real write."""
+        ...
+
 
 def _audit(
     sink: AuditSink,
@@ -129,6 +142,7 @@ class _BaseArtifactStore:
         self._ids = ids
         self._audit = audit if audit is not None else NullAuditSink()
         self._lock = threading.RLock()
+        self._pings = 0
 
     # --- backend hooks ----------------------------------------------------
 
@@ -302,6 +316,30 @@ class _BaseArtifactStore:
     def tombstone(self, tenant: str, artifact_id: str) -> Tombstone | None:
         with self._lock:
             return self._load_tombstone(tenant, artifact_id)
+
+    def ping(self) -> None:
+        """Write a probe blob under the reserved :data:`PROBE_TENANT`, read it back, remove it.
+
+        The probe tenant is not a valid :class:`~cyberrange.domain.Name` (it starts with an
+        underscore), so it can never collide with real evidence, and no metadata is written,
+        so the probe is never an artifact. The payload is unique per ping (a counter), so a
+        store that kept an earlier probe cannot pass a later one."""
+        with self._lock:
+            self._pings += 1
+            payload = f"cyberrange-store-ping:{self._pings}".encode()
+            probe_hash = hash_bytes(payload)
+            self._write_blob(PROBE_TENANT, probe_hash, payload)
+            try:
+                back = self._read_blob(PROBE_TENANT, probe_hash)
+            except BaseException as exc:
+                try:
+                    self._delete_blob(PROBE_TENANT, probe_hash)
+                except Exception as cleanup:  # the read error is the one that propagates
+                    exc.add_note(f"probe cleanup failed: {type(cleanup).__name__}")
+                raise
+            self._delete_blob(PROBE_TENANT, probe_hash)
+        if back != payload:
+            raise EvidenceStoreUnavailableError("the store did not read back a probe it wrote")
 
 
 class InMemoryArtifactStore(_BaseArtifactStore):

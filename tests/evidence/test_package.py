@@ -145,15 +145,14 @@ def test_altered_manifest_entry_without_digest_update_fails(tmp_path: Path) -> N
 def test_altered_manifest_with_recomputed_digest_still_fails_on_content(tmp_path: Path) -> None:
     # Even if an attacker recomputes the digest after editing a hash, the file no longer
     # matches the forged entry, so verification still fails.
-    from cyberrange.domain import canonical_hash
-    from cyberrange.evidence.package import EvidencePackage, PackageManifest
+    from cyberrange.evidence.package import EvidencePackage, PackageManifest, manifest_digest
 
     _builder().export_dir(tmp_path / "pkg")
     package_json = tmp_path / "pkg" / PACKAGE_JSON
     doc = json.loads(package_json.read_text("utf-8"))
     doc["manifest"]["entries"][0]["content_hash"] = "sha256:" + "f" * 64
     manifest = PackageManifest.parse(doc["manifest"])
-    forged = EvidencePackage(manifest=manifest, digest=canonical_hash(manifest))
+    forged = EvidencePackage(manifest=manifest, digest=manifest_digest(manifest))
     package_json.write_text(forged.to_json(), "utf-8")
     result = verify_package_dir(tmp_path / "pkg")
     assert not result.ok
