@@ -1,0 +1,31 @@
+{
+  "_comment": "Mirror of cyberrange.topology.compat (plan 4.1). tests/web/test_compat_rules_in_sync.py fails if this drifts from the server tables.",
+  "link_port_types": {
+    "l2_segment": ["access", "data", "management", "telemetry"],
+    "routed": ["access", "data", "management", "telemetry"],
+    "inline_forwarding": ["data"],
+    "tap_mirror": ["mirror"],
+    "oob_management": ["management"],
+    "encrypted_site_to_site": ["tunnel"]
+  },
+  "port_planes": {
+    "data": ["lab_data"],
+    "management": ["control", "management"],
+    "mirror": ["evidence"],
+    "tunnel": ["external_poc"],
+    "access": ["access"],
+    "telemetry": ["evidence"]
+  },
+  "evidence_port_types": ["mirror", "telemetry"],
+  "default_link_plane": {
+    "oob_management": "management",
+    "tap_mirror": "evidence",
+    "encrypted_site_to_site": "external_poc"
+  },
+  "default_node_plane": {
+    "access_gateway": "access",
+    "jump_host": "access",
+    "collector": "evidence",
+    "external_enclave": "external_poc"
+  }
+}

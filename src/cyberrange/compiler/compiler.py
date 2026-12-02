@@ -1,0 +1,638 @@
+"""The topology compiler (plan §4.3 steps 1-4 and 6, §10.1 steps 4 and 7).
+
+``TopologyCompiler.compile`` turns an *approved* topology revision into a frozen
+:class:`~cyberrange.compiler.model.ExecutionPlan` plus its teardown plan and connectivity
+matrix. It validates the revision before any side effect (plan §3: "reject invalid plans
+before side effects; preserve diagnostics and source revision"), selects a site
+deterministically, binds each element to an approved adapter from the T06 registry,
+resolves resources through the T05 reservation and allocation services, and emits the
+dependency-aware plan.
+
+Allocation rollback (plan §10.1 "a failed provisioning must roll back safely"): the
+reservation and its compute/device locks are created first; network allocations, adapter
+binding and plan building follow. If *anything* after the reservation fails - a domain
+error, a planner bug, or a ``pydantic.ValidationError`` from the plan models - the compiler
+releases the reservation, which frees its locks and every allocation it holds (T05), so a
+failed compile leaves the inventory exactly as it was (safety invariants 3 and 4). If the
+release *itself* fails, the compiler does not pretend it rolled back: it raises
+``rollback_failed`` naming the residual reservation and the operator action, and audits it
+(plan §10.1 "list explicit operator actions").
+
+Notes for consumers (T13, T16):
+
+* **Step IDs vs idempotency keys.** A :class:`PlanStep` id is derived from the revision
+  content and the step's logical reference, so two concurrent ranges of the *same* revision
+  produce the same step IDs - IDs are plan-scoped, not globally unique. The step's
+  *idempotency key* is reservation-scoped (it binds the reservation ID), so adapter-side
+  dedup never collides across ranges (safety invariant 4). A durable store that keys by bare
+  step ID across plans must also include the plan or reservation ID.
+* **Teardown relies on provider parent-cascade plus a final reconcile.** The teardown plan
+  emits no explicit ``network.port.unbind`` / ``physical.interface.unmap`` /
+  ``telemetry.source.remove`` steps: deleting a workload, releasing a device or detaching a
+  collector cascades its child bindings/maps/sources (as the mock's ``destroy`` and vCenter's
+  VM-delete do), and a per-family ``lifecycle.cleanup`` sweep runs last. ``network.segment.delete``
+  still depends on every workload/device removal that was bound to it, so by the time it runs
+  no referrer remains (T06's "segment delete refused while ports bound").
+* **Site-to-site tunnels (T23).** An ``external_enclave`` node and an
+  ``encrypted_site_to_site`` link are realised by the access adapter (``access.tunnel.create``
+  with the approved route matrix, then ``access.route.assign`` per exact prefix; compensations
+  ``access.tunnel.delete`` / ``access.route.withdraw``, which also form the teardown's
+  ``REVOKE_ACCESS`` stage, ahead of every removal). The matrix comes from an injected
+  :class:`~cyberrange.compiler.access_wiring.RouteMatrixSource` (the domain model cannot carry
+  it); without one the compile fails closed with ``route_matrix_unavailable``. A site with no
+  registered access adapter leaves the family unbound and the compile is rejected before any
+  reservation with ``unsupported_operation`` (T20).
+* **Access gateways and jump hosts are realised as plain compute VMs.** The MVP realises only
+  the four mock families (compute, network, physical-lab, telemetry; amendment A1). An
+  ``access_gateway``/``jump_host``/``traffic_source`` node is cloned as a VM; the per-range VPN
+  routes and stimulus engines are applied at run time by the access (T08) and traffic/attack
+  (T11) adapters, not by the compiler.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from cyberrange.access import AccessPolicy, RouteMatrix
+from cyberrange.adapters import AdapterRegistry, RegisteredAdapter
+from cyberrange.compiler import placement as placement_mod
+from cyberrange.compiler import planner
+from cyberrange.compiler.access_wiring import (
+    AccessAddressSpace,
+    MissingRouteMatrixSource,
+    RouteMatrixRequest,
+    RouteMatrixSource,
+    resolve_route_matrix,
+)
+from cyberrange.compiler.errors import CompilationError
+from cyberrange.compiler.model import ConnectivityMatrix, ExecutionPlan, TeardownPlan
+from cyberrange.compiler.realize import (
+    TUNNEL_LINK_TYPES,
+    device_kind,
+    device_of,
+    is_physical,
+)
+from cyberrange.domain import (
+    AccessGrantSpec,
+    AdapterFamily,
+    AuditEvent,
+    AuditOutcome,
+    AuditSink,
+    Clock,
+    CyberRangeError,
+    IdFactory,
+    IdPrefix,
+    RevisionRef,
+    TimeWindow,
+)
+from cyberrange.inventory import (
+    Allocation,
+    AllocationService,
+    Inventory,
+    ReservationRecord,
+    ReservationRequest,
+    ReservationService,
+    ReservationState,
+    ResourceClaim,
+    SiteAvailability,
+)
+from cyberrange.inventory.accounting import availability as _site_availability
+from cyberrange.topology import TopologyRevision
+
+_COMPUTE_NETWORK = frozenset({AdapterFamily.COMPUTE, AdapterFamily.NETWORK})
+
+
+@dataclass(frozen=True)
+class CompileResult:
+    """What a successful compile produced."""
+
+    plan: ExecutionPlan
+    reservation: ReservationRecord
+    allocations: tuple[Allocation, ...]
+
+    @property
+    def teardown(self) -> TeardownPlan:
+        return self.plan.teardown
+
+    @property
+    def connectivity(self) -> ConnectivityMatrix:
+        return self.plan.connectivity
+
+
+class TopologyCompiler:
+    """Compile approved topology revisions into execution plans."""
+
+    def __init__(
+        self,
+        *,
+        inventory: Inventory,
+        reservations: ReservationService,
+        allocations: AllocationService,
+        registry: AdapterRegistry,
+        clock: Clock,
+        ids: IdFactory,
+        audit: AuditSink,
+        route_matrices: RouteMatrixSource | None = None,
+        access_policy: AccessPolicy | None = None,
+    ) -> None:
+        self._route_matrices: RouteMatrixSource = (
+            route_matrices if route_matrices is not None else MissingRouteMatrixSource()
+        )
+        self._access_policy = access_policy or AccessPolicy()
+        self._address_space = AccessAddressSpace(
+            inventory=inventory, allocations=allocations, reservations=reservations
+        )
+        self._inventory = inventory
+        self._reservations = reservations
+        self._allocations = allocations
+        self._registry = registry
+        self._clock = clock
+        self._ids = ids
+        self._audit = audit
+
+    def compile(
+        self,
+        revision: TopologyRevision,
+        *,
+        window: TimeWindow,
+        actor: str,
+        owner: str | None = None,
+        project: str | None = None,
+        idempotency_key: str | None = None,
+        access_grants: Sequence[AccessGrantSpec] = (),
+    ) -> CompileResult:
+        """Compile ``revision`` into an execution plan, reserving and allocating resources.
+
+        ``access_grants`` are the requested grantees (trainees, plan §10.2): they are recorded
+        on the reservation (``Reservation.access_grants``), count against the access-grant
+        quota, and are the only identities the API issues remote access to besides the
+        reservation owner. Each must name nodes of the revision, and a principal may appear
+        once per kind (no shared accounts); anything else is rejected before any side effect.
+
+        Raises :class:`CompilationError` (no side effects) for an unapproved or invalid
+        revision, an unsupported element, or when no site qualifies; on a resource failure
+        after the reservation is made, everything allocated for this compile is released
+        before the error propagates.
+        """
+        correlation_id = self._ids.new_id(IdPrefix.CORRELATION)
+        try:
+            self._require_compilable(revision)
+        except CompilationError as exc:
+            self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
+            raise
+        topology = revision.topology
+        try:
+            grants = self._require_valid_grants(revision, access_grants)
+        except CompilationError as exc:
+            self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
+            raise
+
+        # Idempotency is caller-opt-in: with an idempotency key a repeated compile replays
+        # the same held reservation and never allocates twice (safety invariant 4). We find
+        # that reservation before placement and exclude it from availability, so placement
+        # reaches the same decision and the plan is identical. Without a key each compile is
+        # a fresh operation.
+        key = idempotency_key
+        existing = None
+        if key is not None:
+            existing = next(
+                (
+                    r
+                    for r in self._reservations.list(tenant=topology.tenant)
+                    if r.is_held and r.reservation.idempotency_key == key
+                ),
+                None,
+            )
+        exclude_id = existing.id if existing is not None else None
+        availabilities = self._availabilities(window, exclude_id)
+        try:
+            site_placement = placement_mod.select_site(
+                topology,
+                self._inventory,
+                availabilities,
+                access_sites=frozenset(
+                    s.name
+                    for s in self._inventory.sites
+                    if self._registry.find(family=AdapterFamily.ACCESS, site=s.name)
+                ),
+            )
+        except CompilationError as exc:
+            self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
+            raise
+        site = self._inventory.site(site_placement.site)
+
+        try:
+            bound = self._bind_adapters(topology, site)
+            self._require_supported_operations(revision, topology, site, site_placement, bound)
+        except CyberRangeError as exc:
+            self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
+            raise
+
+        request = self._reservation_request(
+            revision, site, topology, window, actor, owner, project, key, grants
+        )
+        reserve_result = self._reservations.reserve(request, actor=actor)
+        reservation = reserve_result.record
+        reservation_id = reservation.id
+        if not reservation.is_held:
+            # The idempotency key names a reservation that was released or expired; a fresh
+            # compile needs a fresh key (fail closed rather than build on dead resources).
+            self._emit(
+                actor,
+                reservation.reservation.correlation_id,
+                AuditOutcome.FAILURE,
+                revision,
+                "stale_idempotency_key",
+                reservation_id=reservation_id,
+            )
+            raise CompilationError(
+                f"idempotency key names reservation {reservation_id}, which is "
+                f"{reservation.state.value}, not held",
+                code="stale_idempotency_key",
+                source_revision_id=revision.id,
+                details={"reservation_id": reservation_id, "state": reservation.state.value},
+            )
+        try:
+            self._allocations.allocate(
+                reservation_id, planner.allocation_requests(topology), actor=actor
+            )
+            live_allocations = self._allocations.list(reservation_id=reservation_id)
+            matrices = self._resolve_matrices(revision, topology, site, reservation, window)
+            steps, teardown, connectivity, adapters = planner.build_program(
+                topology,
+                site,
+                site_placement,
+                bound,
+                live_allocations,
+                revision_hash=revision.content_hash,
+                reservation_id=reservation_id,
+                matrices=matrices,
+            )
+            plan = ExecutionPlan(
+                id=self._ids.new_id(IdPrefix.EXECUTION_PLAN),
+                source_revision=self._revision_ref(revision),
+                tenant=topology.tenant,
+                site=site.name,
+                provider=site.provider.value,
+                reservation_id=reservation_id,
+                correlation_id=reservation.reservation.correlation_id,
+                placement=site_placement,
+                adapters=adapters,
+                steps=steps,
+                teardown=teardown,
+                connectivity=connectivity,
+                compiled_at=self._clock.now(),
+            )
+        except Exception as exc:
+            # Anything after the reservation is made - a domain error, a planner bug, or a
+            # pydantic ValidationError from the plan models - must release the reservation
+            # and all its allocations and fail closed (plan §10.1; invariants 3-4). A
+            # non-domain exception has no stable code, so use its class name.
+            correlation = reservation.reservation.correlation_id
+            cause = exc.code if isinstance(exc, CyberRangeError) else type(exc).__name__
+            release_error = self._rollback(reservation, actor)
+            if release_error is not None:
+                # The release itself failed: resources may still be held. Report the
+                # residual reservation and the operator action; never claim it was released.
+                self._emit(
+                    actor,
+                    correlation,
+                    AuditOutcome.FAILURE,
+                    revision,
+                    "rollback_failed",
+                    reservation_id=reservation_id,
+                )
+                raise CompilationError(
+                    f"compile failed and reservation {reservation_id} could not be released; "
+                    "its locks and allocations may still be held",
+                    code="rollback_failed",
+                    source_revision_id=revision.id,
+                    details={
+                        "reservation_id": reservation_id,
+                        "cause": cause,
+                        "release_error": release_error,
+                        "operator_action": (
+                            f"manually release reservation {reservation_id} and verify its "
+                            "locks and allocations are freed"
+                        ),
+                    },
+                ) from exc
+            self._emit(
+                actor,
+                correlation,
+                AuditOutcome.FAILURE,
+                revision,
+                cause,
+                reservation_id=reservation_id,
+            )
+            if isinstance(exc, CompilationError):
+                raise
+            raise CompilationError(
+                "resource allocation or plan assembly failed; the reservation was released",
+                code="allocation_failed",
+                source_revision_id=revision.id,
+                details={"reservation_id": reservation_id, "cause": cause},
+            ) from exc
+
+        self._emit(
+            actor,
+            reservation.reservation.correlation_id,
+            AuditOutcome.SUCCESS,
+            revision,
+            None,
+            reservation_id=reservation_id,
+            plan_id=plan.id,
+        )
+        return CompileResult(
+            plan=plan,
+            reservation=self._reservations.get(reservation_id),
+            allocations=live_allocations,
+        )
+
+    def _availabilities(
+        self, window: TimeWindow, exclude_id: str | None
+    ) -> dict[str, SiteAvailability]:
+        out: dict[str, SiteAvailability] = {}
+        for site in self._inventory.sites:
+            held = [
+                r
+                for r in self._reservations.list(site=site.name, state=ReservationState.HELD)
+                if r.id != exclude_id
+            ]
+            out[site.name] = _site_availability(site, window, held)
+        return out
+
+    # -- validation -----------------------------------------------------------------
+
+    def _require_compilable(self, revision: TopologyRevision) -> None:
+        if not revision.is_approved:
+            diagnostics = []
+            if revision.validation is not None:
+                diagnostics = [
+                    {"code": d.code, "severity": d.severity.value, "message": d.message}
+                    for d in revision.validation.diagnostics
+                ]
+            raise CompilationError(
+                f"revision {revision.id} is {revision.status.value}, not approved",
+                code="revision_not_approved",
+                source_revision_id=revision.id,
+                details={"status": revision.status.value, "diagnostics": diagnostics},
+            )
+
+    # -- adapter binding ------------------------------------------------------------
+
+    def _bind_adapters(self, topology: Any, site: Any) -> dict[AdapterFamily, RegisteredAdapter]:
+        bound: dict[AdapterFamily, RegisteredAdapter] = {}
+        for family in sorted(placement_mod.required_families(topology), key=lambda f: f.value):
+            if family in _COMPUTE_NETWORK:
+                bound[family] = self._registry.for_provider(
+                    family, site.provider.value, site=site.name
+                )
+            elif family is AdapterFamily.ACCESS:
+                # Optional binding: an unregistered or undeclared access adapter leaves the
+                # family unbound so the operation-support check rejects the plan with
+                # ``unsupported_operation`` before any reservation (T20).
+                found = (
+                    self._registry.find(family=family, site=site.name)
+                    if family in site.adapter_families
+                    else []
+                )
+                if len(found) > 1:
+                    raise CompilationError(
+                        f"several access adapters are registered at site {site.name}; "
+                        "a provider binding must choose one",
+                        code="ambiguous_adapter",
+                        details={
+                            "family": family.value,
+                            "candidates": [f"{e.name}@{e.version}" for e in found],
+                        },
+                    )
+                if found:
+                    bound[family] = found[0]
+            else:
+                found = self._registry.find(family=family, site=site.name)
+                if not found:
+                    raise CompilationError(
+                        f"no {family.value} adapter is registered at site {site.name}",
+                        code="adapter_not_registered",
+                        details={"family": family.value, "site": site.name},
+                    )
+                if len(found) > 1:
+                    raise CompilationError(
+                        f"several {family.value} adapters are registered at site {site.name}; "
+                        "a provider binding must choose one",
+                        code="ambiguous_adapter",
+                        details={
+                            "family": family.value,
+                            "candidates": [f"{e.name}@{e.version}" for e in found],
+                        },
+                    )
+                bound[family] = found[0]
+        return bound
+
+    # -- site-to-site route matrices ------------------------------------------------
+
+    def _resolve_matrices(
+        self,
+        revision: TopologyRevision,
+        topology: Any,
+        site: Any,
+        reservation: ReservationRecord,
+        window: TimeWindow,
+    ) -> dict[str, RouteMatrix]:
+        """The validated route matrix of every site-to-site link (empty for a topology with
+        none). Runs after allocation so destinations can be checked against the subnets
+        actually allocated; any failure rolls the compile back."""
+        links = [link for link in topology.links if link.type in TUNNEL_LINK_TYPES]
+        if not links:
+            return {}
+        context = self._address_space.matrix_context_for(reservation.id)
+        matrices: dict[str, RouteMatrix] = {}
+        for link in links:
+            enclave, peer = planner.tunnel_ends(topology, link)
+            matrices[link.id] = resolve_route_matrix(
+                self._route_matrices,
+                RouteMatrixRequest(
+                    topology=topology,
+                    link=link,
+                    enclave=enclave,
+                    peer=peer,
+                    reservation=reservation,
+                    window=window,
+                    range_prefixes=context.range_prefixes,
+                    context=context,
+                ),
+                policy=self._access_policy,
+                now=self._clock.now(),
+                revision_id=revision.id,
+            )
+        return matrices
+
+    # -- operation support ----------------------------------------------------------
+
+    def _require_supported_operations(
+        self,
+        revision: TopologyRevision,
+        topology: Any,
+        site: Any,
+        placement: Any,
+        bound: dict[AdapterFamily, RegisteredAdapter],
+    ) -> None:
+        """Reject, before any reservation or allocation, a plan that would ask a bound
+        adapter for an operation its manifest does not declare (plan §3 "reject invalid
+        plans before side effects"; safety invariants 1-2: fail closed, no silent
+        fallback). Without this a container node or routed link on an ESXi site would
+        reserve resources and run earlier steps, then fail at execution with
+        ``unsupported_operation`` after side effects. Every provisioning step, compensation
+        and teardown step is covered."""
+        offenders = planner.unsupported_operations(topology, site, placement, bound)
+        if not offenders:
+            return
+        raise CompilationError(
+            f"the plan for site {site.name} needs operations its bound adapters do not "
+            "support; no substitution is made (fail closed)",
+            code="unsupported_operation",
+            source_revision_id=revision.id,
+            details={
+                "site": site.name,
+                "unsupported": [
+                    {
+                        "element": o.element,
+                        "operation": o.operation,
+                        "family": o.family.value,
+                        "adapter": o.adapter,
+                    }
+                    for o in offenders
+                ],
+            },
+        )
+
+    # -- reservation ----------------------------------------------------------------
+
+    @staticmethod
+    def _require_valid_grants(
+        revision: TopologyRevision, grants: Sequence[AccessGrantSpec]
+    ) -> tuple[AccessGrantSpec, ...]:
+        """Requested grantees must name nodes of the revision and not repeat (fail closed)."""
+        node_ids = {n.id for n in revision.topology.nodes}
+        seen: set[tuple[str, str]] = set()
+        for grant in grants:
+            unknown = sorted(set(grant.targets) - node_ids)
+            if unknown:
+                raise CompilationError(
+                    f"access grant for {grant.principal} names nodes the topology does not have",
+                    code="access_grant_invalid",
+                    source_revision_id=revision.id,
+                    details={"principal": grant.principal, "unknown_targets": unknown},
+                )
+            key = (grant.principal, grant.kind.value)
+            if key in seen:
+                raise CompilationError(
+                    f"{grant.principal} has more than one {grant.kind.value} grant",
+                    code="access_grant_invalid",
+                    source_revision_id=revision.id,
+                    details={"principal": grant.principal, "reason": "duplicate"},
+                )
+            seen.add(key)
+        return tuple(sorted(grants, key=lambda g: (g.principal, g.kind)))
+
+    def _reservation_request(
+        self,
+        revision: TopologyRevision,
+        site: Any,
+        topology: Any,
+        window: TimeWindow,
+        actor: str,
+        owner: str | None,
+        project: str | None,
+        idempotency_key: str | None,
+        grants: tuple[AccessGrantSpec, ...] = (),
+    ) -> ReservationRequest:
+        claims: list[ResourceClaim] = []
+        for node in topology.nodes:
+            if not is_physical(node):
+                continue
+            device = device_of(node)
+            kind = device_kind(site, device)
+            if kind is None:  # pragma: no cover - placement already rejected this
+                raise CompilationError(
+                    f"site {site.name} has no device {device!r}",
+                    code="revision_invalid",
+                    source_revision_id=revision.id,
+                )
+            claims.append(ResourceClaim(kind=kind, resource_id=device))
+        return ReservationRequest(
+            tenant=topology.tenant,
+            owner=owner or actor,
+            project=project,
+            site=site.name,
+            window=window,
+            compute=placement_mod.total_compute(topology, site),
+            resources=tuple(claims),
+            access_grants=grants,
+            topology_revision_id=revision.id,
+            idempotency_key=idempotency_key,
+            correlation_id=None,
+        )
+
+    def _rollback(self, reservation: ReservationRecord, actor: str) -> str | None:
+        """Release the reservation and every allocation it holds. Returns ``None`` on a
+        clean release, or a short failure code if the release itself failed (the
+        reservation then still holds its resources and the caller must fail closed)."""
+        if not reservation.is_held:
+            return None
+        try:
+            self._reservations.release(reservation.id, actor=actor, reason="compile rolled back")
+            return None
+        except CyberRangeError as exc:
+            return exc.code
+        except Exception:
+            return "release_error"
+
+    # -- misc -----------------------------------------------------------------------
+
+    @staticmethod
+    def _revision_ref(revision: TopologyRevision) -> RevisionRef:
+        return RevisionRef(
+            id=revision.id,
+            number=revision.number if revision.number is not None else 1,
+            content_hash=revision.content_hash,
+        )
+
+    def _emit(
+        self,
+        actor: str,
+        correlation_id: str,
+        outcome: AuditOutcome,
+        revision: TopologyRevision,
+        code: str | None,
+        *,
+        reservation_id: str | None = None,
+        plan_id: str | None = None,
+    ) -> None:
+        details: dict[str, Any] = {
+            "revision_id": revision.id,
+            "content_hash": revision.content_hash,
+        }
+        if code is not None:
+            details["error"] = code
+        if reservation_id is not None:
+            details["reservation_id"] = reservation_id
+        if plan_id is not None:
+            details["plan_id"] = plan_id
+        self._audit.emit(
+            AuditEvent.new(
+                clock=self._clock,
+                ids=self._ids,
+                actor=actor,
+                action="compiler.compile",
+                subject_type="topology_revision",
+                subject_id=revision.id,
+                tenant=revision.tenant,
+                correlation_id=correlation_id,
+                outcome=outcome,
+                details=details,
+            )
+        )

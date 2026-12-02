@@ -1,0 +1,597 @@
+"""The composition root: every service the API calls, wired once (task T16; plan §3).
+
+:func:`build_services` assembles the platform from :class:`~.settings.Settings`:
+
+* **Stores** - in memory by default; with ``storage="sqlite"`` the control-plane state (audit
+  chain, topology revisions, inventory/reservations, workflows and ranges, runs, approvals,
+  access grants, adapter receipts, API jobs/plans/idempotency) lives in ``data_dir`` and
+  survives a restart. Evidence artifacts then go to a filesystem store under ``data_dir``.
+* **Infrastructure (T30)** - one composition per inventory site (:mod:`.sites`): a mock site
+  gets the in-process *mock* provider; an ``esxi`` site gets the ESXi compute/network/telemetry
+  adapters over a vSphere client that is the in-memory fake unless the site's settings opt in
+  to the real ``PyVmomiClient`` (never a silent fallback; misconfiguration is refused at
+  startup). Every site also gets the four simulated stimulus adapters (TRex / Ostinato /
+  Atomic Red Team / Caldera drivers). Mixed inventories compose. The mock provider's
+  infrastructure is always in memory, so after a restart durable range records describe
+  resources the provider no longer has; teardown then reports
+  ``already_absent``/``unverified_steps`` truthfully.
+* **POC (T29)** - one POC store (in memory or sqlite ``poc.db``), the charter service and the
+  T15 session, vendor, closeout and bake-off services. A :class:`PocReservationGuard` is
+  handed to the run controller and the range lifecycle, which then refuse a charter-bound
+  reservation unless the call comes through the POC session service or provisioner. The
+  compiler reads site-to-site route matrices from the approved charter only.
+* **Bootstrap approvals** - registering an adapter needs an approved capability manifest. This
+  root approves the shipped simulated manifests as ``bootstrap-security-approver``; a real
+  deployment approves manifests through the T06 workflow instead.
+* **Identity of simulated backends** - the VPN key provider is the in-repo fake and the run
+  manifest signer derives its key from the secret *reference* (``HmacSigner.for_testing``);
+  both are replaceable through the ``keys`` / ``signer`` arguments and neither is suitable for
+  production.
+
+Time and IDs are injected (``clock``, ``ids``): production uses ``SystemClock`` and
+``RandomIdFactory``; tests pass ``FixedClock`` and ``SequentialIdFactory``.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from cyberrange.access import (
+    AccessService,
+    GatewaySettings,
+    InMemoryAccessStore,
+    ReservationAccessRevoker,
+    SqliteAccessStore,
+)
+from cyberrange.access.keys import KeyProvider
+from cyberrange.access.testing import FakeKeyProvider
+from cyberrange.adapters import (
+    AdapterRegistry,
+    CapabilityManifest,
+    InMemoryReceiptStore,
+    SqliteReceiptStore,
+)
+from cyberrange.adapters.backend import SiteRoutedBackend
+from cyberrange.api.jobs import InlineExecutor, JobRunner
+from cyberrange.api.settings import EsxiSiteSettings, Settings
+from cyberrange.api.sites import (
+    DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    ClientFactory,
+    MergedReceipts,
+    SiteInfra,
+    approved_template_names,
+    build_site,
+    default_client_factory,
+    load_inventory_checked,
+    validate_site_settings,
+)
+from cyberrange.api.store import ApiStore, InMemoryApiStore, SqliteApiStore
+from cyberrange.audit import AuditStore, InMemoryAuditStore, SqliteAuditStore
+from cyberrange.catalog import ComponentCatalog, TemplateCatalog
+from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
+from cyberrange.domain import (
+    ApprovalRecord,
+    Clock,
+    IdFactory,
+    IdPrefix,
+    QuotaRequest,
+    RandomIdFactory,
+    Role,
+    SystemClock,
+)
+from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
+from cyberrange.inventory import (
+    AllocationService,
+    InMemoryInventoryStore,
+    Inventory,
+    ReservationService,
+    SqliteInventoryStore,
+    StaticQuotaLimits,
+    sample_inventory,
+)
+from cyberrange.poc import (
+    BakeOffService,
+    CharterRouteMatrixSource,
+    CharterService,
+    CloseoutService,
+    InMemoryPocStore,
+    PocProvisioner,
+    PocSessionService,
+    PocStore,
+    SqlitePocStore,
+    VendorAccessService,
+)
+from cyberrange.poc.session import PocReservationGuard
+from cyberrange.policy import (
+    ApprovalService,
+    InMemoryApprovalStore,
+    PolicyEngine,
+    SqliteApprovalStore,
+)
+from cyberrange.runs import (
+    HmacSigner,
+    InMemoryRunIdentityService,
+    InMemoryRunStore,
+    RangeProbe,
+    RecordingSourceIsolator,
+    RunController,
+    Signer,
+    SimulatedRangeProbe,
+    SqliteRunStore,
+    TickHook,
+)
+from cyberrange.testcases import StimulusResolver, TestCaseCatalog, load_default_catalog
+from cyberrange.topology import InMemoryRevisionStore, RevisionService, SqliteRevisionStore
+from cyberrange.workflow import (
+    InMemoryWorkflowStore,
+    RangeLifecycleService,
+    SqliteWorkflowStore,
+    WorkflowEngine,
+)
+
+BOOTSTRAP_APPROVER = "bootstrap-security-approver"
+
+
+@dataclass
+class Services:
+    """Everything the routes use. Built by :func:`build_services`; closed with ``close``."""
+
+    settings: Settings
+    clock: Clock
+    ids: IdFactory
+    audit: AuditStore
+    policy: PolicyEngine
+    components: ComponentCatalog
+    templates: TemplateCatalog
+    revisions: RevisionService
+    inventory: Inventory
+    reservations: ReservationService
+    allocations: AllocationService
+    compiler: TopologyCompiler
+    lifecycle: RangeLifecycleService
+    workflow_store: Any
+    test_cases: TestCaseCatalog
+    resolver: StimulusResolver
+    approvals: ApprovalService
+    controller: RunController
+    probe: RangeProbe
+    """The range probe the run controller samples (the simulated one unless overridden)."""
+    artifacts: ArtifactStore
+    """The evidence artifact store the run controller writes to."""
+    access: AccessService
+    access_space: AccessAddressSpace
+    provider: SiteRoutedBackend
+    sites: dict[str, SiteInfra]
+    compute_receipts: Any
+    package_root: Path
+    api_store: ApiStore
+    jobs: JobRunner
+    poc_store: PocStore
+    poc_guard: PocReservationGuard
+    charters: CharterService
+    poc_sessions: PocSessionService
+    poc_provisioner: PocProvisioner
+    poc_vendor: VendorAccessService
+    poc_closeout: CloseoutService
+    poc_bakeoff: BakeOffService
+    _closers: list[Callable[[], None]] = field(default_factory=list)
+
+    def close(self) -> None:
+        """Stop the job executor, then close stores and remove temporary directories."""
+        self.jobs.shutdown()
+        for closer in reversed(self._closers):
+            closer()
+        self._closers.clear()
+
+
+def _bootstrap_approve(clock: Clock, ids: IdFactory) -> Callable[[CapabilityManifest], Any]:
+    def approve(manifest: CapabilityManifest) -> CapabilityManifest:
+        record = ApprovalRecord(
+            approval_id=ids.new_id(IdPrefix.APPROVAL),
+            approver=BOOTSTRAP_APPROVER,
+            approver_role=Role.SECURITY_APPROVER,
+            decided_at=clock.now(),
+            subject_hash=manifest.content_hash(),
+        )
+        return manifest.approved_by(record)
+
+    return approve
+
+
+def _inventory(settings: Settings) -> Inventory:
+    if settings.inventory_file is not None:
+        inventory = load_inventory_checked(Path(settings.inventory_file).read_text("utf-8"))
+    else:
+        data = sample_inventory("mock").to_data()
+        # The sandbox templates attach access links; give the sample site an access pool.
+        data["sites"][0]["network"]["ip_pools"].append(
+            {
+                "name": "access",
+                "prefix": "10.82.0.0/16",
+                "plane": "access",
+                "shared": True,
+                "min_prefix_length": 24,
+                "max_prefix_length": 29,
+            }
+        )
+        inventory = Inventory.parse(data)
+    validate_site_settings(inventory, settings)
+    return inventory
+
+
+def _override[T](override: T | Callable[[T], T] | None, default: T, kind: type) -> T:
+    """The test-only override for a composed part: nothing keeps the default; an object that
+    implements the part's protocol (``kind``) is the replacement, even if it is also callable;
+    any other callable maps the default to its replacement."""
+    if override is None:
+        return default
+    if isinstance(override, kind):
+        return override
+    if callable(override):
+        return override(default)
+    raise TypeError(f"override must implement {kind.__name__} or be a callable returning one")
+
+
+def build_services(
+    settings: Settings | None = None,
+    *,
+    clock: Clock | None = None,
+    ids: IdFactory | None = None,
+    signer: Signer | None = None,
+    keys: KeyProvider | None = None,
+    tick_hook: TickHook | None = None,
+    client_factory: ClientFactory | None = None,
+    connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    probe: RangeProbe | Callable[[RangeProbe], RangeProbe] | None = None,
+    artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None = None,
+) -> Services:
+    """Wire the platform. See the module docstring for what is real and what is simulated.
+
+    ``probe`` and ``artifacts`` are **test-only** overrides of the run controller's range
+    probe and evidence store (T35); production passes neither and gets the defaults. Each is
+    either a replacement instance or a callable that receives the default and returns the
+    replacement (so a test can wrap the real store to inject a failure).
+
+    If composition fails part-way (a vCenter that does not answer, a missing VDS, a bad
+    store), everything opened so far - already-connected vCenter clients, stores, the scratch
+    directory - is closed before the error propagates (task T32)."""
+    closers: list[Callable[[], None]] = []
+    try:
+        return _build_services(
+            settings,
+            clock=clock,
+            ids=ids,
+            signer=signer,
+            keys=keys,
+            tick_hook=tick_hook,
+            client_factory=client_factory,
+            connect_timeout_seconds=connect_timeout_seconds,
+            probe=probe,
+            artifacts=artifacts,
+            closers=closers,
+        )
+    except BaseException as exc:
+        for closer in reversed(closers):
+            try:
+                closer()
+            except Exception as close_error:  # the composition error is the one that propagates
+                exc.add_note(f"cleanup failed: {type(close_error).__name__}: {close_error}")
+        raise
+
+
+def _build_services(
+    settings: Settings | None,
+    *,
+    clock: Clock | None,
+    ids: IdFactory | None,
+    signer: Signer | None,
+    keys: KeyProvider | None,
+    tick_hook: TickHook | None,
+    client_factory: ClientFactory | None,
+    connect_timeout_seconds: float,
+    probe: RangeProbe | Callable[[RangeProbe], RangeProbe] | None,
+    artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None,
+    closers: list[Callable[[], None]],
+) -> Services:
+    settings = settings or Settings()
+    clock = clock or SystemClock()
+    ids = ids or RandomIdFactory()
+
+    if settings.data_dir is not None:
+        root = Path(settings.data_dir)
+        root.mkdir(parents=True, exist_ok=True)
+    else:
+        scratch = tempfile.TemporaryDirectory(prefix="cyberrange-api-")
+        closers.append(scratch.cleanup)
+        root = Path(scratch.name)
+    sqlite = settings.storage == "sqlite"
+
+    def track[T](store: T) -> T:
+        close = getattr(store, "close", None)
+        if close is not None:
+            closers.append(close)
+        return store
+
+    audit: AuditStore = (
+        track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
+    )
+    policy = PolicyEngine.default()
+    approvals = ApprovalService(
+        policy.bundle,
+        track(SqliteApprovalStore(root / "approvals.db")) if sqlite else InMemoryApprovalStore(),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    components = ComponentCatalog.load_default()
+    templates = TemplateCatalog.load_default(components)
+    revisions = RevisionService(
+        store=track(SqliteRevisionStore(root / "revisions.db"))
+        if sqlite
+        else InMemoryRevisionStore(),
+        approvals=components,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+
+    inventory = _inventory(settings)
+    inventory_store = (
+        track(SqliteInventoryStore(root / "inventory.db")) if sqlite else InMemoryInventoryStore()
+    )
+    quotas = (
+        StaticQuotaLimits(
+            {t: QuotaRequest.parse(dict(q)) for t, q in settings.tenant_quotas.items()}
+        )
+        if settings.tenant_quotas
+        else policy.quota_limits()
+    )
+    reservations = ReservationService(
+        inventory=inventory,
+        store=inventory_store,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        quotas=quotas,
+        approvals=policy.reservation_approval_gate(),
+    )
+    allocations = AllocationService(
+        inventory=inventory, store=inventory_store, clock=clock, ids=ids, audit=audit
+    )
+
+    # One composition per site: mock provider or ESXi adapters (T30).
+    approve = _bootstrap_approve(clock, ids)
+    receipts_path = root / "receipts.db"
+
+    def make_receipts() -> Any:
+        return track(SqliteReceiptStore(str(receipts_path))) if sqlite else InMemoryReceiptStore()
+
+    factory = client_factory or default_client_factory(
+        clock, ids, templates=approved_template_names(components)
+    )
+    wf_registry = AdapterRegistry(clock=clock, ids=ids, audit=audit)
+    st_registry = AdapterRegistry(clock=clock, ids=ids, audit=audit)
+    infra: dict[str, SiteInfra] = {}
+    for inv_site in inventory.sites:
+        built = build_site(
+            inv_site,
+            settings.esxi_sites.get(inv_site.name, EsxiSiteSettings()),
+            client_factory=factory,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            approve=approve,
+            receipts=make_receipts,
+            connect_timeout_seconds=connect_timeout_seconds,
+        )
+        if built.client is not None:
+            closers.append(built.client.disconnect)
+        infra[inv_site.name] = built
+        for adapter in built.platform_adapters:
+            wf_registry.register(adapter.manifest, adapter, site=inv_site.name)
+        for adapter in built.stimulus_adapters:
+            st_registry.register(adapter.manifest, adapter, site=inv_site.name)
+    provider = SiteRoutedBackend(
+        {name: i.backend for name, i in infra.items()},
+        site_of_reservation=lambda rid: reservations.get(rid).site,
+    )
+    stimulus_adapters = tuple(a for i in infra.values() for a in i.stimulus_adapters)
+    compute_receipts = MergedReceipts(tuple(i.compute_receipts for i in infra.values()))
+
+    access_store = track(SqliteAccessStore(root / "access.db")) if sqlite else InMemoryAccessStore()
+    access = AccessService(
+        store=access_store,
+        keys=keys or FakeKeyProvider(),
+        gateway=GatewaySettings(
+            endpoint=settings.access_gateway_endpoint,
+            server_public_key=settings.access_gateway_public_key,
+        ),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    access_space = AccessAddressSpace(
+        inventory=inventory, allocations=allocations, reservations=reservations
+    )
+
+    # POC: charters, their reservation bindings and every POC service share one store. The
+    # guard is handed to the lifecycle and the controller so a charter-bound reservation
+    # cannot be provisioned or run except through the POC services (task T29); the compiler
+    # reads site-to-site route matrices from the approved charter only.
+    poc_store: PocStore = track(SqlitePocStore(root / "poc.db")) if sqlite else InMemoryPocStore()
+    charters = CharterService(
+        store=poc_store, policy=policy, approvals=approvals, clock=clock, ids=ids, audit=audit
+    )
+    poc_guard = PocReservationGuard(charters=charters, store=poc_store)
+
+    compiler = TopologyCompiler(
+        inventory=inventory,
+        reservations=reservations,
+        allocations=allocations,
+        registry=wf_registry,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        route_matrices=CharterRouteMatrixSource(charters),
+    )
+    workflow_store = (
+        track(SqliteWorkflowStore(root / "workflow.db")) if sqlite else InMemoryWorkflowStore()
+    )
+    engine = WorkflowEngine(
+        store=workflow_store, registry=wf_registry, clock=clock, ids=ids, audit=audit
+    )
+    lifecycle = RangeLifecycleService(
+        store=workflow_store,
+        engine=engine,
+        registry=wf_registry,
+        reservations=reservations,
+        allocations=allocations,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        access_revoker=ReservationAccessRevoker(access),
+        access_sweepers=(access,),
+        poc_guard=poc_guard,
+    )
+
+    test_cases = load_default_catalog(clock=clock, ids=ids)
+    resolver = StimulusResolver(
+        catalog=test_cases,
+        registry=st_registry,
+        policy=policy,
+        clock=clock,
+        ids=ids,
+        approvals=components,
+        audit=audit,
+    )
+    package_root = root / "packages"
+    default_artifacts: ArtifactStore = (
+        FilesystemArtifactStore(root / "artifacts", clock=clock, ids=ids, audit=audit)
+        if sqlite
+        else InMemoryArtifactStore(clock=clock, ids=ids, audit=audit)
+    )
+    artifacts = _override(artifacts, default_artifacts, ArtifactStore)
+    default_probe: RangeProbe = SimulatedRangeProbe(
+        clock=clock, provider=provider, seed=settings.probe_seed
+    )
+    probe = _override(probe, default_probe, RangeProbe)
+    controller = RunController(
+        store=track(SqliteRunStore(root / "runs.db")) if sqlite else InMemoryRunStore(),
+        adapters=stimulus_adapters,
+        catalog=test_cases,
+        policy=policy,
+        approvals=approvals,
+        signer=signer or HmacSigner.for_testing(settings.signing_key_ref),
+        artifacts=artifacts,
+        audit=audit,
+        probe=probe,
+        identities=InMemoryRunIdentityService(),
+        isolator=RecordingSourceIsolator(),
+        provider=provider,
+        clock=clock,
+        ids=ids,
+        package_root=package_root,
+        workflow_store=workflow_store,
+        snapshot_stores=tuple(i.compute_receipts for i in infra.values()),
+        snapshot_inventory=provider.inventory,
+        tick_hook=tick_hook,
+        poc_guard=poc_guard,
+    )
+
+    poc_sessions = PocSessionService(
+        store=poc_store,
+        charters=charters,
+        approvals=approvals,
+        policy=policy,
+        runs=controller,
+        guard=poc_guard,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    poc_provisioner = PocProvisioner(sessions=poc_sessions, lifecycle=lifecycle)
+    poc_vendor = VendorAccessService(
+        store=poc_store,
+        charters=charters,
+        sessions=poc_sessions,
+        policy=policy,
+        approvals=approvals,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    poc_closeout = CloseoutService(
+        store=poc_store,
+        charters=charters,
+        sessions=poc_sessions,
+        vendor=poc_vendor,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    poc_bakeoff = BakeOffService(
+        store=poc_store,
+        charters=charters,
+        sessions=poc_sessions,
+        resolver=resolver,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+
+    api_store: ApiStore = track(SqliteApiStore(root / "api.db")) if sqlite else InMemoryApiStore()
+    executor = None
+    if settings.job_executor == "inline":
+        executor = InlineExecutor()
+    else:
+        from concurrent.futures import ThreadPoolExecutor
+
+        executor = ThreadPoolExecutor(
+            max_workers=settings.job_workers, thread_name_prefix="cyberrange-job"
+        )
+    jobs = JobRunner(store=api_store, clock=clock, ids=ids, executor=executor)
+    jobs.recover_interrupted()
+
+    return Services(
+        settings=settings,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        policy=policy,
+        components=components,
+        templates=templates,
+        revisions=revisions,
+        inventory=inventory,
+        reservations=reservations,
+        allocations=allocations,
+        compiler=compiler,
+        lifecycle=lifecycle,
+        workflow_store=workflow_store,
+        test_cases=test_cases,
+        resolver=resolver,
+        approvals=approvals,
+        controller=controller,
+        probe=probe,
+        artifacts=artifacts,
+        access=access,
+        access_space=access_space,
+        provider=provider,
+        sites=infra,
+        compute_receipts=compute_receipts,
+        package_root=package_root,
+        api_store=api_store,
+        jobs=jobs,
+        poc_store=poc_store,
+        poc_guard=poc_guard,
+        charters=charters,
+        poc_sessions=poc_sessions,
+        poc_provisioner=poc_provisioner,
+        poc_vendor=poc_vendor,
+        poc_closeout=poc_closeout,
+        poc_bakeoff=poc_bakeoff,
+        _closers=closers,
+    )

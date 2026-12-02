@@ -1,0 +1,567 @@
+# Curated MVP test-case catalog (plan §6.1, §13 MVP) -- the single shipped catalog.
+#
+# Intent and metadata only: a test case says what must happen (roles, protocol/behaviour,
+# path, budgets, expected telemetry), never which tool does it or how, and never a payload
+# or command. Families: IPS/NGFW, IDS, EDR, database firewall.
+#
+# Vocabulary is the real T11 stimulus adapters' (src/cyberrange/stimulus): capability tags
+# are the dotted manifest tags (traffic.stateful, packet.craft, attack.technique, ...), and
+# every profile, ATT&CK technique ID, adversary profile and planner named here is on the
+# corresponding adapter allowlist. tests/testcases/test_shipped_catalog.py pins that, so
+# content cannot drift from the adapters. The database-firewall cases send generator
+# traffic to the range-owned synthetic database (destination role database, behind the
+# database firewall, plan section 7); the traffic adapters declare that destination role.
+# Each case resolves against a matching topology and runs end to end through the run
+# controller (tests/runs/test_catalog_runs.py), every declared variant included, and
+# resolves and runs on an instantiated shipped template (tests/e2e/test_template_to_run.py). Rates are sized so
+# rate x duration x frame stays inside the adapters' volume budgets (TRex 10 GB, Ostinato
+# 1 GB); an over-budget load is refused by the adapter at configure time, not by the resolver.
+
+test_cases:
+  # --- IPS / NGFW ----------------------------------------------------------------
+  - id: tcs_ipsBaselineHttp
+    title: IPS baseline business HTTP mix
+    objective: >-
+      Establish that a business-like HTTP traffic mix crosses the inline IPS without false
+      positives and is visible to telemetry.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: standard_training
+    prerequisites:
+      - An inline IPS DUT on every generator-to-sink lab-data path.
+      - A collector observing the inspected segment.
+    requirements:
+      - id: req_baseline_http
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80, 443]
+        require_inspection: true
+        capabilities: [traffic.stateful]
+        profile: astf-http
+        rate_pps: 20000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+        description: Stateful HTTP/HTTPS business mix at a moderate rate.
+    variants:
+      - id: default
+        title: Default rate
+      - id: short
+        title: Short run
+        duration_seconds: 60
+      - id: peak
+        title: Peak rate
+        rate_pps: 40000
+    expected_observations:
+      - id: obs_no_block
+        telemetry: ips_alert
+        description: No block decisions for the benign baseline mix.
+    assertions:
+      - id: asrt_availability
+        statement: Target availability stays at 100% during baseline.
+    cleanup:
+      - Stop generators and flush flow state.
+    tags: [baseline, http, ips]
+
+  - id: tcs_ipsMalformedHeader
+    title: IPS malformed-header protocol variation
+    objective: >-
+      Validate IPS detection of a header protocol variation crafted at packet level on the
+      inspected path.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: standard_training
+    requirements:
+      - id: req_header_variation
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80]
+        require_inspection: true
+        capabilities: [packet.craft, protocol.variation]
+        profile: tcp-syn-variation
+        rate_pps: 2000
+        duration_seconds: 90
+        expected_telemetry: [ips_alert]
+        description: Precisely crafted TCP header variation stream.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_detect
+        telemetry: ips_alert
+        description: The header variation is detected.
+    cleanup:
+      - Stop the crafted-stream engine.
+    tags: [ips, protocol_variation]
+
+  - id: tcs_ipsPcapReplay
+    title: IPS enterprise PCAP replay
+    objective: Replay a vetted enterprise capture and confirm the IPS inspects it.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: standard_training
+    requirements:
+      - id: req_pcap_replay
+        input_kind: pcap
+        source_role: generator
+        destination_role: traffic_sink
+        require_inspection: true
+        capabilities: [pcap.replay]
+        profile: pcap-replay-enterprise
+        rate_pps: 20000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+        description: Deterministic replay of an approved PCAP reference.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_inspected
+        telemetry: ips_alert
+        description: The replayed sessions are inspected by the IPS.
+    cleanup:
+      - Stop replay and flush state.
+    tags: [ips, replay]
+
+  - id: tcs_ngfwAppidMix
+    title: NGFW application-identification mix
+    objective: Confirm NGFW application identification across an encrypted application mix.
+    scenario_family: ips_ngfw
+    control_class: firewall_ngfw
+    safety_class: standard_training
+    requirements:
+      - id: req_appid_mix
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [443, 8080]
+        require_inspection: true
+        capabilities: [traffic.stateful]
+        profile: astf-tls
+        rate_pps: 40000
+        duration_seconds: 150
+        expected_telemetry: [flow, ips_alert]
+        description: TLS application traffic for app-id classification.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop generators.
+    tags: [appid, ngfw]
+
+  - id: tcs_ngfwEnforcementBlock
+    title: NGFW enforcement block validation
+    objective: >-
+      In enforcement mode, confirm the NGFW blocks a disallowed-service flow crafted at
+      packet level while the baseline mix remains permitted.
+    scenario_family: ips_ngfw
+    control_class: firewall_ngfw
+    safety_class: controlled_validation
+    prerequisites:
+      - A named range-owned sink and a bounded duration (controlled validation).
+    requirements:
+      - id: req_enforce_block
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [23]
+        require_inspection: true
+        capabilities: [packet.craft]
+        profile: tcp-syn-variation
+        rate_pps: 10000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+        description: A disallowed-service connection attempt expected to be blocked.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_block
+        telemetry: ips_alert
+        description: The disallowed flow is blocked.
+    cleanup:
+      - Stop the crafted-stream engine and revert any enforcement counters.
+    tags: [enforcement, ngfw]
+
+  - id: tcs_bundleIpsEdr
+    title: IPS and EDR bundle (baseline load, crafted variation, endpoint action)
+    objective: >-
+      A bundled run (plan section 6.2 step 3): a baseline load, a packet variation and an
+      endpoint action share one timeline and one correlation ID.
+    scenario_family: ips_ngfw
+    control_class: ips
+    safety_class: controlled_validation
+    prerequisites:
+      - An inline IPS DUT on the generator-to-sink path and a range-owned endpoint.
+    requirements:
+      - id: req_bundle_baseline
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80, 443]
+        require_inspection: true
+        capabilities: [traffic.stateful]
+        profile: astf-http
+        rate_pps: 10000
+        duration_seconds: 120
+        expected_telemetry: [flow, ips_alert]
+      - id: req_bundle_craft
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80]
+        require_inspection: true
+        capabilities: [packet.craft, protocol.variation]
+        profile: tcp-syn-variation
+        rate_pps: 1000
+        duration_seconds: 90
+        expected_telemetry: [ips_alert]
+      - id: req_bundle_endpoint
+        input_kind: attack_technique
+        destination_role: endpoint
+        capabilities: [attack.technique]
+        technique_ids: [T1016, T1082]
+        target_os: [linux, windows]
+        profile: endpoint-baseline
+        duration_seconds: 60
+        expected_telemetry: [edr_alert, endpoint]
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop all three engines and release their reservations.
+    tags: [bundle, edr, ips]
+
+  # --- IDS -----------------------------------------------------------------------
+  - id: tcs_idsBaselineVisibility
+    title: IDS baseline visibility
+    objective: Confirm the passive IDS has full visibility of the baseline traffic.
+    scenario_family: ids
+    control_class: ids
+    safety_class: standard_training
+    prerequisites:
+      - A passive IDS attached by tap/mirror observing the segment.
+    requirements:
+      - id: req_ids_baseline
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        ports: [80, 443]
+        require_inspection: true
+        capabilities: [traffic.stateful]
+        profile: astf-http
+        rate_pps: 30000
+        duration_seconds: 120
+        expected_telemetry: [flow, ids_alert]
+        description: Baseline mix the IDS must fully observe.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_visibility
+        telemetry: ids_alert
+        description: The IDS reports flows for the baseline.
+    cleanup:
+      - Stop generators.
+    tags: [baseline, ids]
+
+  - id: tcs_idsScanDetection
+    title: IDS scan detection
+    objective: Validate IDS detection of a crafted connection-scan-like pattern.
+    scenario_family: ids
+    control_class: ids
+    safety_class: standard_training
+    requirements:
+      - id: req_ids_scan
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: traffic_sink
+        protocol: tcp
+        require_inspection: true
+        capabilities: [packet.craft, protocol.variation]
+        profile: tcp-syn-variation
+        rate_pps: 5000
+        duration_seconds: 90
+        expected_telemetry: [ids_alert]
+        description: A crafted scan-like SYN stream.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_scan
+        telemetry: ids_alert
+        description: The scan pattern raises an alert.
+    cleanup:
+      - Stop the crafted-stream engine.
+    tags: [ids, scan]
+
+  - id: tcs_idsPcapReplayEnterprise
+    title: IDS enterprise PCAP replay
+    objective: Replay an approved enterprise capture past the IDS and confirm visibility.
+    scenario_family: ids
+    control_class: ids
+    safety_class: standard_training
+    requirements:
+      - id: req_ids_pcap
+        input_kind: pcap
+        source_role: generator
+        destination_role: traffic_sink
+        require_inspection: true
+        capabilities: [pcap.replay]
+        profile: pcap-replay-enterprise
+        rate_pps: 15000
+        duration_seconds: 120
+        expected_telemetry: [ids_alert]
+        description: Deterministic replay of an approved PCAP reference.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop replay.
+    tags: [ids, replay]
+
+  # --- EDR -----------------------------------------------------------------------
+  - id: tcs_edrDiscovery
+    title: EDR system-information discovery
+    objective: The EDR records ATT&CK discovery techniques on a range-owned endpoint.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    prerequisites:
+      - A range-owned endpoint (non-destructive technique, no snapshot needed).
+    requirements:
+      - id: req_discovery
+        input_kind: attack_technique
+        destination_role: endpoint
+        capabilities: [attack.technique]
+        technique_ids: [T1016, T1082]
+        target_os: [linux, windows]
+        profile: endpoint-baseline
+        duration_seconds: 120
+        expected_telemetry: [edr_alert, endpoint]
+        description: Non-destructive system and network discovery.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_edr
+        telemetry: edr_alert
+        description: The EDR records the discovery techniques.
+    cleanup:
+      - Remove the technique's working artifacts from the endpoint.
+    tags: [discovery, edr]
+
+  - id: tcs_edrEndpointAction
+    title: EDR network-configuration discovery action
+    objective: >-
+      The EDR records a single endpoint action (ATT&CK T1016) requested as an endpoint action
+      rather than a technique run.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    requirements:
+      - id: req_endpoint_action
+        input_kind: endpoint_action
+        destination_role: endpoint
+        capabilities: [endpoint.action]
+        technique_ids: [T1016]
+        target_os: [linux, windows]
+        profile: endpoint-baseline
+        duration_seconds: 60
+        expected_telemetry: [edr_alert, endpoint]
+        description: Non-destructive network-configuration discovery action.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Remove the action's working artifacts from the endpoint.
+    tags: [edr, endpoint_action]
+
+  - id: tcs_edrPersistence
+    title: EDR autostart persistence visibility
+    objective: The EDR records an autostart persistence technique (snapshot required).
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    prerequisites:
+      - A range-owned Windows endpoint with a pre-stimulus snapshot.
+    requirements:
+      - id: req_persistence
+        input_kind: attack_technique
+        destination_role: endpoint
+        capabilities: [attack.technique, snapshot.required]
+        technique_ids: [T1547.001]
+        target_os: [windows]
+        snapshot_required: true
+        profile: endpoint-persistence
+        duration_seconds: 120
+        expected_telemetry: [edr_alert]
+        description: Registry run-key persistence, reverted from the snapshot afterwards.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_persistence
+        telemetry: edr_alert
+        description: The EDR records the persistence technique.
+    cleanup:
+      - Revert the endpoint to its pre-stimulus snapshot.
+    tags: [edr, persistence]
+
+  - id: tcs_edrAdversary
+    title: EDR multi-step adversary emulation
+    objective: The EDR detects a discovery-baseline adversary profile across steps.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    requirements:
+      - id: req_adversary
+        input_kind: adversary_profile
+        destination_role: endpoint
+        capabilities: [adversary.profile, multi_step]
+        adversary_profile: discovery-baseline
+        planner: sequential
+        target_os: [linux, windows]
+        profile: op-baseline
+        duration_seconds: 300
+        expected_telemetry: [edr_alert, endpoint]
+        description: Time-sequenced discovery operation on range-owned endpoints.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_chain
+        telemetry: edr_alert
+        description: The adversary chain is detected across steps.
+    cleanup:
+      - Stop the operation and remove agents.
+    tags: [adversary, edr, multistep]
+
+  - id: tcs_edrAdversaryCredentialAccess
+    title: EDR credential-access adversary emulation
+    objective: The EDR detects the lite credential-access adversary profile.
+    scenario_family: edr
+    control_class: edr
+    safety_class: controlled_validation
+    requirements:
+      - id: req_adversary_cred
+        input_kind: adversary_profile
+        destination_role: endpoint
+        capabilities: [adversary.profile, multi_step]
+        adversary_profile: credential-access-lite
+        planner: sequential
+        target_os: [linux, windows]
+        profile: op-credential
+        duration_seconds: 300
+        expected_telemetry: [edr_alert, endpoint]
+        description: Lite credential-access operation on range-owned endpoints.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop the operation and remove agents.
+    tags: [adversary, credential_access, edr]
+
+  # --- Database firewall ---------------------------------------------------------
+  - id: tcs_dbfwBaselineSql
+    title: Database firewall baseline SQL traffic
+    objective: Confirm baseline SQL client traffic passes the database firewall unimpeded.
+    scenario_family: database_firewall
+    control_class: database_firewall
+    safety_class: standard_training
+    prerequisites:
+      - A database firewall inline between the SQL client and a range-owned synthetic database.
+    requirements:
+      - id: req_dbfw_baseline
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: database
+        protocol: tcp
+        ports: [1433, 3306]
+        require_inspection: true
+        capabilities: [traffic.stateless]
+        profile: stl-baseline
+        rate_pps: 20000
+        duration_seconds: 120
+        expected_telemetry: [db_session_log, flow]
+        description: Steady client-to-database baseline.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_sessions
+        telemetry: db_session_log
+        description: Sessions are logged and allowed.
+    cleanup:
+      - Stop generators.
+    tags: [baseline, dbfw, sql]
+
+  - id: tcs_dbfwInjectionVariation
+    title: Database firewall query-pattern variation
+    objective: >-
+      Validate that the database firewall decides on a crafted protocol variation aimed at
+      the synthetic database listener.
+    scenario_family: database_firewall
+    control_class: database_firewall
+    safety_class: controlled_validation
+    prerequisites:
+      - A named range-owned synthetic database and a bounded duration.
+    requirements:
+      - id: req_dbfw_variation
+        input_kind: crafted_stream
+        source_role: generator
+        destination_role: database
+        protocol: tcp
+        ports: [1433]
+        require_inspection: true
+        capabilities: [packet.craft, protocol.variation]
+        profile: tcp-syn-variation
+        rate_pps: 3000
+        duration_seconds: 120
+        expected_telemetry: [db_session_log]
+        description: Crafted connection variation toward the database listener.
+    variants:
+      - id: default
+        title: Default
+    expected_observations:
+      - id: obs_decision
+        telemetry: db_session_log
+        description: The firewall records a policy decision for the variation.
+    cleanup:
+      - Stop the crafted-stream engine.
+    tags: [dbfw, protocol_variation]
+
+  - id: tcs_dbfwHighVolume
+    title: Database firewall high-volume result traffic
+    objective: Confirm the database firewall holds under a high-volume mixed packet-size load.
+    scenario_family: database_firewall
+    control_class: database_firewall
+    safety_class: standard_training
+    requirements:
+      - id: req_dbfw_volume
+        input_kind: traffic_profile
+        source_role: generator
+        destination_role: database
+        protocol: tcp
+        ports: [3306]
+        require_inspection: true
+        capabilities: [traffic.stateless]
+        profile: stl-imix
+        rate_pps: 40000
+        duration_seconds: 150
+        expected_telemetry: [db_session_log, flow]
+        description: Mixed-size stateless load toward the database listener.
+    variants:
+      - id: default
+        title: Default
+    cleanup:
+      - Stop generators.
+    tags: [dbfw, volume]

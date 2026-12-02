@@ -1,0 +1,65 @@
+# Shipped stimulus binding rules (plan §6.3), in the real T11 adapter vocabulary. A rule maps
+# a requirement to a preferred engine and its approved fallbacks; the resolver resolves each
+# name against the adapter registry and keeps only approved, capable, eligible candidates.
+# "complement" is the §6.3 "typical complement" and is informational only (not selected).
+# Adapter names are the T11 tools: trex, ostinato, atomic-red-team, caldera. A fallback is
+# listed only where a second shipped adapter genuinely accepts the same input kind; none
+# does today, so a missing preferred engine is NEEDS_AUTHORING (no silent fallback).
+
+binding_rules:
+  - id: br-high-rate-network
+    description: >-
+      §6.3 row 1 - high-rate repeatable stateful or stateless network workload. TRex, when
+      generator ports have the path, capacity and exclusive reservation.
+    predicate:
+      input_kind: traffic_profile
+    preferred: trex
+    complement: ostinato
+
+  - id: br-precise-packet-craft
+    description: >-
+      §6.3 row 2 - precise packet craft or protocol variation. Ostinato (packet-level
+      control); TRex provides surrounding background load.
+    predicate:
+      input_kind: crafted_stream
+    preferred: ostinato
+    complement: trex
+
+  - id: br-endpoint-behavior
+    description: >-
+      §6.3 row 3 - non-destructive endpoint behaviour validation by approved ATT&CK
+      technique. Atomic Red Team; requires a range-owned endpoint and approved technique.
+    predicate:
+      input_kind: attack_technique
+    preferred: atomic-red-team
+    complement: trex
+    max_safety_class: controlled_validation
+
+  - id: br-endpoint-action
+    description: >-
+      §6.3 row 3 - non-destructive endpoint behaviour validation requested as an endpoint
+      action. Atomic Red Team; same range-owned endpoint and approved-technique conditions.
+    predicate:
+      input_kind: endpoint_action
+    preferred: atomic-red-team
+    complement: trex
+    max_safety_class: controlled_validation
+
+  - id: br-adversary-emulation
+    description: >-
+      §6.3 row 4 - coordinated time-sequenced endpoint emulation. MITRE Caldera, with
+      validated controller, agents, policy, isolation and target health.
+    predicate:
+      input_kind: adversary_profile
+    preferred: caldera
+    complement: trex
+    max_safety_class: controlled_validation
+
+  - id: br-replay-universal
+    description: >-
+      §6.3 row 5 - PCAP replay through the universal adapter path: any approved conformant
+      tool that accepts a PCAP and declares the replay capability. TRex is the only shipped
+      one; a future adapter becomes eligible by declaring the capability and being listed.
+    predicate:
+      input_kind: pcap
+    preferred: trex
