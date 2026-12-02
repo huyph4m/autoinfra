@@ -47,7 +47,7 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T32 | POC hardening follow-ups from the T29 review | 7 | T29 T30 T31 | merged |
 | T33 | Emergency disconnect/quarantine API; remaining §10 scenario clauses | 8 | T18 T32 | merged |
 | T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | merged |
-| T35 | Real evidence-store hardening and small cleanups | 10 | T34 | pending |
+| T35 | Real evidence-store hardening and small cleanups | 10 | T34 | in_progress |
 
 ---
 
