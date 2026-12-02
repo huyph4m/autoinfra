@@ -105,13 +105,15 @@ def test_default_planes_in_sync_with_the_domain() -> None:
     assert rules["default_node_plane"] == {k.value: v.value for k, v in DEFAULT_NODE_PLANE.items()}
 
 
-def test_frontend_vocabularies_match_the_domain_enums() -> None:
+def _listed(name: str) -> list[str]:
     source = (FRONTEND_SRC / "model" / "types.ts").read_text()
+    block = re.search(rf"export const {name} = \[(.*?)\] as const", source, re.S)
+    assert block, f"{name} is not exported by frontend/src/model/types.ts"
+    return re.findall(r"'([a-z0-9_]+)'", block.group(1))
 
-    def listed(name: str) -> list[str]:
-        block = re.search(rf"export const {name} = \[(.*?)\] as const", source, re.S)
-        assert block, name
-        return re.findall(r"'([a-z0-9_]+)'", block.group(1))
+
+def test_frontend_vocabularies_match_the_domain_enums() -> None:
+    listed = _listed
 
     assert sorted(listed("PORT_TYPES")) == sorted(p.value for p in PortType)
     assert sorted(listed("LINK_TYPES")) == sorted(p.value for p in LinkType)
@@ -131,3 +133,19 @@ def test_icon_set_covers_every_node_type() -> None:
 @pytest.mark.parametrize("name", ["compat-rules.json"])
 def test_rules_file_is_valid_json(name: str) -> None:
     assert isinstance(json.loads((FRONTEND_SRC / "model" / name).read_text()), dict)
+
+
+def test_the_frontend_lists_every_monitor_kind_including_evidence_store() -> None:
+    """Moved here from tests/runs (T35 drift guard): a kind the run controller can emit that
+    the designer does not list would render as unknown on the run monitor."""
+    from cyberrange.runs import MonitorKind
+
+    listed = _listed("MONITOR_KINDS")
+    assert "evidence_store" in listed
+    assert sorted(listed) == sorted(k.value for k in MonitorKind)
+
+
+def test_the_frontend_lists_every_monitor_behaviour() -> None:
+    from cyberrange.runs import Behaviour
+
+    assert sorted(_listed("MONITOR_BEHAVIOURS")) == sorted(b.value for b in Behaviour)

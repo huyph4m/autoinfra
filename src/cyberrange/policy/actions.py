@@ -49,6 +49,7 @@ class Action(StrEnum):
     # evidence
     EVIDENCE_VIEW = "evidence.view"
     EVIDENCE_EXPORT = "evidence.export"
+    EVIDENCE_RECOVER = "evidence.recover"
     # access
     ACCESS_REQUEST = "access.request"
     ACCESS_REVOKE = "access.revoke"

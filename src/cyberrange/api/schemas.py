@@ -373,6 +373,21 @@ class EvidenceView(View):
     entries: list[dict[str, Any]]
 
 
+class EvidenceRecoverRequest(StrictRequest):
+    """Why the operator is recovering. Nothing else is accepted: the package, its ID and its
+    digest all come from the run record, never from the caller."""
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class EvidenceRecoverView(View):
+    run_id: str
+    package_id: str
+    recovered: list[str]
+    already_present: list[str]
+    artifact_ids: list[str]
+
+
 class ScorecardView(View):
     run_id: str
     validity: EvidenceValidity
