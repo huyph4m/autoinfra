@@ -16,7 +16,7 @@ from __future__ import annotations
 import ipaddress
 from enum import StrEnum
 from importlib import resources
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, PositiveInt, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -40,6 +40,7 @@ from cyberrange.policy.actions import (
     Condition,
     RuleEffect,
 )
+from cyberrange.policy.catalog import actions_for, permission_for, unknown_permissions
 from cyberrange.policy.decision import RuleId
 
 BUNDLE_SCHEMA_VERSION = 1
@@ -68,6 +69,30 @@ class AuthorizationRule(DomainModel):
     approver_roles: tuple[Role, ...] = ()
     """Required (and only allowed) for ``approval_required`` rules."""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _expand_permissions(cls, data: Any) -> Any:
+        """A rule may name catalog ``permissions`` instead of (or beside) ``actions``; each
+        expands to the action it governs. A permission the catalog lacks rejects the rule."""
+        if not isinstance(data, dict) or "permissions" not in data:
+            return data
+        data = dict(data)
+        named = data.pop("permissions")
+        if not isinstance(named, (list, tuple)) or not all(isinstance(p, str) for p in named):
+            raise PydanticCustomError(
+                "invalid_permissions", "permissions must be a list of permission identifiers"
+            )
+        unknown = unknown_permissions(named)
+        if unknown:
+            raise PydanticCustomError(
+                "unknown_permission",
+                "rule {rule} names permissions the catalog lacks: {perms}",
+                {"rule": str(data.get("id")), "perms": ", ".join(unknown)},
+            )
+        actions = [a for p in named for a in actions_for(p)]
+        data["actions"] = [*(data.get("actions") or ()), *actions]
+        return data
+
     @field_validator("actions", "roles", "conditions", "approver_roles")
     @classmethod
     def _normalise(cls, values: tuple[str, ...]) -> tuple[str, ...]:
@@ -75,6 +100,13 @@ class AuthorizationRule(DomainModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
+        missing = unknown_permissions(permission_for(a) for a in self.actions)
+        if missing:  # pragma: no cover - the catalog covers every action
+            raise PydanticCustomError(
+                "unknown_permission",
+                "rule {rule} names permissions the catalog lacks: {perms}",
+                {"rule": self.id, "perms": ", ".join(missing)},
+            )
         if self.effect is RuleEffect.APPROVAL_REQUIRED:
             if not self.approver_roles:
                 raise PydanticCustomError(
@@ -313,6 +345,31 @@ class QuotaPolicy(DomainModel):
         return next((t for t in self.tenants if t.tenant == tenant), None)
 
 
+LAUNCH_RULE_STANDARD_TRAINING = "launch.auto_approve.standard_training"
+"""ID recorded on a launch the policy approves itself (decision D14)."""
+
+
+class LaunchPolicy(DomainModel):
+    """Which launches the policy approves by rule instead of by named approvers (D14).
+
+    Only the lowest executable class (``standard_training``) can be listed; everything
+    higher keeps the plan §11 approvers, and ``prohibited`` is never approvable."""
+
+    auto_approve_classes: tuple[SafetyClass, ...] = ()
+
+    @field_validator("auto_approve_classes")
+    @classmethod
+    def _only_lowest(cls, values: tuple[SafetyClass, ...]) -> tuple[SafetyClass, ...]:
+        bad = sorted(c.value for c in values if c is not SafetyClass.STANDARD_TRAINING)
+        if bad:
+            raise PydanticCustomError(
+                "launch_class_not_auto_approvable",
+                "only the lowest safety class may be approved by rule, not: {classes}",
+                {"classes": ", ".join(bad)},
+            )
+        return _sorted_unique(values)  # type: ignore[return-value]
+
+
 class PolicyBundle(DomainModel):
     """A complete, versioned policy. Identified by ``version`` and ``compute_hash()``."""
 
@@ -324,6 +381,7 @@ class PolicyBundle(DomainModel):
     approvals: ApprovalSettings = ApprovalSettings()
     egress: EgressSettings = EgressSettings()
     quotas: QuotaPolicy = QuotaPolicy()
+    launch: LaunchPolicy = LaunchPolicy()
 
     @field_validator("authorization")
     @classmethod

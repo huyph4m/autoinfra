@@ -10,10 +10,22 @@ Evaluation order, all deterministic:
 4. **Approval-required rules** whose roles and conditions match return
    ``approval_required`` with the approver roles.
 5. Otherwise **default deny**, with the reasons each candidate rule failed.
+
+Rules name built-in range roles. A principal's platform and custom roles instead hold catalog
+permissions (see :mod:`cyberrange.policy.catalog`); such a role is a candidate for an action
+through the permission that governs it, under the strictest conditions of the allow rules for
+the action (rule ID ``permission.<permission>``).
+
+Deny semantics (fail closed): rules list only built-in roles, so a deny rule cannot name a
+platform or custom role. Every deny rule for an action therefore applies to any principal
+holding the governing permission, whatever roles the rule lists, and wins as above when its
+conditions hold. ``approval_required`` rules likewise apply to permission holders.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Annotated
 
 from pydantic import StringConstraints
@@ -28,7 +40,8 @@ from cyberrange.domain import (
     UtcDatetime,
 )
 from cyberrange.policy.actions import Action, Condition, RuleEffect
-from cyberrange.policy.bundle import AuthorizationRule, PolicyBundle
+from cyberrange.policy.bundle import PolicyBundle
+from cyberrange.policy.catalog import NoCustomRoles, RoleResolver, permission_for, role_permissions
 from cyberrange.policy.decision import DecisionKind, Effect, PolicyDecision, make_decision
 
 DEFAULT_DENY_RULE = "default.deny"
@@ -86,11 +99,23 @@ def _guards(request: AuthorizationRequest) -> list[tuple[str, str]]:
     return failures
 
 
-def _is_member(principal: Principal, reservation: Reservation, rule: AuthorizationRule) -> bool:
-    """Owner, or holder of a grant under a role the rule names and the principal has."""
+@dataclass(frozen=True)
+class _Candidate:
+    """A rule (or permission grant) that could apply to the principal."""
+
+    id: str
+    effect: RuleEffect
+    conditions: tuple[Condition, ...]
+    approver_roles: tuple[Role, ...]
+    usable_roles: frozenset[str]
+    """Principal roles through which this candidate applies (for reservation grants)."""
+    description: str = ""
+
+
+def _is_member(principal: Principal, reservation: Reservation, usable: frozenset[str]) -> bool:
+    """Owner, or holder of a grant under a role the candidate applies through."""
     if reservation.owner == principal.id:
         return True
-    usable: set[Role] = set(rule.roles) & set(principal.roles)
     return any(
         grant.principal == principal.id and grant.role in usable
         for grant in reservation.access_grants
@@ -98,7 +123,7 @@ def _is_member(principal: Principal, reservation: Reservation, rule: Authorizati
 
 
 def _condition_failure(
-    condition: Condition, rule: AuthorizationRule, request: AuthorizationRequest
+    condition: Condition, candidate: _Candidate, request: AuthorizationRequest
 ) -> str | None:
     """``None`` if the condition holds, else why it does not."""
     principal, resource = request.principal, request.resource
@@ -111,7 +136,7 @@ def _condition_failure(
         case Condition.RESERVATION_MEMBER:
             if reservation is None:
                 return "the resource is not tied to a reservation"
-            if not _is_member(principal, reservation, rule):
+            if not _is_member(principal, reservation, candidate.usable_roles):
                 return f"principal is not a member of reservation {reservation.id}"
             return None
         case Condition.WITHIN_WINDOW:
@@ -136,10 +161,66 @@ def _condition_failure(
     return f"unknown condition {condition}"  # pragma: no cover - enum is closed
 
 
+def _candidates(
+    bundle: PolicyBundle,
+    request: AuthorizationRequest,
+    held: Mapping[str, frozenset[str]],
+) -> list[_Candidate]:
+    action = request.action
+    principal_roles = set(request.principal.roles)
+    out = [
+        _Candidate(
+            id=rule.id,
+            effect=rule.effect,
+            conditions=rule.conditions,
+            approver_roles=rule.approver_roles,
+            usable_roles=frozenset(set(rule.roles) & principal_roles),
+            description=rule.description,
+        )
+        for rule in bundle.rules_for(action)
+        if set(rule.roles) & principal_roles
+    ]
+    permission = permission_for(action)
+    holders = frozenset(role for role, perms in held.items() if permission in perms)
+    if holders:
+        rules = bundle.rules_for(action)
+        allow = [r for r in rules if r.effect is RuleEffect.ALLOW]
+        if allow:
+            union = sorted({c for r in allow for c in r.conditions})
+            out.append(
+                _Candidate(
+                    id=f"permission.{permission}",
+                    effect=RuleEffect.ALLOW,
+                    conditions=tuple(union),
+                    approver_roles=(),
+                    usable_roles=holders,
+                )
+            )
+        present = {c.id for c in out}
+        out.extend(
+            _Candidate(
+                id=r.id,
+                effect=r.effect,
+                conditions=r.conditions,
+                approver_roles=r.approver_roles,
+                usable_roles=holders,
+                description=r.description,
+            )
+            for r in rules
+            if r.effect is not RuleEffect.ALLOW and r.id not in present
+        )
+    return out
+
+
 def evaluate_authorization(
-    bundle: PolicyBundle, policy: PolicyRef, request: AuthorizationRequest
+    bundle: PolicyBundle,
+    policy: PolicyRef,
+    request: AuthorizationRequest,
+    resolver: RoleResolver | None = None,
 ) -> PolicyDecision:
-    """Decide ``request`` against ``bundle`` (``policy`` is ``bundle.ref``, precomputed)."""
+    """Decide ``request`` against ``bundle`` (``policy`` is ``bundle.ref``, precomputed).
+
+    ``resolver`` supplies custom roles; without one only built-in roles grant anything."""
     input_hash = request.compute_hash()
     action = request.action
     roles = ", ".join(str(r) for r in request.principal.roles)
@@ -165,9 +246,12 @@ def evaluate_authorization(
     if guard_failures:
         return decide(Effect.DENY, [r for _, r in guard_failures], [g for g, _ in guard_failures])
 
-    candidates = [
-        rule for rule in bundle.rules_for(action) if set(rule.roles) & set(request.principal.roles)
-    ]
+    held = role_permissions(
+        request.principal.roles,
+        tenant=request.principal.tenant,
+        resolver=resolver or NoCustomRoles(),
+    )
+    candidates = _candidates(bundle, request, held)
     if not candidates:
         return decide(
             Effect.DENY,
@@ -175,7 +259,7 @@ def evaluate_authorization(
             [DEFAULT_DENY_RULE],
         )
 
-    matched: dict[RuleEffect, list[AuthorizationRule]] = {e: [] for e in RuleEffect}
+    matched: dict[RuleEffect, list[_Candidate]] = {e: [] for e in RuleEffect}
     failures: list[tuple[str, str]] = []
     for rule in candidates:
         problems = [
@@ -185,7 +269,6 @@ def evaluate_authorization(
             failures.extend((rule.id, p) for p in problems)
         else:
             matched[rule.effect].append(rule)
-
     if matched[RuleEffect.DENY]:
         rules = matched[RuleEffect.DENY]
         return decide(
