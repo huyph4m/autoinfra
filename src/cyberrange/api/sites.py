@@ -23,8 +23,6 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import yaml
-
 from cyberrange.adapters import Adapter, CapabilityManifest
 from cyberrange.adapters.backend import OverlayBackend, RangeNodeStore, SimulatedBackend
 from cyberrange.adapters.mock import MockProvider, build_mock_adapters
@@ -38,6 +36,7 @@ from cyberrange.domain import (
     CyberRangeError,
     DomainValidationError,
     IdFactory,
+    load_yaml,
 )
 from cyberrange.inventory import Inventory, ProviderKind, Site
 from cyberrange.providers.esxi import (
@@ -141,9 +140,9 @@ def screen_inventory_data(data: object) -> None:
 
 def load_inventory_checked(text: str) -> Inventory:
     """Parse inventory YAML after the credential-reference screen."""
-    with contextlib.suppress(yaml.YAMLError):  # the inventory parser reports malformed YAML
-        screen_inventory_data(yaml.safe_load(text))
-    return Inventory.from_yaml(text)
+    data = load_yaml(text)  # kernel loader: size limit, no aliases, no duplicate keys
+    screen_inventory_data(data)
+    return Inventory.parse(data)
 
 
 def validate_site_settings(inventory: Inventory, settings: Settings) -> None:

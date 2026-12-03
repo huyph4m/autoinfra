@@ -90,7 +90,15 @@ name exported by the package is missing from the tables below, or vice versa.
   - It is a heuristic. It catches the common shapes; it is not a substitute for keeping
     secrets behind references.
 - **Loaders.** `load_yaml` (safe loader) and `load_json` reject duplicate keys and
-  non-finite numbers.
+  non-finite numbers, and reject a document over `max_bytes` (default
+  `DEFAULT_MAX_DOCUMENT_BYTES` = 1 MiB) before parsing (`document_too_large`). `load_yaml`
+  rejects every anchor and alias (`yaml_alias_forbidden`) from the parser event stream,
+  before any construction, so expansion attacks cost nothing. All platform YAML/JSON
+  from outside goes through these loaders (`tests/domain/test_input_limits.py` enforces it).
+- **Value length.** `check_no_secrets` (used for node config, hints, topology variables,
+  run parameters, audit details) also rejects any string value longer than
+  `MAX_FREEFORM_STRING_LENGTH` (4096 characters) with code `value_too_long`; only the
+  path is reported, never the value.
 
 ## Topology
 
@@ -251,14 +259,17 @@ Exception states, in both lifecycles:
 | `is_secret_key` | True if a key names a credential (`password`, `apiKey`, `wg_psk`, ...). |
 | `is_command_key` | True if a key would carry a command or script. |
 | `is_secret_ref` | True for a `SecretRef` or `secret://` string. |
+| `MAX_FREEFORM_STRING_LENGTH` | Maximum length (4096) of a free-form string value. |
 | `looks_like_secret_value` | Heuristic for PEM blocks and WireGuard-style keys. |
 
 ### Serialization (`common.serialization`)
 
 | Name | Purpose |
 |---|---|
-| `load_yaml` | Safe YAML loading; duplicate keys and syntax errors raise. |
-| `load_json` | JSON loading; duplicate keys, NaN/Infinity and syntax errors raise. |
+| `load_yaml` | Safe YAML loading; size limit, anchors/aliases, duplicate keys and syntax errors raise. |
+| `load_json` | JSON loading; size limit, duplicate keys, NaN/Infinity and syntax errors raise. |
+| `DEFAULT_MAX_DOCUMENT_BYTES` | Default document byte limit (1 MiB). |
+| `check_document_size` | Reject text/bytes over a byte limit before parsing. |
 | `dump_yaml` | Block-style YAML dump preserving key order. |
 | `validation_error_from_pydantic` | Translate `pydantic.ValidationError` without echoing input. |
 

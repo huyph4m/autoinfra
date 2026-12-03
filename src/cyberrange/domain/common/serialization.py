@@ -1,7 +1,9 @@
 """Strict YAML/JSON loading and pydantic error translation.
 
-Loaders are fail-closed: YAML uses the safe loader (no object construction), and both
-YAML and JSON reject duplicate mapping keys instead of silently keeping the last one.
+Loaders are fail-closed: YAML uses the safe loader (no object construction), rejects
+anchors and aliases (they expand exponentially) before anything is constructed, and both
+YAML and JSON reject documents over a byte limit before parsing and duplicate mapping keys
+instead of silently keeping the last one.
 """
 
 from __future__ import annotations
@@ -14,6 +16,36 @@ import pydantic
 import yaml
 
 from cyberrange.domain.common.errors import DomainValidationError
+
+DEFAULT_MAX_DOCUMENT_BYTES = 1024 * 1024
+"""Default size limit (1 MiB) for a YAML or JSON document, checked before parsing."""
+
+
+def check_document_size(text: str | bytes, max_bytes: int) -> None:
+    """Reject ``text`` if its UTF-8 size exceeds ``max_bytes``; never echoes content."""
+    if max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
+    size = len(text)
+    if isinstance(text, str) and size <= max_bytes:
+        size = len(text.encode("utf-8"))  # chars never exceed bytes, so only re-measure here
+    if size > max_bytes:
+        raise DomainValidationError(
+            f"document exceeds the {max_bytes}-byte limit",
+            code="document_too_large",
+            details={"max_bytes": max_bytes},
+        )
+
+
+def _reject_anchors_and_aliases(text: str) -> None:
+    """Scan parser events (no construction) and refuse any anchor or alias."""
+    for event in yaml.parse(text, Loader=_StrictSafeLoader):
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+            line = event.start_mark.line + 1 if event.start_mark else None
+            raise DomainValidationError(
+                "YAML anchors and aliases are not allowed",
+                code="yaml_alias_forbidden",
+                details={"line": line},
+            )
 
 
 class _StrictSafeLoader(yaml.SafeLoader):
@@ -43,12 +75,24 @@ _StrictSafeLoader.add_constructor(
 )
 
 
-def load_yaml(text: str) -> Any:
-    """Parse YAML safely; duplicate keys and syntax errors raise ``DomainValidationError``."""
+def load_yaml(text: str, *, max_bytes: int = DEFAULT_MAX_DOCUMENT_BYTES) -> Any:
+    """Parse YAML safely (``text`` must be ``str``; bytes are rejected).
+
+    Oversized documents, anchors/aliases, duplicate keys and syntax errors raise
+    ``DomainValidationError``; size and aliases are checked before construction.
+    """
+    if not isinstance(text, str):
+        raise DomainValidationError("YAML input must be text", code="yaml_invalid_input")
+    check_document_size(text, max_bytes)
     try:
+        _reject_anchors_and_aliases(text)
         return yaml.load(text, Loader=_StrictSafeLoader)
     except yaml.YAMLError as exc:
         raise DomainValidationError(f"invalid YAML: {exc}", code="yaml_syntax") from exc
+    except RecursionError as exc:
+        raise DomainValidationError(
+            "YAML document is nested too deeply", code="document_too_deep"
+        ) from exc
 
 
 def dump_yaml(data: Any) -> str:
@@ -67,8 +111,10 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def load_json(text: str | bytes) -> Any:
-    """Parse JSON; duplicate keys, NaN/Infinity and syntax errors are rejected."""
+def load_json(text: str | bytes, *, max_bytes: int = DEFAULT_MAX_DOCUMENT_BYTES) -> Any:
+    """Parse JSON; oversized documents, duplicate keys, NaN/Infinity and syntax errors
+    are rejected (size before parsing)."""
+    check_document_size(text, max_bytes)
 
     def _no_constants(name: str) -> Any:
         raise DomainValidationError(f"non-finite JSON number {name}", code="json_non_finite")
@@ -77,8 +123,14 @@ def load_json(text: str | bytes) -> Any:
         return json.loads(
             text, object_pairs_hook=_reject_duplicate_pairs, parse_constant=_no_constants
         )
-    except json.JSONDecodeError as exc:
+    except RecursionError as exc:
+        raise DomainValidationError(
+            "JSON document is nested too deeply", code="document_too_deep"
+        ) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise DomainValidationError(f"invalid JSON: {exc}", code="json_syntax") from exc
+    except ValueError as exc:  # e.g. an integer literal over the interpreter's digit limit
+        raise DomainValidationError("invalid JSON value", code="document_invalid") from exc
 
 
 def validation_error_from_pydantic(
