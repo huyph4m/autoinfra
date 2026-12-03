@@ -99,7 +99,7 @@ def _grant_spec(
         raise PolicyDeniedError(
             "the request does not match the grant recorded for the caller",
             code="grant_not_requested",
-            details={"role": recorded.role.value, "targets": list(recorded.targets)},
+            details={"role": str(recorded.role), "targets": list(recorded.targets)},
         )
     return recorded.model_copy(update={"targets": tuple(sorted(set(body.targets)))})
 
