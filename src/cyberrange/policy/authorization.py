@@ -142,7 +142,7 @@ def evaluate_authorization(
     """Decide ``request`` against ``bundle`` (``policy`` is ``bundle.ref``, precomputed)."""
     input_hash = request.compute_hash()
     action = request.action
-    roles = ", ".join(r.value for r in request.principal.roles)
+    roles = ", ".join(str(r) for r in request.principal.roles)
 
     def decide(
         effect: Effect,

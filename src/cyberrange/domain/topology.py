@@ -46,6 +46,7 @@ from cyberrange.domain.common import (
     check_no_secrets,
     looks_like_secret_value,
 )
+from cyberrange.domain.definition_ref import NodeDefinitionPin
 from cyberrange.domain.enums import (
     AdapterFamily,
     ControlClass,
@@ -56,6 +57,7 @@ from cyberrange.domain.enums import (
     PortType,
     TransportProtocol,
 )
+from cyberrange.domain.settings import NodeSettings
 
 TOPOLOGY_SCHEMA_VERSION = 1
 
@@ -177,13 +179,16 @@ class Node(DomainModel):
     plane: Plane
     """Defaults from ``type`` when omitted (see ``DEFAULT_NODE_PLANE``)."""
     label: Annotated[str, StringConstraints(max_length=200)] = ""
+    definition: NodeDefinitionPin | None = None
+    """Pinned node definition (ID, version, digest); verified through ``DefinitionLookup``."""
     component: Name | None = None
     """Catalog component this node instantiates (approval checked via T04/T09)."""
     image: ImageRef | None = None
     ports: tuple[Port, ...] = ()
     placement: PlacementConstraints = PlacementConstraints()
     config_schema: Name | None = None
-    config: ConfigMap = Field(default_factory=dict)
+    config: NodeSettings = Field(default_factory=dict)
+    """Structured settings: nested maps/lists within the limits of ``settings.py``."""
     health_checks: tuple[HealthCheck, ...] = ()
     control_class: ControlClass | None = None
     """Security-control class, for DUT and sensor nodes."""

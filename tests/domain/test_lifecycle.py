@@ -48,6 +48,11 @@ RANGE_PRIMARY: set[tuple[RangeState, RangeState]] = {
     (R.ACTIVE, R.TEARDOWN),
     (R.EXPIRING, R.TEARDOWN),
     (R.EXPIRING, R.ACTIVE),
+    # T39 / D14
+    (R.ACTIVE, R.SUSPENDED),
+    (R.SUSPENDED, R.ACTIVE),
+    (R.ACTIVE, R.RESETTING),
+    (R.RESETTING, R.READINESS_VERIFICATION),
     (R.TEARDOWN, R.ARCHIVED),
 }
 RUN_PRIMARY: set[tuple[RunState, RunState]] = {
@@ -279,3 +284,81 @@ def test_spec_rejects_exception_states_in_primary_table() -> None:
             halted=frozenset({U.INVALID, U.STOPPED}),
             recovery=U.CLEANING,
         )
+
+
+# ---- T39 (D14): suspend/resume, reset, extension, emergency stop
+
+
+def _to_active() -> StateMachine[RangeState]:
+    m = range_state_machine(FixedClock(), subject_id="rng-1")
+    for s in [
+        R.VALIDATING,
+        R.WAITING_FOR_APPROVAL,
+        R.SCHEDULED,
+        R.PROVISIONING,
+        R.CONFIGURING,
+        R.READINESS_VERIFICATION,
+        R.ACTIVE,
+    ]:
+        m.transition(s, actor="op")
+    return m
+
+
+def test_suspend_and_resume_round_trip() -> None:
+    m = _to_active()
+    m.transition(R.SUSPENDED, actor="op", reason="pause overnight")
+    assert m.allowed_targets() == {R.ACTIVE, R.DEGRADED, R.INVALID, R.STOPPED}
+    m.transition(R.ACTIVE, actor="op", reason="resume")
+    assert m.state is R.ACTIVE
+
+
+def test_reset_goes_through_resetting_then_readiness_verification() -> None:
+    m = _to_active()
+    m.transition(R.RESETTING, actor="op")
+    assert m.allowed_targets() == {R.READINESS_VERIFICATION, R.DEGRADED, R.INVALID, R.STOPPED}
+    for bad in (R.ACTIVE, R.CONFIGURING, R.SUSPENDED, R.TEARDOWN):
+        with pytest.raises(InvalidTransitionError):
+            m.transition(bad, actor="op")
+    m.transition(R.READINESS_VERIFICATION, actor="op")
+    m.transition(R.ACTIVE, actor="op")
+
+
+def test_extension_while_expiring_returns_to_active() -> None:
+    m = _to_active()
+    m.transition(R.EXPIRING, actor="clock")
+    m.transition(R.ACTIVE, actor="op", reason="extended")
+    assert m.state is R.ACTIVE
+
+
+@pytest.mark.parametrize("state", [R.VALIDATING, R.WAITING_FOR_APPROVAL])
+def test_rework_returns_to_draft(state: RangeState) -> None:
+    m = range_state_machine(FixedClock(), subject_id="rng-1")
+    m.transition(R.VALIDATING, actor="op")
+    if state is R.WAITING_FOR_APPROVAL:
+        m.transition(R.WAITING_FOR_APPROVAL, actor="op")
+    m.transition(R.DRAFT, actor="op")
+    assert m.state is R.DRAFT
+
+
+def test_degraded_can_resume_suspended_and_resetting() -> None:
+    for via in (R.SUSPENDED, R.RESETTING):
+        m = _to_active()
+        m.transition(via, actor="op")
+        m.transition(R.DEGRADED, actor="monitor")
+        assert m.resume_state is via
+        m.transition(via, actor="op")
+
+
+def test_stopped_has_no_path_back_to_active() -> None:
+    """Emergency stop is final: from Stopped no sequence of transitions reaches Active
+    (or any non-exception primary state other than the recovery chain)."""
+    seen = {R.STOPPED}
+    queue = [R.STOPPED]
+    while queue:
+        state = queue.pop()
+        for nxt in RANGE_LIFECYCLE.targets(state):  # no resume state: Stopped never degrades
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+    assert R.ACTIVE not in seen
+    assert seen == {R.STOPPED, R.INVALID, R.TEARDOWN, R.ARCHIVED, R.DEGRADED}  # via Teardown

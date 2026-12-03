@@ -31,8 +31,9 @@ from cyberrange.domain.common import (
     canonical_hash,
     check_no_secrets,
 )
-from cyberrange.domain.enums import AdapterFamily, ControlClass, Role, RunPhase, SafetyClass
+from cyberrange.domain.enums import AdapterFamily, ControlClass, RunPhase, SafetyClass
 from cyberrange.domain.reservation import TimeWindow
+from cyberrange.domain.roles import RoleRef
 
 Version = Annotated[str, Field(min_length=1, max_length=100)]
 
@@ -85,7 +86,7 @@ class ApprovalRecord(DomainModel):
 
     approval_id: ApprovalId
     approver: Name
-    approver_role: Role
+    approver_role: RoleRef
     decided_at: UtcDatetime
     expires_at: UtcDatetime | None = None
     subject_hash: ContentHash

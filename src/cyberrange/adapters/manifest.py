@@ -326,7 +326,7 @@ class CapabilityManifest(DomainModel):
         digest = self.content_hash()
         for record in self.approval.records:
             if record.approver_role not in MANIFEST_APPROVER_ROLES:
-                return f"role {record.approver_role.value} cannot approve adapter manifests"
+                return f"role {record.approver_role} cannot approve adapter manifests"
             if record.subject_hash != digest:
                 return "an approval record is bound to different manifest content"
             if record.decided_at > now:
