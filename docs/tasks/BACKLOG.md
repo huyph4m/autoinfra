@@ -1384,7 +1384,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 
 | ID | Task | From | Milestone | Depends | Targets | Status |
 |---|---|---|---|---|---|---|
-| T38 | Kernel input limits: YAML aliases, document size, value length | H-T01 adj. | M0 | — | all | pending |
+| T38 | Kernel input limits: YAML aliases, document size, value length | H-T01 adj. | M0 | — | all | merged |
 | T39 | Domain revision for the target requirements | H-T23 | M0 | T38 | TR-4 TR-5 TR-9 | pending |
 | T40 | Identity, users and sessions | H-T28 | M1 | T39 | TR-7 | pending |
 | T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | pending |
