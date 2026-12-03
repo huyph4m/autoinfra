@@ -24,6 +24,7 @@ from cyberrange.policy.quotas import QuotaQuery, evaluate_quota
 from cyberrange.policy.safety import SafetyContext, evaluate_safety
 
 RULE_LAUNCH_QUOTA = "launch.quota_exceeded"
+RULE_LAUNCH_TENANT = "launch.tenant_mismatch"
 
 
 def evaluate_launch(
@@ -41,6 +42,16 @@ def evaluate_launch(
 ) -> PolicyDecision:
     """Decide whether a launch may proceed, by rule or with the §11 approvals."""
     safety = evaluate_safety(bundle, policy, context, approvals, at=at)
+    if principal.tenant != context.tenant:
+        return make_decision(
+            kind=DecisionKind.SAFETY,
+            effect=Effect.DENY,
+            subject=safety.subject,
+            reasons=["the principal belongs to a different tenant from the launch"],
+            rule_ids=[RULE_LAUNCH_TENANT],
+            policy=policy,
+            input_hash=canonical_hash({"safety": safety.input_hash, "principal": principal}),
+        )
     if context.safety_class is SafetyClass.PROHIBITED or safety.effect is Effect.DENY:
         return safety
     quota = evaluate_quota(

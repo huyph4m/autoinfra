@@ -15,6 +15,11 @@ Rules name built-in range roles. A principal's platform and custom roles instead
 permissions (see :mod:`cyberrange.policy.catalog`); such a role is a candidate for an action
 through the permission that governs it, under the strictest conditions of the allow rules for
 the action (rule ID ``permission.<permission>``).
+
+Deny semantics (fail closed): rules list only built-in roles, so a deny rule cannot name a
+platform or custom role. Every deny rule for an action therefore applies to any principal
+holding the governing permission, whatever roles the rule lists, and wins as above when its
+conditions hold. ``approval_required`` rules likewise apply to permission holders.
 """
 
 from __future__ import annotations
@@ -191,6 +196,7 @@ def _candidates(
                     usable_roles=holders,
                 )
             )
+        present = {c.id for c in out}
         out.extend(
             _Candidate(
                 id=r.id,
@@ -201,7 +207,7 @@ def _candidates(
                 description=r.description,
             )
             for r in rules
-            if r.effect is RuleEffect.APPROVAL_REQUIRED
+            if r.effect is not RuleEffect.ALLOW and r.id not in present
         )
     return out
 
