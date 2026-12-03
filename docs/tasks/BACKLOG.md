@@ -1390,7 +1390,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | merged |
 | T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | merged |
 | T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | merged |
-| T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | in_progress |
+| T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | merged |
 | T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | merged |
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | pending |
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | pending |
@@ -1552,7 +1552,7 @@ Acceptance:
 ## T44 — Topology and compiler on node definitions
 
 **From:** H-T04 adjustment (criteria 7–8), H-T10 adjustment (criteria 7–8).
-**Owns:** `src/cyberrange/topology/`, `tests/topology/`, `src/cyberrange/compiler/`, `tests/compiler/`; widened by the orchestrator: `tests/catalog/test_definition_registry.py` (give pinned nodes valid config), `tests/api/test_reservations.py` (default expiry policy, criterion 6), and the definition wiring in `src/cyberrange/api/services.py` (after T45 merges into this branch)
+**Owns:** `src/cyberrange/topology/`, `tests/topology/`, `src/cyberrange/compiler/`, `tests/compiler/`; widened by the orchestrator: `tests/catalog/test_definition_registry.py` (give pinned nodes valid config), `tests/api/test_reservations.py` (default expiry policy, criterion 6), and the definition wiring in `src/cyberrange/api/services.py` (after T45 merges into this branch), with the matching registry use in `api/routes/topologies.py`, `api/routes/definitions.py` and `tests/api/definitions/conftest.py`
 **Depends:** T43
 
 Acceptance:
@@ -1611,6 +1611,8 @@ Acceptance:
 
 **From:** H-T26. **Plan:** §4.1.
 **Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`
+
+**Carried from T44 review:** accepted schema patterns with three overlapping quantifiers still cost about 1.5 s per match on a 256-character value. Add a total validation budget per scenario, or tighten `pattern_is_safe` to two quantifiers or 128 characters, and test that a scenario with many such fields validates within the budget.
 **Depends:** T44 T45
 
 Scope: `Scenario` wraps T04 revision history: title, summary, tags, owner, tenant and project, status (draft, in review, approved, archived), working draft, revisions, and a layout document (positions, sticky notes, viewport) stored outside the topology content hash. Operations: create (blank, from template, from library entry, by import), rename and retag, save draft (optimistic concurrency), validate, submit, approve (T41), diff, duplicate, transfer ownership, archive and restore, delete, export and import as one package (topology YAML, layout, metadata). Lists with search by title and tag, filters by owner and status, sorting, pagination.
@@ -1629,7 +1631,7 @@ Acceptance:
 ## T48 — Role and permission management
 
 **From:** H-T29. Decision D10.
-**Owns:** `src/cyberrange/rbac/`, `tests/rbac/`, `src/cyberrange/api/routers/rbac.py`, `tests/api/rbac/`
+**Owns:** `src/cyberrange/rbac/`, `tests/rbac/`, `src/cyberrange/api/routers/rbac.py`, `tests/api/rbac/`; widened by the orchestrator: `src/cyberrange/policy/catalog.py` and `tests/policy/test_permission_catalog.py` (administration permissions `user.manage`, `role.view`, `role.manage`, `role.assign`), `src/cyberrange/api/routers/identity.py` (user administration gated by `user.manage`), the role-source wiring in `src/cyberrange/api/services.py` and `src/cyberrange/api/routes/definitions.py`, the bootstrap-assignment setting in `src/cyberrange/api/settings.py` (decision D17), `/rbac` rows in `tests/api/routes_table.py` and `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, and `docs/openapi.json`. Route-table coverage is never weakened by exclusion. **D17 (orchestrator):** approver-grade built-in roles are never minted through the API; the operator seeds initial assignments through configuration (`bootstrap_assignments`: user, built-in role, tenant), applied idempotently at start-up and audited with a system actor, the same trust level as `bootstrap_admin`
 **Depends:** T41 T45
 
 Scope: the permission catalog read-only, grouped by area; built-in roles read-only; custom roles as named, versioned permission sets (stored; implements T41's `RoleResolver`); assignments binding a user to a role at platform, tenant or project scope; effective-permission query with explanations; the guards of invariant 15. Changes take effect on the next request.

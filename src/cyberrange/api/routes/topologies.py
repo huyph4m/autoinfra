@@ -31,7 +31,6 @@ from cyberrange.domain import (
     Topology,
 )
 from cyberrange.policy import Action
-from cyberrange.topology import validate_data
 
 router = APIRouter(tags=["topologies"])
 
@@ -53,7 +52,7 @@ def _parse(g: Any, document: dict[str, Any]) -> Topology:
     try:
         return Topology.parse(doc)
     except DomainValidationError as exc:
-        report = validate_data(doc, g.s.components)
+        report = g.s.revisions.validate_data(doc)
         raise DomainValidationError(
             "the topology document is invalid",
             code="topology_invalid",
@@ -76,7 +75,7 @@ def _location(body: dict[str, Any]) -> str:
 )
 def validate_topology(body: m.TopologyValidateRequest, g: GateDep) -> m.DiagnosticsView:
     g.require(Action.TOPOLOGY_EDIT, resource_type="topology")
-    report = validate_data(_scoped_document(g, body.topology), g.s.components)
+    report = g.s.revisions.validate_data(_scoped_document(g, body.topology))
     return diagnostics_view(report)
 
 

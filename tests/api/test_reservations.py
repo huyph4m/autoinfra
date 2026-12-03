@@ -120,16 +120,25 @@ def test_cancel_releases_a_reservation_without_a_range(env: Env) -> None:
 
 
 def test_extension_is_limited_by_the_reservations_policy(env: Env) -> None:
+    """A compiled reservation carries the default expiry policy (T44): three extensions are
+    allowed, the fourth is refused with ``extension_limit``."""
     api = env.api
     revision = approved_revision(api)
     held = reservation(api, revision["id"], env)
+    for hour in (8, 9, 10):
+        ok = api.post(
+            f"/reservations/{held['id']}/extend",
+            OPERATOR,
+            {"new_end": f"2026-01-02T{hour:02d}:00:00Z"},
+        )
+        assert ok.status_code == 200, ok.text
     response = api.post(
-        f"/reservations/{held['id']}/extend", OPERATOR, {"new_end": "2026-01-02T08:00:00Z"}
+        f"/reservations/{held['id']}/extend", OPERATOR, {"new_end": "2026-01-02T11:00:00Z"}
     )
     assert response.status_code == 409 and response.json()["code"] == "extension_limit"
     assert (
         api.post(
-            f"/reservations/{held['id']}/extend", TRAINER, {"new_end": "2026-01-02T08:00:00Z"}
+            f"/reservations/{held['id']}/extend", TRAINER, {"new_end": "2026-01-02T12:00:00Z"}
         ).status_code
         == 403
     )

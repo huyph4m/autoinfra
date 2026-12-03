@@ -6,7 +6,7 @@ The topology package does not own the catalog; ``cyberrange.catalog`` (T09) impl
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
@@ -43,6 +43,18 @@ class ApprovalLookup(Protocol):
         ``unknown`` when the lookup cannot tell.
         """
         ...
+
+
+ApprovalSource = ApprovalLookup | Callable[..., ApprovalLookup]
+"""An approval lookup, or a factory called as ``factory(tenant=<tenant>)`` that builds the
+lookup for one tenant (so tenant-private definitions are approved only for their tenant)."""
+
+
+def approvals_for(source: ApprovalSource, tenant: str) -> ApprovalLookup:
+    """The lookup to use for ``tenant``."""
+    if isinstance(source, ApprovalLookup):
+        return source
+    return source(tenant=tenant)
 
 
 class StaticApprovalLookup:
