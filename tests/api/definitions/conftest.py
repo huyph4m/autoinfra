@@ -18,6 +18,7 @@ from cyberrange.api.testing import (
     TEST_ROLES_HEADER,
     TEST_TENANT_HEADER,
 )
+from cyberrange.audit import InMemoryAuditStore
 from cyberrange.catalog import (
     PERMISSION_APPROVE,
     PERMISSION_MANAGE,
@@ -126,7 +127,8 @@ def api(tmp_path: Path) -> Iterator[Api]:
         store=InMemoryDefinitionStore(),
         clock=services.clock,
         ids=services.ids,
-        audit=services.audit,
+        # its own audit store: the app's registry already audited its starter installs
+        audit=InMemoryAuditStore(),
         permissions=TestPermissions(),
     )
     install_starters(registry)

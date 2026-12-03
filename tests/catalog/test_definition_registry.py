@@ -112,6 +112,23 @@ def test_each_of_the_eight_starters_loads_and_validates(env) -> None:
     assert len(audit.events) == count and len(registry.list(AUTHOR)) == 8
 
 
+def valid_config(schema: Any, name: str) -> dict[str, Any]:
+    """Minimal parameter values that satisfy a definition's required parameters (T44 checks
+    node configuration against the pinned definition's schema)."""
+    values: dict[str, Any] = {}
+    for key in schema.get("required", ()):
+        spec = schema["properties"][key]
+        if spec.get("type") == "string":
+            values[key] = name if spec.get("format") == "hostname" else "base-image"
+        elif spec.get("type") == "integer":
+            values[key] = spec.get("minimum", 1)
+        elif spec.get("type") == "boolean":
+            values[key] = True
+        else:
+            raise AssertionError(f"no sample value for {key}")
+    return values
+
+
 def test_a_topology_using_all_eight_passes_validation_with_zero_errors(env) -> None:
     registry, _, _ = env
     install_starters(registry)
@@ -126,6 +143,7 @@ def test_a_topology_using_all_eight_passes_validation_with_zero_errors(env) -> N
                 "role": "endpoint" if m.kind is NodeType.ENDPOINT else "forwarding",
                 "component": m.id,
                 "definition": m.pin().to_data(),
+                "config": valid_config(m.parameter_schema, m.id),
                 "ports": [{"id": "mgmt", "type": "management"}],
             }
         )
@@ -151,6 +169,7 @@ def test_a_ninth_definition_registered_at_run_time_is_used_in_a_topology(env) ->
         "role": "endpoint",
         "component": "acme-honeypot",
         "definition": ninth.manifest.pin().to_data(),
+        "config": {"hostname": "pot"},
         "ports": [{"id": "mgmt", "type": "management"}],
     }
     topology = Topology.parse(

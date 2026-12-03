@@ -3,7 +3,9 @@
 Public surface (import from ``cyberrange.topology``):
 
 * Validation - :func:`validate_topology`, :func:`validate_data`, :class:`TopologyValidator`,
-  :class:`ValidationReport`, :class:`Diagnostic`, :class:`Severity`,
+  :class:`ValidationReport`, :class:`Diagnostic` (with the node ``field`` it applies to),
+  :class:`Severity`, node definition pins checked through a ``DefinitionLookup`` (T44:
+  :func:`check_node`, :data:`DEFINITION_CODES`),
   :data:`DIAGNOSTIC_CODES`; approvals via the :class:`ApprovalLookup` protocol
   (implemented by the catalog, T09) and :class:`StaticApprovalLookup`.
 * Connection rules for drag-time checks - :func:`connection_problems`,
@@ -16,13 +18,30 @@ Public surface (import from ``cyberrange.topology``):
 * Diff - :func:`diff_topologies`, :class:`TopologyDiff`, :class:`Change`.
 """
 
-from cyberrange.topology.approvals import ApprovalLookup, ApprovalState, StaticApprovalLookup
+from cyberrange.topology.approvals import (
+    ApprovalLookup,
+    ApprovalSource,
+    ApprovalState,
+    StaticApprovalLookup,
+    approvals_for,
+)
 from cyberrange.topology.compat import (
     LINK_PORT_TYPES,
     PORT_PLANES,
     compatible_link_types,
     connection_problems,
     is_compatible,
+)
+from cyberrange.topology.definitions import (
+    DEFINITION_CODES,
+    DefinitionIssue,
+    DefinitionSource,
+    NodeCheck,
+    check_against_schema,
+    check_node,
+    effective_parameters,
+    lookup_for,
+    to_plain,
 )
 from cyberrange.topology.diagnostics import (
     Diagnostic,
@@ -67,16 +86,21 @@ from cyberrange.topology.validation import (
 
 __all__ = [
     "DEFAULT_MIN_PREFIXLEN",
+    "DEFINITION_CODES",
     "DIAGNOSTIC_CODES",
     "LINK_PORT_TYPES",
     "PORT_PLANES",
     "ApprovalLookup",
+    "ApprovalSource",
     "ApprovalState",
     "Change",
     "ChangeKind",
+    "DefinitionIssue",
+    "DefinitionSource",
     "Diagnostic",
     "EntityKind",
     "InMemoryRevisionStore",
+    "NodeCheck",
     "RevisionService",
     "RevisionStatus",
     "RevisionStore",
@@ -88,10 +112,14 @@ __all__ = [
     "TopologyRevision",
     "TopologyValidator",
     "ValidationReport",
+    "approvals_for",
+    "check_against_schema",
     "check_min_prefixlen",
+    "check_node",
     "compatible_link_types",
     "connection_problems",
     "diff_topologies",
+    "effective_parameters",
     "is_bypass_link",
     "is_compatible",
     "is_external",
@@ -99,11 +127,13 @@ __all__ = [
     "is_forwarding_link",
     "is_mirror_source",
     "is_transit",
+    "lookup_for",
     "revision_from_data",
     "revision_from_yaml",
     "revision_to_data",
     "revision_to_yaml",
     "sort_diagnostics",
+    "to_plain",
     "validate_data",
     "validate_topology",
 ]
