@@ -231,7 +231,23 @@ _COMPUTE = (
         E.MUTATE,
         "Power a workload off and on again.",
     ),
-    _op("compute.workload.suspend", _C, P.PAUSE, E.MUTATE, "Suspend a running workload."),
+    _op(
+        "compute.workload.suspend",
+        _C,
+        P.PAUSE,
+        E.MUTATE,
+        "Suspend a running workload. Its resources, addresses and port bindings are kept.",
+        compensation="compute.workload.resume",
+    ),
+    _op(
+        "compute.workload.resume",
+        _C,
+        P.START,
+        E.MUTATE,
+        "Resume a suspended workload with the resources, addresses and port bindings it "
+        "had. A workload that is already running is left as it is.",
+        compensation="compute.workload.suspend",
+    ),
     _op("compute.workload.power_off", _C, P.STOP, E.MUTATE, "Power a workload off."),
     _op(
         "compute.workload.delete",

@@ -1388,10 +1388,10 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T39 | Domain revision for the target requirements | H-T23 | M0 | T38 | TR-4 TR-5 TR-9 | merged |
 | T40 | Identity, users and sessions | H-T28 | M1 | T39 (started in parallel) | TR-7 | merged |
 | T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | merged |
-| T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | in_progress |
+| T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | merged |
 | T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | in_progress |
 | T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | pending |
-| T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | pending |
+| T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | in_progress |
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | pending |
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | pending |
 | T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | pending |
@@ -1533,7 +1533,7 @@ Acceptance:
 ## T43 — Node definition registry and starter definitions
 
 **From:** H-T09 (respecified). **Plan:** §4.1, §4.4, §13. Decision D7(a).
-**Owns:** `src/cyberrange/catalog/`, `tests/catalog/`, `src/cyberrange/api/routes/definitions.py`, `tests/api/definitions/`
+**Owns:** `src/cyberrange/catalog/`, `tests/catalog/`, `src/cyberrange/api/routes/definitions.py`, `tests/api/definitions/`; also (orchestrator, review round 0) the router registration in `src/cyberrange/api/app.py`, rows for the new routes in `tests/api/routes_table.py`, `docs/openapi.json`, and the two definition permissions in `src/cyberrange/policy/catalog.py` (+ `tests/policy/`): `definition.manage` (platform_admin, scenario_author, template_owner) and `definition.approve` (restricted; platform_admin and security_approver)
 **Depends:** T39 T41
 
 Scope: the curated component catalog becomes a registry users can extend. Definition package: a manifest (`NodeDefinition` of T39), an `iac/` folder for the declared engine, optional icon and readme; limits on total size, file size and file types; no symlinks; no path traversal. `DefinitionStore` (in-memory; sqlite with a filesystem blob store). Versions immutable; states draft, in review, approved, deprecated; approval by a different identity holding the permission (T41); digest covers manifest and every file. The registry implements `DefinitionLookup` and the existing `ApprovalLookup`. Screening at submit: manifest schema; parameter schema uses only the supported JSON Schema subset; the kernel secret screen over every text file; a pluggable `PackageRule` protocol for engine rules (T52). Starter definitions for switch, router, firewall, WAF, proxy, VM, Docker container and workstation, each with ports, parameter schema, icon, category, health checks and a simulated-engine implementation. Existing components remain usable (map them to definitions or keep both, decided with the reviewer; existing templates and e2e suites must still pass). Palette data (category, icon, keywords, parameter schema) and import/export of a package. Routes: register, list/palette, get, submit, approve, deprecate, export, import.

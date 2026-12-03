@@ -38,6 +38,9 @@ from cyberrange.workflow.lifecycle import (
 )
 from cyberrange.workflow.model import (
     Checkpoint,
+    OperationKind,
+    OperationRecord,
+    OperationStep,
     OperatorAction,
     RangeRecord,
     StepRecord,
@@ -45,6 +48,11 @@ from cyberrange.workflow.model import (
     WorkflowKind,
     WorkflowRecord,
     WorkflowStatus,
+)
+from cyberrange.workflow.operations import (
+    LifecycleOperations,
+    OperationError,
+    OperationResult,
 )
 from cyberrange.workflow.readiness import (
     ReadinessCheck,
@@ -69,6 +77,12 @@ __all__ = [
     "AccessRevoker",
     "Checkpoint",
     "InMemoryWorkflowStore",
+    "LifecycleOperations",
+    "OperationError",
+    "OperationKind",
+    "OperationRecord",
+    "OperationResult",
+    "OperationStep",
     "OperatorAction",
     "ProvisionResult",
     "RangeLifecycleService",
