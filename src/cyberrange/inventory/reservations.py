@@ -465,6 +465,9 @@ class ReservationService:
                     "capacity": {d: getattr(capacity, d) for d in over},
                     "in_use": {d: getattr(used, d) for d in over},
                     "requested": {d: getattr(request.compute, d) for d in over},
+                    "holders": sorted(
+                        r.id for r in held if r.id != exclude and r.occupancy.overlaps(occupancy)
+                    ),
                 },
             )
 
@@ -633,8 +636,60 @@ class ReservationService:
         )
 
     def extend(self, reservation_id: str, *, new_end: datetime, actor: str) -> ReservationRecord:
-        """Move the end of an approved reservation later, if everything still fits."""
+        """Move the end of an approved reservation later, if everything still fits (D14).
+
+        Capacity, quota, exclusive locks, licence seats and maintenance are re-checked over
+        the *added* time only (from the end of the current occupancy to the end of the new
+        one): what the reservation already holds was admitted when it was made and is not
+        counted against itself. On any conflict the transaction rolls back, the reservation
+        is exactly as it was, and the error names the holder(s) (``details["holder"]`` /
+        ``details["holders"]``). The reservation's ``expiry.max_extensions`` policy is
+        enforced, and an extension is allowed until the grace period has ended (so one made
+        while the range is expiring, before teardown, succeeds). Failures are audited.
+        """
         new_end = ensure_utc(new_end)
+        try:
+            extended = self._extend(reservation_id, new_end)
+        except CyberRangeError as exc:
+            record = self._peek(reservation_id)
+            self._emit(
+                actor=actor,
+                action="reservation.extend",
+                subject_id=reservation_id,
+                tenant=record.tenant if record is not None else None,
+                correlation_id=(
+                    record.reservation.correlation_id
+                    if record is not None
+                    else self._ids.new_id(IdPrefix.CORRELATION)
+                ),
+                outcome=(
+                    AuditOutcome.DENIED
+                    if isinstance(exc, PolicyDeniedError)
+                    else AuditOutcome.FAILURE
+                ),
+                details={
+                    "new_end": new_end.isoformat(),
+                    "error": exc.code,
+                    "error_details": _safe(exc),
+                },
+            )
+            raise
+        self._emit_record(
+            extended,
+            actor=actor,
+            action="reservation.extend",
+            details={
+                "window": _window_details(extended.reservation.window),
+                "extensions": extended.extensions,
+            },
+        )
+        return extended
+
+    def _peek(self, reservation_id: str) -> ReservationRecord | None:
+        with self._store.transaction() as txn:
+            return txn.get_reservation(reservation_id)
+
+    def _extend(self, reservation_id: str, new_end: datetime) -> ReservationRecord:
         with self._store.transaction() as txn:
             record = self._held(txn, reservation_id)
             res = record.reservation
@@ -654,7 +709,11 @@ class ReservationService:
                 raise PolicyDeniedError(
                     f"reservation {reservation_id} has no extensions left",
                     code="extension_limit",
-                    details={"max_extensions": res.expiry.max_extensions},
+                    details={
+                        "reservation_id": reservation_id,
+                        "max_extensions": res.expiry.max_extensions,
+                        "extensions": record.extensions,
+                    },
                 )
             if new_end <= res.window.end:
                 raise DomainValidationError(
@@ -676,29 +735,54 @@ class ReservationService:
                 access_grants=res.access_grants,
                 expiry=res.expiry,
             )
-            self._check_request(site, request, self._clock.now())
-            occupancy = TimeWindow(
-                start=window.start, end=new_end + timedelta(seconds=res.expiry.grace_seconds)
-            )
+            grace = timedelta(seconds=res.expiry.grace_seconds)
+            added = TimeWindow(start=res.window.end + grace, end=new_end + grace)
+            self._check_added_time(site, request, added)
             held_all = txn.reservations(state=ReservationState.HELD)
             held_site = tuple(r for r in held_all if r.site == site.name)
-            self._check_quota(request, res.quota, occupancy, held_all, exclude=record.id)
+            self._check_quota(request, res.quota, added, held_all, exclude=record.id)
             locks = tuple(lk.evolve(window=window) for lk in res.locks)
-            self._check_locks(site, locks, occupancy, held_site, exclude=record.id)
-            self._check_capacity(site, request, occupancy, held_site, exclude=record.id)
+            self._check_locks(site, locks, added, held_site, exclude=record.id)
+            self._check_capacity(site, request, added, held_site, exclude=record.id)
             extended = record.evolve(
                 reservation=res.evolve(window=window, locks=locks),
                 extensions=record.extensions + 1,
                 updated_at=self._clock.now(),
             )
             txn.update_reservation(extended)
-        self._emit_record(
-            extended,
-            actor=actor,
-            action="reservation.extend",
-            details={"window": _window_details(window), "extensions": extended.extensions},
-        )
         return extended
+
+    def _check_added_time(self, site: Site, request: ReservationRequest, added: TimeWindow) -> None:
+        """Resource existence, licence expiry and maintenance over the added time only."""
+        for claim in request.resources:
+            if not site.has_resource(claim.kind, claim.resource_id):
+                raise NotFoundError(
+                    f"site {site.name} has no {claim.kind.value} {claim.resource_id!r}",
+                    code="resource_not_found",
+                    details={
+                        "site": site.name,
+                        "kind": claim.kind.value,
+                        "resource": claim.resource_id,
+                    },
+                )
+            if claim.kind is ResourceKind.LICENSE:
+                lic = site.license(claim.resource_id)
+                if lic.expires_at is not None and lic.expires_at < added.end:
+                    raise PolicyDeniedError(
+                        f"licence {lic.id} expires before the extension ends",
+                        code="license_expired",
+                        details={"resource": lic.id, "expires_at": lic.expires_at.isoformat()},
+                    )
+        maintenance = site.maintenance_overlapping(added)
+        if maintenance:
+            raise ConflictError(
+                f"site {site.name} has maintenance during the added time",
+                code="site_maintenance",
+                details={
+                    "site": site.name,
+                    "maintenance": [_window_details(m.window) for m in maintenance],
+                },
+            )
 
     def _due(self, record: ReservationRecord, now: datetime) -> bool:
         if record.reservation.is_expired_at(now):
