@@ -29,7 +29,12 @@ from cyberrange.domain import (
     Topology,
     load_yaml,
 )
-from cyberrange.topology.approvals import ApprovalLookup, ApprovalState
+from cyberrange.topology.approvals import (
+    ApprovalLookup,
+    ApprovalSource,
+    ApprovalState,
+    approvals_for,
+)
 from cyberrange.topology.compat import (
     EVIDENCE_PORT_TYPES,
     FORWARDING_LINK_TYPES,
@@ -779,7 +784,7 @@ def _broad_aggregates(
 
 def validate_topology(
     topology: Topology,
-    approvals: ApprovalLookup,
+    approvals: ApprovalSource,
     *,
     min_prefixlen: Mapping[int, int] | None = None,
     definitions: DefinitionSource | None = None,
@@ -793,7 +798,10 @@ def validate_topology(
     return ValidationReport(
         topology_hash=topology.compute_hash(),
         diagnostics=_Run(
-            topology, approvals, check_min_prefixlen(min_prefixlen), definitions
+            topology,
+            approvals_for(approvals, topology.tenant),
+            check_min_prefixlen(min_prefixlen),
+            definitions,
         ).run(),
     )
 
@@ -803,7 +811,7 @@ class TopologyValidator:
 
     def __init__(
         self,
-        approvals: ApprovalLookup,
+        approvals: ApprovalSource,
         *,
         min_prefixlen: Mapping[int, int] | None = None,
         definitions: DefinitionSource | None = None,
@@ -828,7 +836,7 @@ class TopologyValidator:
 
 def validate_data(
     data: Mapping[str, Any] | str,
-    approvals: ApprovalLookup,
+    approvals: ApprovalSource,
     *,
     min_prefixlen: Mapping[int, int] | None = None,
     definitions: DefinitionSource | None = None,

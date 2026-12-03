@@ -29,10 +29,10 @@ Parameter schemas are evaluated by :func:`check_against_schema`, a small evaluat
 documented subset (``cyberrange.domain.definition``). Messages state the violated constraint
 and the path, never the offending value (values may be sensitive). Schema ``pattern`` values
 are author supplied regular expressions, and Python's ``re`` backtracks, so patterns are only
-evaluated when :func:`pattern_is_safe` accepts them (no quantified groups, no
-backreferences or look-around, at most :data:`MAX_UNBOUNDED_QUANTIFIERS` unbounded
-quantifiers) and the value is at most :data:`MAX_PATTERN_INPUT` characters; anything else is
-refused rather than risked.
+evaluated when :func:`pattern_is_safe` accepts them (an allow-listed subset: at most
+:data:`MAX_QUANTIFIERS` quantifiers of every kind, each on a single atom; no quantified
+groups, backreferences or look-around) and the value is at most :data:`MAX_PATTERN_INPUT`
+characters; anything else is refused rather than risked.
 """
 
 from __future__ import annotations
@@ -60,8 +60,9 @@ DefinitionSource = DefinitionLookup | Callable[..., DefinitionLookup]
 invariant 16). The factory is called as ``factory(tenant=<tenant>)``, so
 ``DefinitionRegistry.lookup`` is one."""
 
-MAX_UNBOUNDED_QUANTIFIERS = 2
-MAX_PATTERN_INPUT = 1024
+MAX_QUANTIFIERS = 3
+MAX_REPEAT = 1000
+MAX_PATTERN_INPUT = 256
 MAX_ISSUES = 100
 
 _STATUS_CODE = {
@@ -357,87 +358,110 @@ def _check_string(
         issues.append(SchemaIssue(where, f"not a valid {fmt}"))
 
 
+_ESCAPE_CLASSES = frozenset("dDwWsS")
+_BRACE = re.compile(r"\{(\d{0,4})(,(\d{0,4}))?\}")
+
+
 def pattern_is_safe(pattern: str) -> bool:
-    """Conservative screen for author-supplied regular expressions (see the module doc)."""
-    unbounded = 0
+    """Accept only a small allow-listed regex subset (fail closed, see the module doc).
+
+    Allowed: literals, ``.``, ``^``, ``$``, escaped punctuation and ``\\d \\w \\s`` (and
+    their negations), character classes, groups (capturing or ``(?:...)``) with ``|``, and
+    quantifiers (``* + ? {m} {m,n} {m,} {,n} {,}``, optionally lazy) applied **only to a
+    single atom**. Every quantifier counts toward :data:`MAX_QUANTIFIERS`, bounded ones
+    included, and a brace count above :data:`MAX_REPEAT` is refused. A quantified group,
+    a backreference, look-around, an inline flag, a possessive quantifier or any unknown
+    escape is refused. With at most three quantifiers over single atoms the matcher is at
+    worst polynomial, and the value length is capped (:data:`MAX_PATTERN_INPUT`) before
+    matching.
+    """
+    quantifiers = 0
+    depth = 0
+    quantifiable = False  # the previous token is a single atom a quantifier may follow
+    quantified = False  # the previous token was a quantifier (a ``?`` may then be lazy)
     i, n = 0, len(pattern)
-    in_class = False
-    previous_quantifier = False
-    last_closed_group = False
     while i < n:
         ch = pattern[i]
         if ch == "\\":
             nxt = pattern[i + 1] if i + 1 < n else ""
-            if nxt.isdigit() and nxt != "0" and not in_class:
-                return False  # backreference
-            if nxt in {"g", "k"} and not in_class:
-                return False
+            if not nxt or (nxt.isalnum() and nxt not in _ESCAPE_CLASSES):
+                return False  # backreference, \A, \Z, \g, unknown or dangling escape
+            quantifiable, quantified = True, False
             i += 2
-            previous_quantifier = False
-            last_closed_group = False
-            continue
-        if in_class:
-            in_class = ch != "]"
-            i += 1
-            continue
-        if ch == "[":
-            in_class = True
-            i += 1
-            if i < n and pattern[i] == "^":
-                i += 1
-            if i < n and pattern[i] == "]":
-                i += 1
-            previous_quantifier = False
-            last_closed_group = False
-            continue
-        if ch == "(":
-            if pattern.startswith("(?", i) and not pattern.startswith("(?:", i):
-                return False  # look-around, named groups, conditionals, inline flags
-            previous_quantifier = False
-            last_closed_group = False
-            i += 1
-            continue
-        if ch == ")":
-            last_closed_group = True
-            previous_quantifier = False
-            i += 1
-            continue
-        if ch in "*+" or ch == "{":
-            if ch == "{":
-                close = pattern.find("}", i)
-                body = pattern[i + 1 : close] if close != -1 else ""
-                if close == -1 or not re.fullmatch(r"\d+(,\d*)?|,\d+", body):
-                    previous_quantifier = False
-                    last_closed_group = False
-                    i += 1  # a literal brace
-                    continue
-                is_unbounded = body.endswith(",")
-                end = close + 1
-            else:
-                is_unbounded = True
-                end = i + 1
-            if previous_quantifier and ch in "+":
-                i = end  # possessive modifier of the previous quantifier
-                continue
-            if last_closed_group:
-                return False  # a quantified group can backtrack exponentially
-            if is_unbounded:
-                unbounded += 1
-                if unbounded > MAX_UNBOUNDED_QUANTIFIERS:
-                    return False
-            previous_quantifier = True
-            last_closed_group = False
+        elif ch == "[":
+            end = _class_end(pattern, i)
+            if end is None:
+                return False
+            quantifiable, quantified = True, False
             i = end
-            continue
-        if ch == "?":
-            previous_quantifier = False  # optional or lazy modifier: harmless
-            last_closed_group = False
+        elif ch == "(":
+            if pattern.startswith("(?", i):
+                if not pattern.startswith("(?:", i):
+                    return False  # look-around, named groups, conditionals, inline flags
+                i += 3
+            else:
+                i += 1
+            depth += 1
+            quantifiable = quantified = False
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+            quantifiable = quantified = False  # a group is never quantifiable
             i += 1
-            continue
-        previous_quantifier = False
-        last_closed_group = False
+        elif ch in "|^$":
+            quantifiable = quantified = False
+            i += 1
+        elif ch in "*+?{":
+            width = 1
+            if ch == "{":
+                match = _BRACE.match(pattern, i)
+                if match is None or (match.group(1) == "" and match.group(2) is None):
+                    quantifiable, quantified = True, False  # a literal brace
+                    i += 1
+                    continue
+                width = match.end() - i
+                if any(g and int(g) > MAX_REPEAT for g in (match.group(1), match.group(3))):
+                    return False
+            if quantified and ch == "?":
+                quantified = False  # lazy modifier
+                i += 1
+                continue
+            if quantified or not quantifiable:
+                return False  # stacked/possessive quantifier, or nothing (or a group) to repeat
+            quantifiers += 1
+            if quantifiers > MAX_QUANTIFIERS:
+                return False
+            quantifiable, quantified = False, True
+            i += width
+        else:
+            quantifiable, quantified = True, False
+            i += 1
+    return depth == 0
+
+
+def _class_end(pattern: str, start: int) -> int | None:
+    """Index just past the character class opening at ``start`` (``None`` if malformed or
+    it uses an escape the screen does not know)."""
+    i = start + 1
+    if i < len(pattern) and pattern[i] == "^":
         i += 1
-    return True
+    if i < len(pattern) and pattern[i] == "]":
+        i += 1
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "]":
+            return i + 1
+        if ch == "[":
+            return None  # nested set (a future-warning construct in re)
+        if ch == "\\":
+            nxt = pattern[i + 1] if i + 1 < len(pattern) else ""
+            if not nxt or (nxt.isalnum() and nxt not in _ESCAPE_CLASSES):
+                return None
+            i += 2
+            continue
+        i += 1
+    return None
 
 
 def _hostname(value: str) -> bool:

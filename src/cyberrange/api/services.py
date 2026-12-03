@@ -377,8 +377,12 @@ def _build_services(
         if sqlite
         else InMemoryRevisionStore(),
         # The component catalog answers first; the registry only answers names the catalog
-        # does not know. Pins are resolved per tenant through ``definitions.lookup``.
-        approvals=ChainedApprovalLookup(components, definitions),
+        # does not know, and only as seen by the topology's own tenant, so a tenant's private
+        # approved definition passes and another tenant's cannot be seen. Pins are resolved
+        # per tenant the same way.
+        approvals=lambda *, tenant: ChainedApprovalLookup(
+            components, definitions.lookup(tenant=tenant)
+        ),
         definitions=definitions.lookup,
         clock=clock,
         ids=ids,

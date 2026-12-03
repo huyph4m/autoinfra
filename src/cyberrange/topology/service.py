@@ -25,7 +25,7 @@ from cyberrange.domain import (
     Topology,
     load_yaml,
 )
-from cyberrange.topology.approvals import ApprovalLookup
+from cyberrange.topology.approvals import ApprovalSource
 from cyberrange.topology.definitions import DefinitionSource
 from cyberrange.topology.diagnostics import ValidationReport
 from cyberrange.topology.diff import TopologyDiff, diff_topologies
@@ -49,7 +49,7 @@ class RevisionService:
         self,
         *,
         store: RevisionStore,
-        approvals: ApprovalLookup,
+        approvals: ApprovalSource,
         clock: Clock,
         ids: IdFactory,
         audit: AuditSink,

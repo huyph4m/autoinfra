@@ -18,7 +18,13 @@ Public surface (import from ``cyberrange.topology``):
 * Diff - :func:`diff_topologies`, :class:`TopologyDiff`, :class:`Change`.
 """
 
-from cyberrange.topology.approvals import ApprovalLookup, ApprovalState, StaticApprovalLookup
+from cyberrange.topology.approvals import (
+    ApprovalLookup,
+    ApprovalSource,
+    ApprovalState,
+    StaticApprovalLookup,
+    approvals_for,
+)
 from cyberrange.topology.compat import (
     LINK_PORT_TYPES,
     PORT_PLANES,
@@ -85,6 +91,7 @@ __all__ = [
     "LINK_PORT_TYPES",
     "PORT_PLANES",
     "ApprovalLookup",
+    "ApprovalSource",
     "ApprovalState",
     "Change",
     "ChangeKind",
@@ -105,6 +112,7 @@ __all__ = [
     "TopologyRevision",
     "TopologyValidator",
     "ValidationReport",
+    "approvals_for",
     "check_against_schema",
     "check_min_prefixlen",
     "check_node",

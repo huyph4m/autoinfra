@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -245,7 +246,35 @@ def test_unsafe_patterns_are_refused_not_run() -> None:
     assert not pattern_is_safe("(a|aa)*")
     assert not pattern_is_safe(r"(a)\1")
     assert not pattern_is_safe("(?=a)a")
-    assert not pattern_is_safe("a*a*a*")
+    assert not pattern_is_safe("a*a*a*a*")
+    assert not pattern_is_safe("a++")
+    assert not pattern_is_safe("^*")
     assert pattern_is_safe("^[a-z0-9-]+$")
-    assert pattern_is_safe(r"^\d{1,3}(\.\d{1,3}){3}$") is False  # quantified group
+    assert pattern_is_safe("^[a-z][a-z0-9_-]*$")  # the T43 starter pattern
+    assert pattern_is_safe("^a+$")
+    assert not pattern_is_safe(r"^\d{1,3}(\.\d{1,3}){3}$")  # quantified group
     assert issues({"type": "string", "pattern": "(a+)+$"}, "a" * 40 + "!") == ["v"]
+
+
+REGRESSIONS = {
+    "bounded": ("a{1,1000}a{1,1000}a{1,1000}a{1,1000}b", "a" * 1000),
+    "empty_braces": ("a{,}a{,}a{,}a{,}b", "a" * 300),
+    "optionals": ("a?" * 25 + "a" * 25, "a" * 25),
+}
+
+
+@pytest.mark.parametrize("name", sorted(REGRESSIONS))
+def test_catastrophic_patterns_are_refused_quickly(name: str) -> None:
+    """Review round 1: bounded and optional quantifiers used to slip through the screen."""
+    pattern, value = REGRESSIONS[name]
+    started = time.monotonic()
+    assert not pattern_is_safe(pattern)
+    assert issues({"type": "string", "pattern": pattern}, value) == ["v"]
+    assert time.monotonic() - started < 0.5
+
+
+def test_a_safe_pattern_on_a_long_value_is_refused_by_the_input_cap() -> None:
+    started = time.monotonic()
+    assert issues({"type": "string", "pattern": "^[a-z]+$"}, "a" * 5000) == ["v"]
+    assert issues({"type": "string", "pattern": "^[a-z]+$"}, "a" * 200) == []
+    assert time.monotonic() - started < 0.5
