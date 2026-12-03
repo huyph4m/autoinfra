@@ -11,6 +11,7 @@ from cyberrange.adapters import ReceiptStatus
 from cyberrange.adapters.mock import FaultMode
 from cyberrange.domain import (
     ConflictError,
+    DomainValidationError,
     ExpiryPolicy,
     IdempotencyConflictError,
     PolicyDeniedError,
@@ -331,6 +332,42 @@ def test_extend_conflict_on_capacity_names_the_holders(world: World) -> None:
     assert world.reservations.get(plan.reservation_id) == original
 
 
+@pytest.mark.parametrize("hours", [3, 4], ids=["earlier", "equal"])
+def test_an_extension_that_is_not_later_is_refused_before_anything_changes(
+    world: World, hours: int
+) -> None:
+    plan, rng = provision(world, max_extensions=2, grace=3600)
+    world.clock.set(BASE + timedelta(hours=4, minutes=10))
+    world.lifecycle.expire_due(actor="system")
+    assert world.lifecycle.range_state(rng.id) is RangeState.EXPIRING
+    original = world.reservations.get(plan.reservation_id)
+    history = len(states(world, rng.id))
+    with pytest.raises(DomainValidationError) as err:
+        world.lifecycle.extend(
+            rng.id, new_end=BASE + timedelta(hours=hours), actor=ACTOR, idempotency_key="e"
+        )
+    assert err.value.code == "extension_not_later"
+    assert world.lifecycle.operations(rng.id) == ()
+    assert world.lifecycle.range_state(rng.id) is RangeState.EXPIRING
+    assert len(states(world, rng.id)) == history
+    assert world.reservations.get(plan.reservation_id) == original
+
+
+def test_a_zero_allowance_extension_of_an_expiring_range_is_refused(world: World) -> None:
+    plan, rng = provision(world, max_extensions=0, grace=3600)
+    world.clock.set(BASE + timedelta(hours=4, minutes=10))
+    world.lifecycle.expire_due(actor="system")
+    original = world.reservations.get(plan.reservation_id)
+    with pytest.raises(PolicyDeniedError) as err:
+        world.lifecycle.extend(
+            rng.id, new_end=BASE + timedelta(hours=8), actor=ACTOR, idempotency_key="e"
+        )
+    assert err.value.code == "extension_limit"
+    assert world.lifecycle.range_state(rng.id) is RangeState.EXPIRING
+    assert world.reservations.get(plan.reservation_id) == original
+    assert not world.audit.find(correlation_id=rng.correlation_id, action="range.expiry.cancelled")
+
+
 def test_extending_a_suspended_range_keeps_it_suspended(world: World) -> None:
     plan, rng = provision(world, max_extensions=1)
     world.lifecycle.suspend(rng.id, actor=ACTOR)
@@ -567,6 +604,24 @@ def test_a_crash_between_extending_and_leaving_expiring_resumes(backend: Backend
     (result,) = world.lifecycle.recover_operations()
     assert result.ok and result.state is RangeState.ACTIVE
     assert world.reservations.get(plan.reservation_id).extensions == 1, "extended exactly once"
+
+
+def test_a_crash_after_the_reservation_changed_but_before_the_marker_resumes(
+    backend: Backend,
+) -> None:
+    world = backend.world()
+    plan, rng = provision(world, max_extensions=1, grace=3600)
+    world.clock.set(BASE + timedelta(hours=4, minutes=10))
+    world.lifecycle.expire_due(actor="system")
+    crash_after(world, 0)  # the operation exists; nothing has run
+    new_end = BASE + timedelta(hours=8)
+    with pytest.raises(Crash):
+        world.lifecycle.extend(rng.id, new_end=new_end, actor=ACTOR, idempotency_key="k")
+    world.reservations.extend(plan.reservation_id, new_end=new_end, actor=ACTOR)  # then it died
+    world.rebuild_engine(backend.reopen_workflow_store())
+    (result,) = world.lifecycle.recover_operations()
+    assert result.ok and result.operation.extended and result.state is RangeState.ACTIVE
+    assert world.reservations.get(plan.reservation_id).extensions == 1
 
 
 # ------------------------------------------------------------------------- the store

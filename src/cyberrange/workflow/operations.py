@@ -270,7 +270,7 @@ class LifecycleOperations:
             actor=actor,
             idempotency_key=key,
             request_hash=request_hash,
-            parameters=dict(parameters),
+            parameters=self._stored_parameters(kind, record, parameters),
             steps=specs,
             created_at=now,
             updated_at=now,
@@ -302,6 +302,18 @@ class LifecycleOperations:
             {"step_count": len(specs), "parameters": dict(parameters)},
         )
         return self._drive(stored, replayed=False)
+
+    def _stored_parameters(
+        self, kind: OperationKind, record: RangeRecord, parameters: Mapping[str, str]
+    ) -> dict[str, str]:
+        """The request's parameters; an extension also records the window end it started
+        from (not part of the request identity) so crash recovery can tell whether the
+        reservation service already applied it."""
+        stored = dict(parameters)
+        if kind is OperationKind.EXTEND:
+            end = self._svc._reservations.get(record.reservation_id).reservation.window.end
+            stored["base_end"] = end.isoformat()
+        return stored
 
     @staticmethod
     def _check_same_request(existing: OperationRecord, request_hash: str) -> None:
@@ -348,6 +360,13 @@ class LifecycleOperations:
         if kind is OperationKind.EXTEND:
             if state not in (RangeState.ACTIVE, RangeState.SUSPENDED, RangeState.EXPIRING):
                 raise self._not_in_state(record, state, "extend", "range_not_extendable")
+            current = self._svc._reservations.get(record.reservation_id).reservation.window.end
+            if datetime.fromisoformat(parameters["new_end"]) <= current:
+                raise DomainValidationError(
+                    "an extension must end later than the current window",
+                    code="extension_not_later",
+                    details={"range_id": record.id, "current_end": current.isoformat()},
+                )
             return ()
         plan = self._svc._plan_of(record)
         adapters = self._svc._resolve(plan)
@@ -403,9 +422,13 @@ class LifecycleOperations:
     def _not_in_state(
         record: RangeRecord, state: RangeState, verb: str, code: str
     ) -> WorkflowStateError:
+        needs = {
+            "range_not_active": "active",
+            "range_not_suspended": "suspended",
+            "range_not_extendable": "active, suspended or expiring",
+        }.get(code, "ready")
         return WorkflowStateError(
-            f"range {record.id} is {state.value}, not "
-            f"{'active' if code == 'range_not_active' else 'ready'}; cannot {verb}",
+            f"range {record.id} is {state.value}, not {needs}; cannot {verb}",
             code=code,
             details={"range_id": record.id, "state": state.value},
         )
@@ -536,9 +559,13 @@ class LifecycleOperations:
         record = svc._require_range(op.range_id)
         machine = svc._restore(op.range_id)
         new_end = datetime.fromisoformat(op.parameters["new_end"])
-        reservation = svc._reservations.get(op.reservation_id)
-        applied = reservation.reservation.window.end >= new_end
-        if not applied:
+        if not op.extended:
+            reservation = svc._reservations.get(op.reservation_id)
+            base_end = datetime.fromisoformat(op.parameters["base_end"])
+            window_end = reservation.reservation.window.end
+            if window_end == new_end and window_end > base_end:
+                # Crash between the reservation change and the marker: it was applied.
+                return self._mark_extended(op)
             if machine.state not in (RangeState.ACTIVE, RangeState.SUSPENDED, RangeState.EXPIRING):
                 return self._reject(
                     op,
@@ -548,7 +575,7 @@ class LifecycleOperations:
                 svc._reservations.extend(op.reservation_id, new_end=new_end, actor=op.actor)
             except CyberRangeError as exc:
                 return self._reject(op, exc)
-            return op
+            return self._mark_extended(op)
         if machine.state is RangeState.EXPIRING:
             svc._to(
                 machine,
@@ -568,6 +595,11 @@ class LifecycleOperations:
             # The reservation moved, but teardown (or a failure) took the range meanwhile.
             return self._halt(op, machine.state, "range left the extendable states")
         return self._finish(op, WorkflowStatus.SUCCEEDED)
+
+    def _mark_extended(self, op: OperationRecord) -> OperationRecord:
+        op = op.evolve(extended=True, updated_at=self._clock.now())
+        self._store.update_operation(op)
+        return op
 
     def _reject(self, op: OperationRecord, exc: CyberRangeError) -> OperationRecord:
         """Record a rejected extension: nothing changed, so it is ``compensated``."""

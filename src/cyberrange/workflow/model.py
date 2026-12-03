@@ -262,6 +262,9 @@ class OperationRecord(DomainModel):
     parameters: FrozenMap[Name, Text] = Field(default_factory=dict)
     steps: tuple[OperationStep, ...] = ()
     status: WorkflowStatus = WorkflowStatus.RUNNING
+    extended: bool = False
+    """Extension only: set once the reservation service has applied this extension, so a
+    resumed operation never infers it from the window and never extends twice."""
     failed_step_id: EntityId | None = None
     operator_actions: tuple[OperatorAction, ...] = ()
     residual_resource_ids: tuple[Text, ...] = ()
