@@ -31,6 +31,7 @@ from cyberrange.api.identity import (
 from cyberrange.api.routes import (
     access,
     catalog,
+    definitions,
     evidence,
     governance,
     poc,
@@ -66,6 +67,7 @@ POC charters/sessions/bake-offs/closeout (`/poc`) and audit.
 _ROUTERS = (
     governance.router,
     catalog.router,
+    definitions.router,
     topologies.router,
     reservations.router,
     ranges.router,
