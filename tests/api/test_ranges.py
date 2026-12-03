@@ -43,7 +43,9 @@ def test_reset_reverts_an_active_range_inside_the_window(env: Env) -> None:
     assert job["status"] == "succeeded", job
     assert job["result"] == {"range_id": range_id, "state": "active"}
     states = [t["to_state"] for t in api.get(f"/ranges/{range_id}", TRAINER).json()["transitions"]]
-    assert states.count("configuring") == 2  # provisioning, then the reset
+    assert states.count("configuring") == 1  # provisioning only: reset no longer uses it
+    assert states[-4:] == ["active", "resetting", "readiness_verification", "active"]
+    assert states.count("resetting") == 1
 
 
 def test_reset_of_a_torn_down_range_is_refused_up_front(env: Env) -> None:
