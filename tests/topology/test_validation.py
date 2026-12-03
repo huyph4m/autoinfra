@@ -9,6 +9,7 @@ import pytest
 
 from cyberrange.domain import ImageRef, Node
 from cyberrange.topology import (
+    DEFINITION_CODES,
     DIAGNOSTIC_CODES,
     ApprovalState,
     StaticApprovalLookup,
@@ -208,6 +209,8 @@ def test_every_rule_code_is_exercised() -> None:
         "licence_unknown",
         "sensor_on_forwarding_path",
         "schema_error",
+        # node definitions: each code is triggered in tests/topology/test_definitions.py
+        *DEFINITION_CODES,
     }
     assert exercised == set(DIAGNOSTIC_CODES)
 

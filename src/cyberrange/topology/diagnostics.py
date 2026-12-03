@@ -45,10 +45,13 @@ class Diagnostic(DomainModel):
     links: tuple[Name, ...] = ()
     ports: tuple[PortRef, ...] = ()
     flow: Name | None = None
+    field: Annotated[str, StringConstraints(max_length=200)] | None = None
+    """Path of the node field the finding applies to (``config.hostname``, ``definition``),
+    so the designer can mark it in the node details panel (T44)."""
 
     def sort_key(
         self,
-    ) -> tuple[int, str, tuple[str, ...], tuple[str, ...], tuple[str, ...], str, str]:
+    ) -> tuple[int, str, tuple[str, ...], tuple[str, ...], tuple[str, ...], str, str, str]:
         return (
             self.severity.rank,
             self.code,
@@ -56,6 +59,7 @@ class Diagnostic(DomainModel):
             self.links,
             self.ports,
             self.flow or "",
+            self.field or "",
             self.message,
         )
 
@@ -70,6 +74,8 @@ class Diagnostic(DomainModel):
             refs.append("links: " + ", ".join(self.links))
         if self.ports:
             refs.append("ports: " + ", ".join(self.ports))
+        if self.field:
+            refs.append(f"field: {self.field}")
         suffix = f" ({'; '.join(refs)})" if refs else ""
         return f"{self.severity.value}[{self.code}] {self.message}{suffix}"
 

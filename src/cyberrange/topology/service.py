@@ -26,6 +26,7 @@ from cyberrange.domain import (
     load_yaml,
 )
 from cyberrange.topology.approvals import ApprovalLookup
+from cyberrange.topology.definitions import DefinitionSource
 from cyberrange.topology.diagnostics import ValidationReport
 from cyberrange.topology.diff import TopologyDiff, diff_topologies
 from cyberrange.topology.revisions import (
@@ -53,7 +54,9 @@ class RevisionService:
         ids: IdFactory,
         audit: AuditSink,
         min_prefixlen: Mapping[int, int] | None = None,
+        definitions: DefinitionSource | None = None,
     ) -> None:
+        self._definitions = definitions
         self._min_prefixlen = check_min_prefixlen(min_prefixlen)
         self._store = store
         self._approvals = approvals
@@ -105,7 +108,12 @@ class RevisionService:
 
     def validate(self, topology: Topology) -> ValidationReport:
         """Validate a topology against the current approvals (no side effects)."""
-        return validate_topology(topology, self._approvals, min_prefixlen=self._min_prefixlen)
+        return validate_topology(
+            topology,
+            self._approvals,
+            min_prefixlen=self._min_prefixlen,
+            definitions=self._definitions,
+        )
 
     # ------------------------------------------------------------------- submit
 
