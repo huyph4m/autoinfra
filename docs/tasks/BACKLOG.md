@@ -1552,7 +1552,7 @@ Acceptance:
 ## T44 — Topology and compiler on node definitions
 
 **From:** H-T04 adjustment (criteria 7–8), H-T10 adjustment (criteria 7–8).
-**Owns:** `src/cyberrange/topology/`, `tests/topology/`, `src/cyberrange/compiler/`, `tests/compiler/`; widened by the orchestrator: `tests/catalog/test_definition_registry.py` (give pinned nodes valid config), `tests/api/test_reservations.py` (default expiry policy, criterion 6), and the definition wiring in `src/cyberrange/api/services.py` (after T45 merges into this branch)
+**Owns:** `src/cyberrange/topology/`, `tests/topology/`, `src/cyberrange/compiler/`, `tests/compiler/`; widened by the orchestrator: `tests/catalog/test_definition_registry.py` (give pinned nodes valid config), `tests/api/test_reservations.py` (default expiry policy, criterion 6), and the definition wiring in `src/cyberrange/api/services.py` (after T45 merges into this branch), with the matching registry use in `api/routes/topologies.py`, `api/routes/definitions.py` and `tests/api/definitions/conftest.py`
 **Depends:** T43
 
 Acceptance:
