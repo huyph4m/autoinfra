@@ -1,6 +1,7 @@
 """Role and permission management (task T48; decision D10).
 
-``/rbac`` - the read-only permission catalog grouped by area, built-in roles (read-only),
+``/rbac`` (and the caller's own ``/auth/me/effective-permissions``, a session route like the
+rest of ``/auth``) - the read-only permission catalog grouped by area, built-in roles (read-only),
 custom roles (named, versioned permission sets, stored; the policy engine's ``RoleResolver``),
 assignments of a user to a role at platform, tenant or project scope, and the
 effective-permission query that names, per permission, the assignment and role granting it.
@@ -65,7 +66,7 @@ from cyberrange.rbac import (
     role_content_hash,
 )
 
-router = APIRouter(prefix="/rbac", tags=["rbac"])
+router = APIRouter(tags=["rbac"])
 
 _ROLE = re.compile(ROLE_REF_PATTERN)
 _ASSIGNMENT = re.compile(r"^rol_[A-Za-z0-9]{1,64}$")
@@ -75,15 +76,7 @@ _BUILD_LOCK = threading.Lock()
 # ----------------------------------------------------------------------------- schemas
 
 
-class Envelope(m.View):
-    """The list envelope (same fields and meaning as :class:`~cyberrange.api.schemas.ListView`;
-    declared here so these lists are checked by this task's suite)."""
-
-    count: int
-    total: int
-    limit: int
-    offset: int
-    next_offset: int | None
+Envelope = m.ListView
 
 
 class PermissionView(m.View):
@@ -262,8 +255,8 @@ def requires(permission: str) -> Callable[..., Ctx]:
             )
             raise PolicyDeniedError(
                 f"the {permission} permission is required",
-                code="permission_required",
-                details={"permission": permission},
+                code="policy_denied",
+                details={"permission": permission, "rule_ids": [f"permission.{permission}"]},
             )
         if scope == "tenant" and tenant is not None:
             raise DomainValidationError(
@@ -389,7 +382,7 @@ _ASSIGNMENTS = ListSpec[AssignmentView](
 
 
 @router.get(
-    "/permissions",
+    "/rbac/permissions",
     response_model=CatalogView,
     summary="The permission catalog, grouped by area (read-only)",
 )
@@ -413,7 +406,7 @@ def permissions(ctx: ViewCtx) -> CatalogView:
 
 
 @router.get(
-    "/roles",
+    "/rbac/roles",
     response_model=RoleList,
     summary="Built-in roles (read-only) and the custom roles visible to the caller",
 )
@@ -434,7 +427,7 @@ def list_roles(
 
 
 @router.post(
-    "/roles",
+    "/rbac/roles",
     status_code=201,
     response_model=RoleView,
     summary="Create a custom role from permissions the caller holds",
@@ -472,13 +465,13 @@ def _get_role(ctx: Ctx, role_id: str) -> RoleView:
     )
 
 
-@router.get("/roles/{role_id}", response_model=RoleView, summary="One role")
+@router.get("/rbac/roles/{role_id}", response_model=RoleView, summary="One role")
 def get_role(role_id: str, ctx: ViewCtx) -> RoleView:
     return _get_role(ctx, role_id)
 
 
 @router.put(
-    "/roles/{role_id}",
+    "/rbac/roles/{role_id}",
     response_model=RoleView,
     summary="Change a custom role (a new version; built-in roles are 409)",
 )
@@ -498,7 +491,7 @@ def update_role(role_id: str, body: UpdateRoleRequest, ctx: ManageCtx) -> RoleVi
 
 
 @router.delete(
-    "/roles/{role_id}",
+    "/rbac/roles/{role_id}",
     status_code=204,
     summary="Delete a custom role (only while unassigned; built-in roles are 409)",
 )
@@ -510,7 +503,7 @@ def delete_role(role_id: str, ctx: ManageCtx):
 
 
 @router.get(
-    "/roles/{role_id}/versions",
+    "/rbac/roles/{role_id}/versions",
     response_model=RoleVersionList,
     summary="The versions of a custom role, newest first",
 )
@@ -532,7 +525,7 @@ def role_versions(role_id: str, ctx: ViewCtx, query: ListQueryDep) -> RoleVersio
 
 
 @router.get(
-    "/assignments",
+    "/rbac/assignments",
     response_model=AssignmentList,
     summary="Assignments of the caller's tenant (all tenants at platform scope)",
 )
@@ -557,7 +550,7 @@ def list_assignments(
 
 
 @router.post(
-    "/assignments",
+    "/rbac/assignments",
     status_code=201,
     response_model=AssignmentView,
     summary="Assign a role to a user (a repeated binding returns the existing assignment)",
@@ -594,13 +587,15 @@ def _assignment_id(raw: str) -> str:
     return raw
 
 
-@router.get("/assignments/{assignment_id}", response_model=AssignmentView, summary="One assignment")
+@router.get(
+    "/rbac/assignments/{assignment_id}", response_model=AssignmentView, summary="One assignment"
+)
 def get_assignment(assignment_id: str, ctx: ViewCtx) -> AssignmentView:
     return _assignment_view(ctx.svc.get_assignment(ctx.principal, _assignment_id(assignment_id)))
 
 
 @router.delete(
-    "/assignments/{assignment_id}",
+    "/rbac/assignments/{assignment_id}",
     status_code=204,
     summary="Revoke an assignment (effective on the next request)",
 )
@@ -613,7 +608,7 @@ def revoke_assignment(assignment_id: str, ctx: AssignCtx):
 
 
 @router.get(
-    "/users/{user_id}/effective-permissions",
+    "/rbac/users/{user_id}/effective-permissions",
     response_model=EffectiveView,
     summary="Per permission, the assignments and roles that grant it to a user",
 )
@@ -622,7 +617,7 @@ def user_effective(user_id: str, ctx: ViewCtx) -> EffectiveView:
 
 
 @router.get(
-    "/me/effective-permissions",
+    "/auth/me/effective-permissions",
     response_model=EffectiveView,
     summary="The same for the caller (any signed-in user, in the active tenant)",
 )

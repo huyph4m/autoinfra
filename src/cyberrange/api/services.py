@@ -78,6 +78,7 @@ from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
+    DomainValidationError,
     IdFactory,
     IdPrefix,
     QuotaRequest,
@@ -122,7 +123,13 @@ from cyberrange.policy import (
     RoleResolver,
     SqliteApprovalStore,
 )
-from cyberrange.rbac import InMemoryRbacStore, RbacRoleSource, SqliteRbacStore
+from cyberrange.rbac import (
+    InMemoryRbacStore,
+    RbacRoleSource,
+    RbacService,
+    SqliteRbacStore,
+    apply_bootstrap_assignments,
+)
 from cyberrange.runs import (
     HmacSigner,
     InMemoryRunIdentityService,
@@ -587,8 +594,9 @@ def _build_services(
     jobs = JobRunner(store=api_store, clock=clock, ids=ids, executor=executor)
     jobs.recover_interrupted()
 
+    user_store = track(SqliteUserStore(root / "users.db")) if sqlite else InMemoryUserStore()
     identity = IdentityService(
-        users=track(SqliteUserStore(root / "users.db")) if sqlite else InMemoryUserStore(),
+        users=user_store,
         sessions=track(SqliteSessionStore(root / "sessions.db"))
         if sqlite
         else InMemorySessionStore(),
@@ -605,6 +613,25 @@ def _build_services(
             tenant=boot.tenant,
             password_ref=boot.password_ref,
             resolver=env_secret_resolver(environ),
+        )
+    if settings.bootstrap_assignments:
+        # configured initial assignments (task T48, decision D17); a bad entry stops start-up
+        if not isinstance(role_source, RbacRoleSource):
+            raise DomainValidationError(
+                "bootstrap_assignments need the assignment-backed role source",
+                code="invalid_settings",
+            )
+        apply_bootstrap_assignments(
+            RbacService(
+                source=role_source,
+                identity=identity,
+                bundle=policy.bundle,
+                clock=clock,
+                ids=ids,
+                audit=audit,
+            ),
+            [(a.user, a.role, a.tenant) for a in settings.bootstrap_assignments],
+            user_store.find_by_login,
         )
 
     return Services(

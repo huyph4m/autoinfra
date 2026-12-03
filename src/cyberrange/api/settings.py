@@ -72,6 +72,25 @@ class BootstrapAdminSettings(BaseModel):
     password_ref: str = Field(pattern=SECRET_REF_PATTERN)
 
 
+class BootstrapAssignmentSettings(BaseModel):
+    """One initial role assignment applied at start-up (task T48, decision D17).
+
+    Approver-grade built-in roles (``security_approver``, ``tenant_admin``, ...) are never
+    minted through the API (invariant 15), so the operator seeds the first holders here, at
+    the same trust level as ``bootstrap_admin``. ``user`` is the login (the identifier the
+    bootstrap administrator uses), ``role`` a built-in role other than ``platform_admin``
+    (that stays the user's flag) and ``tenant`` a tenant the user belongs to. Applied
+    idempotently and audited with a system actor; an unknown user, role or tenant stops
+    start-up.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    user: str
+    role: str
+    tenant: str
+
+
 class Settings(BaseModel):
     """Configuration of one API process. Immutable; parsed with ``extra="forbid"``."""
 
@@ -92,6 +111,9 @@ class Settings(BaseModel):
     """Password policy, scrypt cost, lockout and session lifetimes (task T40)."""
     bootstrap_admin: BootstrapAdminSettings | None = None
     """The first platform administrator, created once from a ``secret://`` reference."""
+    bootstrap_assignments: tuple[BootstrapAssignmentSettings, ...] = ()
+    """Initial role assignments applied at start-up (decision D17); see
+    :class:`BootstrapAssignmentSettings`."""
     max_request_bytes: int = Field(default=2 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)
     """Largest accepted request body; larger bodies are refused with 413 before parsing."""
     inventory_file: Path | None = None
@@ -128,7 +150,8 @@ class Settings(BaseModel):
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Self:
         """Read ``CYBERRANGE_STORAGE``, ``_DATA_DIR``, ``_INVENTORY_FILE``, ``_JOB_EXECUTOR``,
         ``_MAX_REQUEST_BYTES``, ``CYBERRANGE_BOOTSTRAP_ADMIN_{LOGIN,DISPLAY_NAME,TENANT,
-        PASSWORD_REF}`` and ``CYBERRANGE_ESXI_REAL_SITES`` (comma-separated site names that
+        PASSWORD_REF}``, ``CYBERRANGE_BOOTSTRAP_ASSIGNMENTS`` (comma-separated
+        ``login:role:tenant``) and ``CYBERRANGE_ESXI_REAL_SITES`` (comma-separated site names that
         opt in to the real vCenter client; each gets ``client=pyvmomi``,
         ``allow_real_vcenter=true``). Unset variables keep the defaults; unknown values are
         rejected. The retired ``CYBERRANGE_IDENTITY`` is refused (code
@@ -162,6 +185,18 @@ class Settings(BaseModel):
         }
         if boot:
             values["bootstrap_admin"] = boot
+        entries = [e.strip() for e in env.get("CYBERRANGE_BOOTSTRAP_ASSIGNMENTS", "").split(",")]
+        assignments = []
+        for entry in (e for e in entries if e):
+            parts = entry.split(":")
+            if len(parts) != 3 or not all(parts):
+                raise DomainValidationError(
+                    "CYBERRANGE_BOOTSTRAP_ASSIGNMENTS entries are login:role:tenant",
+                    code="invalid_settings",
+                )
+            assignments.append({"user": parts[0], "role": parts[1], "tenant": parts[2]})
+        if assignments:
+            values["bootstrap_assignments"] = assignments
         real = [n.strip() for n in env.get("CYBERRANGE_ESXI_REAL_SITES", "").split(",")]
         real = [n for n in real if n]
         if real:

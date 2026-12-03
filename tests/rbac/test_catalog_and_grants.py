@@ -58,9 +58,10 @@ def test_no_registered_route_requires_a_permission_the_catalog_lacks() -> None:
     marked = {route: p for route, p in needs.items() if p}
     assert len(marked) >= 14  # the rbac routes and the user administration routes
     assert {p for ps in marked.values() for p in ps} <= set(PERMISSION_CATALOG)
-    # every rbac route but the caller's own view declares its permission
-    unmarked = [r for r, p in needs.items() if "/rbac" in r and not p]
-    assert unmarked == ["GET /rbac/me/effective-permissions"]
+    # every rbac route declares its permission (the caller's own view is a session route
+    # under /auth, like /auth/me)
+    assert [r for r, p in needs.items() if "/rbac" in r and not p] == []
+    assert needs["GET /auth/me/effective-permissions"] == set()
     assert {p for r, ps in marked.items() if "/users" in r and "/rbac" not in r for p in ps} == {
         "user.manage"
     }

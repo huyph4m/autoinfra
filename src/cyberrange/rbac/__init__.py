@@ -7,6 +7,7 @@ built-in approver roles). :class:`RbacRoleSource` plugs into the API as the role
 the policy engine's ``RoleResolver``.
 """
 
+from cyberrange.rbac.bootstrap import apply_bootstrap_assignments
 from cyberrange.rbac.errors import (
     AssignmentNotFoundError,
     BuiltinRoleImmutableError,
@@ -64,6 +65,7 @@ __all__ = [
     "RoleNotFoundError",
     "RoleRecord",
     "SqliteRbacStore",
+    "apply_bootstrap_assignments",
     "builtin_grants",
     "held_permissions",
     "principal_holds",

@@ -65,9 +65,12 @@ def test_reading_roles_needs_the_role_view_permission(rapp: RbacApp, root: Perso
     rapp.seed(viewer, "viewer")
     for path in ("/rbac/permissions", "/rbac/roles", "/rbac/assignments"):
         refused = rapp.get(path, viewer)
-        assert refused.status_code == 403 and refused.json()["code"] == "permission_required"
-        assert refused.json()["details"] == {"permission": "role.view"}
-    assert rapp.get("/rbac/me/effective-permissions", viewer).status_code == 200  # own view
+        assert refused.status_code == 403 and refused.json()["code"] == "policy_denied"
+        assert refused.json()["details"] == {
+            "permission": "role.view",
+            "rule_ids": ["permission.role.view"],
+        }
+    assert rapp.get("/auth/me/effective-permissions", viewer).status_code == 200  # own view
     denied = [e for e in rapp.audit_events() if e.outcome is AuditOutcome.DENIED]
     assert len(denied) == 3 and all(e.actor == viewer.id for e in denied)
 
@@ -314,7 +317,7 @@ def test_the_effective_query_names_assignment_and_role_deterministically(
     assert [g["assignment_id"] for g in perms["testcase.view"]["grants"]] == [second["id"]]
     assert list(perms) == sorted(perms)
     assert rapp.get(path, root).content == one.content
-    mine = rapp.get("/rbac/me/effective-permissions", person).json()
+    mine = rapp.get("/auth/me/effective-permissions", person).json()
     assert mine == report
     # a platform administrator's flag is its own named source
     boss = rapp.get(f"/rbac/users/{root.id}/effective-permissions", root).json()

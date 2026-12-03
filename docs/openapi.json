@@ -341,6 +341,7 @@
         "additionalProperties": false,
         "properties": {
           "count": {
+            "description": "Items on this page.",
             "title": "Count",
             "type": "integer"
           },
@@ -364,6 +365,7 @@
                 "type": "null"
               }
             ],
+            "description": "Offset of the next page; null on the last.",
             "title": "Next Offset"
           },
           "offset": {
@@ -371,6 +373,7 @@
             "type": "integer"
           },
           "total": {
+            "description": "Items matching the filters and visible to the caller.",
             "title": "Total",
             "type": "integer"
           }
@@ -3518,6 +3521,7 @@
         "additionalProperties": false,
         "properties": {
           "count": {
+            "description": "Items on this page.",
             "title": "Count",
             "type": "integer"
           },
@@ -3541,6 +3545,7 @@
                 "type": "null"
               }
             ],
+            "description": "Offset of the next page; null on the last.",
             "title": "Next Offset"
           },
           "offset": {
@@ -3548,6 +3553,7 @@
             "type": "integer"
           },
           "total": {
+            "description": "Items matching the filters and visible to the caller.",
             "title": "Total",
             "type": "integer"
           }
@@ -3567,6 +3573,7 @@
         "additionalProperties": false,
         "properties": {
           "count": {
+            "description": "Items on this page.",
             "title": "Count",
             "type": "integer"
           },
@@ -3590,6 +3597,7 @@
                 "type": "null"
               }
             ],
+            "description": "Offset of the next page; null on the last.",
             "title": "Next Offset"
           },
           "offset": {
@@ -3597,6 +3605,7 @@
             "type": "integer"
           },
           "total": {
+            "description": "Items matching the filters and visible to the caller.",
             "title": "Total",
             "type": "integer"
           }
@@ -5807,6 +5816,87 @@
         "summary": "The signed-in user and its session",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/api/v1/auth/me/effective-permissions": {
+      "get": {
+        "operationId": "my_effective_api_v1_auth_me_effective_permissions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "The same for the caller (any signed-in user, in the active tenant)",
+        "tags": [
+          "rbac"
         ]
       }
     },
@@ -13171,87 +13261,6 @@
           }
         },
         "summary": "One assignment",
-        "tags": [
-          "rbac"
-        ]
-      }
-    },
-    "/api/v1/rbac/me/effective-permissions": {
-      "get": {
-        "operationId": "my_effective_api_v1_rbac_me_effective_permissions_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EffectiveView"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "No valid identity."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The policy engine denied the action."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Not found (or another tenant's resource)."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflicts with the resource state."
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request body is over the size limit."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Invalid request or document."
-          }
-        },
-        "summary": "The same for the caller (any signed-in user, in the active tenant)",
         "tags": [
           "rbac"
         ]

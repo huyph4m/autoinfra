@@ -63,6 +63,8 @@ from cyberrange.rbac.permissions import (
 from cyberrange.rbac.source import FLAG_SOURCE, RbacRoleSource
 
 _USER_ID_PREFIX = "usr_"
+SYSTEM_ACTOR = "system.bootstrap"
+"""The audit actor of configured bootstrap assignments."""
 
 
 @dataclass(frozen=True)
@@ -578,6 +580,69 @@ class RbacService:
             role_hash=role_hash,
             hash_before=None,
             hash_after=role_hash,
+        )
+        return created, True
+
+    def bootstrap_assign(
+        self, *, user: User, role: str, tenant: str, actor: str = SYSTEM_ACTOR
+    ) -> tuple[Assignment, bool]:
+        """Apply one configured initial assignment (decision D17), as the system actor.
+
+        This is the one path that skips the grant guard: the operator who writes the
+        configuration is at the trust level of the bootstrap administrator. It still fails
+        closed: the role must be built in (never ``platform_admin``) and the user a member of
+        the tenant. A binding that is already active is left alone, with no audit event."""
+        if role == PlatformRole.PLATFORM_ADMIN.value or builtin_grants(role, self._bundle) is None:
+            raise DomainValidationError(
+                "a bootstrap assignment names a built-in role other than platform_admin",
+                code="bootstrap_role_invalid",
+                details={"role": role[:64]},
+            )
+        if not user.in_tenant(tenant):
+            raise DomainValidationError(
+                "a bootstrap assignment names a tenant the user belongs to",
+                code="bootstrap_tenant_unknown",
+                details={"user": user.login, "tenant": tenant[:64]},
+            )
+        grants, role_hash = self._assignable_role(role, AssignmentScope.TENANT, tenant)
+        del grants
+        with self._lock:
+            probe = Assignment(
+                id="rol_probe",
+                user_id=user.id,
+                role=role,
+                scope=AssignmentScope.TENANT,
+                tenant=tenant,
+                role_hash=role_hash,
+                created_by=actor,
+                created_at=self._clock.now(),
+            )
+            for existing in self._store.active_for_user(user.id):
+                if existing.key() == probe.key():
+                    return existing, False
+            created = probe.evolve(id=self._ids.new_id(IdPrefix.ROLE))
+            self._store.add_assignment(created)
+        self._audit.emit(
+            AuditEvent.new(
+                clock=self._clock,
+                ids=self._ids,
+                actor=actor,
+                action="rbac.assignment_create",
+                subject_type="assignment",
+                subject_id=created.id,
+                tenant=tenant,
+                correlation_id=self._ids.new_id(IdPrefix.CORRELATION),
+                outcome=AuditOutcome.SUCCESS,
+                details={
+                    "role": role,
+                    "user_id": user.id,
+                    "scope": AssignmentScope.TENANT.value,
+                    "source": "bootstrap",
+                    "role_hash": role_hash,
+                    "hash_before": None,
+                    "hash_after": role_hash,
+                },
+            )
         )
         return created, True
 

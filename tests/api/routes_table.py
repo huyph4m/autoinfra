@@ -36,10 +36,18 @@ class Route:
         path = self.path
         for key, value in ids.items():
             path = path.replace(key, value)
+        for key, value in _RBAC_IDS.items():  # objects that never exist: 404s, never data
+            path = path.replace(key, value)
         if "{definition}" in path:
             path = path.replace("{definition}", _definition_id(w))
         return path
 
+
+_RBAC_IDS = {
+    "{rbac_role}": "acme.sample_role",
+    "{rbac_assignment}": "rol_000999",
+    "{rbac_user}": "usr_000999",
+}
 
 _DEFINITION_MANIFEST = {
     "id": "acme-sensor",
@@ -179,6 +187,31 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/definitions/{definition}/submit"),
     Route("POST", "/definitions/{definition}/approve"),
     Route("POST", "/definitions/{definition}/deprecate", lambda w: {}),
+    # roles and assignments (T48): role.view reads, role.manage changes custom roles,
+    # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
+    # the same 404. The caller's own /auth/me/effective-permissions is a session route.
+    Route("GET", "/rbac/permissions", resource=False),
+    Route("GET", "/rbac/roles", resource=False),
+    Route(
+        "POST",
+        "/rbac/roles",
+        lambda w: {"id": "acme.sample_role", "permissions": ["catalog.view"]},
+        resource=False,
+    ),
+    Route("GET", "/rbac/roles/{rbac_role}"),
+    Route("PUT", "/rbac/roles/{rbac_role}", lambda w: {"description": "x"}, resource=False),
+    Route("DELETE", "/rbac/roles/{rbac_role}", resource=False),
+    Route("GET", "/rbac/roles/{rbac_role}/versions"),
+    Route("GET", "/rbac/assignments", resource=False),
+    Route(
+        "POST",
+        "/rbac/assignments",
+        lambda w: {"user_id": "usr_000999", "role": "viewer"},
+        resource=False,
+    ),
+    Route("GET", "/rbac/assignments/{rbac_assignment}"),
+    Route("DELETE", "/rbac/assignments/{rbac_assignment}"),
+    Route("GET", "/rbac/users/{rbac_user}/effective-permissions"),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})
