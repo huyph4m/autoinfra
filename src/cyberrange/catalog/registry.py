@@ -202,7 +202,18 @@ class DefinitionRegistry:
     # ------------------------------------------------------------------- reads
 
     def _visible(self, record: DefinitionRecord, principal: Principal) -> bool:
-        return record.visible_to(principal.tenant, principal.id)
+        """Visibility of the record, plus: a holder of ``definition.approve`` in the record's
+        own tenant sees a version that is in review (whatever its visibility, so a private
+        draft can be reviewed once submitted) and the versions they approved. Never across
+        tenants."""
+        if record.visible_to(principal.tenant, principal.id):
+            return True
+        if record.tenant is None or record.tenant != principal.tenant:
+            return False
+        reviewable = record.status is DefinitionStatus.IN_REVIEW or (
+            record.approved_by == principal.id
+        )
+        return reviewable and self.can_approve(principal)
 
     def get(self, principal: Principal, record_id: str) -> DefinitionRecord:
         """A visible record, or ``definition_not_found`` (identical for every other case)."""

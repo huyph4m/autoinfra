@@ -148,7 +148,7 @@ def test_a_png_is_checked_structurally_and_by_size() -> None:
     build(f=files(**{ICON_FILE: icon}))
     assert rejected(f=files(**{ICON_FILE: icon[:-5]})).code == "package_content_invalid"
     corrupted = bytearray(icon)
-    corrupted[40] ^= 0xFF
+    corrupted[corrupted.index(b"IDAT") + 10] ^= 0xFF
     assert rejected(f=files(**{ICON_FILE: bytes(corrupted)})).code == "package_content_invalid"
     small = PackageLimits(max_icon_bytes=len(icon) - 1)
     assert rejected(f=files(**{ICON_FILE: icon}), limits=small).code == "package_file_too_large"
@@ -433,3 +433,83 @@ def test_a_rule_that_raises_rejects_and_a_rule_message_is_redacted() -> None:
     assert error.code == "package_rule_error" and MARKER not in everything(error)
     error = rejected(rules=[Chatty()])
     assert error.code == "package_rule_failed" and MARKER not in everything(error)
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    import struct
+    import zlib
+
+    return (
+        struct.pack(">I", len(body))
+        + kind
+        + body
+        + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    )
+
+
+def _png_with(*extra: tuple[bytes, bytes], before: bytes = b"IDAT") -> bytes:
+    """The starter icon with extra (valid-CRC) chunks inserted before ``before``."""
+    icon = make_icon((10, 20, 30), 1)
+    at = icon.index(before) - 4
+    return icon[:at] + b"".join(_chunk(k, b) for k, b in extra) + icon[at:]
+
+
+def test_png_text_and_private_chunks_are_refused_even_with_valid_crcs() -> None:
+    cases = {
+        "tEXt": (b"tEXt", b"Comment\x00password=" + MARKER.encode()),
+        "zTXt": (b"zTXt", b"k\x00\x00" + b"x" * 10),
+        "iTXt": (b"iTXt", b"XML:com.adobe.xmp\x00\x00\x00\x00\x00<script>alert(1)</script>"),
+        "prVt": (b"prVt", b"\x00" * 20_000),  # private chunk, also over the size limit
+        "eXIf": (b"eXIf", b"MM\x00*"),
+    }
+    for name, chunk in cases.items():
+        error = rejected(f=files(**{ICON_FILE: _png_with(chunk)}))
+        assert error.code == "package_icon_chunk_forbidden", name
+        assert error.details["path"] == ICON_FILE
+        assert MARKER not in everything(error)
+
+
+def test_a_small_private_chunk_and_a_trailing_chunk_are_refused() -> None:
+    assert rejected(f=files(**{ICON_FILE: _png_with((b"prVt", b"hi"))})).code == (
+        "package_icon_chunk_forbidden"
+    )
+    icon = make_icon((1, 2, 3), 0)
+    after_iend = icon + _chunk(b"tEXt", b"k\x00v")
+    assert rejected(f=files(**{ICON_FILE: after_iend})).code in {
+        "package_content_invalid",
+        "package_icon_chunk_forbidden",
+    }
+    # a tEXt chunk smuggled after the image data, before IEND
+    late = _png_with((b"tEXt", b"k\x00v"), before=b"IEND")
+    assert rejected(f=files(**{ICON_FILE: late})).code == "package_icon_chunk_forbidden"
+
+
+def test_allowed_ancillary_chunks_pass_once_and_in_order() -> None:
+    allowed = [(b"gAMA", b"\x00\x01\x86\xa0"), (b"sRGB", b"\x00"), (b"pHYs", b"\x00" * 8 + b"\x01")]
+    build(f=files(**{ICON_FILE: _png_with(*allowed, before=b"IDAT")}))
+    twice = _png_with((b"sRGB", b"\x00"), (b"sRGB", b"\x00"))
+    assert rejected(f=files(**{ICON_FILE: twice})).code == "package_content_invalid"
+    after_data = _png_with((b"gAMA", b"\x00\x01\x86\xa0"), before=b"IEND")
+    assert rejected(f=files(**{ICON_FILE: after_data})).code == "package_content_invalid"
+
+
+def test_png_header_and_structure_are_validated() -> None:
+    import struct
+
+    icon = make_icon((9, 9, 9), 2)
+    # IHDR with an impossible bit depth for the colour type (valid CRC)
+    bad_header = struct.pack(">IIBBBBB", 32, 32, 3, 2, 0, 0, 0)
+    start = icon.index(b"IHDR") - 4
+    rebuilt = icon[:start] + _chunk(b"IHDR", bad_header) + icon[start + 25 :]
+    assert rejected(f=files(**{ICON_FILE: rebuilt})).code == "package_content_invalid"
+    # a PLTE whose length is not a multiple of three
+    assert (
+        rejected(f=files(**{ICON_FILE: _png_with((b"PLTE", b"\x00\x00"), before=b"IDAT")})).code
+        == "package_content_invalid"
+    )
+    # no image data at all
+    start = icon.index(b"IDAT") - 4
+    end = icon.index(b"IEND") - 4
+    assert rejected(f=files(**{ICON_FILE: icon[:start] + icon[end:]})).code == (
+        "package_content_invalid"
+    )

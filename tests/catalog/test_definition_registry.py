@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -674,12 +675,99 @@ def test_the_sqlite_store_survives_a_reopen_and_blocks_direct_rewrites(tmp_path:
     store2.close()  # type: ignore[attr-defined]
 
 
-def test_a_record_whose_index_disagrees_with_its_data_is_refused(tmp_path: Path) -> None:
+def test_direct_sql_cannot_move_a_definition_outside_the_forward_transitions(
+    tmp_path: Path,
+) -> None:
     registry, _, store = make_registry("sqlite", tmp_path)
     record = approved(registry)
-    store._db.execute("UPDATE definitions SET status = 'draft'")  # type: ignore[attr-defined]
+    draft = registry.register(AUTHOR, manifest(id="acme-draft"), files())
+    db = store._db  # type: ignore[attr-defined]
+    with pytest.raises(sqlite3.DatabaseError):  # backwards
+        db.execute("UPDATE definitions SET status = 'draft' WHERE record_id = ?", (record.id,))
+    with pytest.raises(sqlite3.DatabaseError):  # skipping review
+        db.execute("UPDATE definitions SET status = 'approved' WHERE record_id = ?", (draft.id,))
+    assert registry.get(AUTHOR, record.id).status is DefinitionStatus.APPROVED
+    assert registry.get(AUTHOR, draft.id).status is DefinitionStatus.DRAFT
+
+
+def test_a_record_whose_columns_disagree_with_its_data_is_refused(tmp_path: Path) -> None:
+    """Even if the triggers were dropped, loading verifies status, ID and package digest
+    against the record itself and fails closed with a stable code."""
+    registry, _, store = make_registry("sqlite", tmp_path)
+    record = approved(registry)
+    other = registry.register(AUTHOR, manifest(id="acme-other"), files())
+    db = store._db  # type: ignore[attr-defined]
+    db.execute("DROP TRIGGER definitions_forward_only")
+    db.execute("DROP TRIGGER definitions_identity")
+    db.execute("UPDATE definitions SET status = 'draft' WHERE record_id = ?", (record.id,))
+    with pytest.raises(DefinitionIntegrityError) as info:
+        store.get(record.id)
+    assert info.value.code == "definition_integrity_failed"
+    db.execute("UPDATE definitions SET status = 'approved' WHERE record_id = ?", (record.id,))
+    assert store.get(record.id).status is DefinitionStatus.APPROVED
+    db.execute(
+        "UPDATE definitions SET package_digest = ? WHERE record_id = ?",
+        ("sha256:" + "2" * 64, record.id),
+    )
     with pytest.raises(DefinitionIntegrityError):
         store.get(record.id)
+    with pytest.raises(DefinitionIntegrityError):  # list never skips a bad row silently
+        store.list()
+    assert other.id  # the untouched record was fine
+
+
+def test_a_forged_approval_in_the_data_is_refused_on_load(tmp_path: Path) -> None:
+    """Approved by the author, or approved with nobody recorded: the record is invalid."""
+    registry, _, store = make_registry("sqlite", tmp_path)
+    record = registry.register(AUTHOR, manifest(), files())
+    db = store._db  # type: ignore[attr-defined]
+    db.execute("DROP TRIGGER definitions_forward_only")
+    forged = json.loads(store.get(record.id).to_json())
+    forged["manifest"]["status"] = "approved"
+    forged["submitted_by"] = "author-1"
+    forged["approved_by"] = "author-1"  # the author approving their own work
+    db.execute(
+        "UPDATE definitions SET status = 'approved', data = ? WHERE record_id = ?",
+        (json.dumps(forged), record.id),
+    )
+    with pytest.raises(DefinitionIntegrityError):
+        store.get(record.id)
+    forged["approved_by"] = None
+    db.execute(
+        "UPDATE definitions SET data = ? WHERE record_id = ?", (json.dumps(forged), record.id)
+    )
+    with pytest.raises(DefinitionIntegrityError):
+        store.get(record.id)
+
+
+def test_a_submitted_private_draft_can_be_reviewed_by_approvers_of_its_tenant(env) -> None:
+    registry, _, _ = env
+    private = registry.register(AUTHOR, manifest(), files(), visibility=Visibility.PRIVATE)
+    # while it is a draft only its author sees it, approvers included
+    with pytest.raises(DefinitionNotFoundError):
+        registry.get(APPROVER, private.id)
+    assert registry.list(APPROVER) == ()
+    registry.submit(AUTHOR, private.id)
+    assert registry.get(APPROVER, private.id).status is DefinitionStatus.IN_REVIEW
+    assert [r.id for r in registry.list(APPROVER)] == [private.id]
+    # a colleague without the approve permission still sees nothing
+    with pytest.raises(DefinitionNotFoundError):
+        registry.get(who("colleague"), private.id)
+    with pytest.raises(DefinitionNotFoundError):
+        registry.get(READER, private.id)
+    # never across tenants, even for an approver
+    with pytest.raises(DefinitionNotFoundError):
+        registry.get(OTHER_TENANT_APPROVER, private.id)
+    with pytest.raises(DefinitionNotFoundError):
+        registry.approve(OTHER_TENANT_APPROVER, private.id)
+    assert registry.list(OTHER_TENANT_APPROVER) == ()
+    done = registry.approve(APPROVER, private.id)
+    assert done.status is DefinitionStatus.APPROVED and done.visibility is Visibility.PRIVATE
+    # the approver can still read what they approved; others still cannot see the private one
+    assert registry.get(APPROVER, private.id).approved_by == "approver-1"
+    with pytest.raises(DefinitionNotFoundError):
+        registry.get(who("colleague"), private.id)
+    assert private.id not in {r.id for r in registry.list(who("colleague"))}
 
 
 def test_stores_refuse_immutable_field_changes(env) -> None:

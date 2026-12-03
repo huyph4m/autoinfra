@@ -16,6 +16,14 @@ content, so a secret found in a file is reported by location only.
 
 The package *digest* covers the manifest (without its status, like ``NodeDefinition.digest``)
 and the SHA-256 of every file by path, so a changed byte anywhere is a different package.
+Limits of the secret screen (the kernel's value patterns, plus the key/value and HCL checks
+here): it recognises PEM blocks, URL passwords, ``password=``-style assignments, device
+credential lines and well-known token formats. It does **not** recognise a credential that is
+only a value - an ``Authorization: Bearer <token>`` header line, a base64-wrapped or otherwise
+encoded credential, or a high-entropy string under an innocuous key - so reviewers still read
+what they approve. Icons carry no free text at all (the PNG chunk allow-list), and
+``icon.png`` is therefore not text-screened.
+
 Export writes a deterministic zip and import reads it back through the same screening, so
 export followed by import reproduces the digest.
 """
@@ -409,9 +417,24 @@ def _sniff_text(path: str, data: bytes) -> str:
     return text
 
 
+_PNG_CHUNKS = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
+_PNG_OPTIONAL_ONCE = frozenset({b"tRNS", b"gAMA", b"sRGB", b"pHYs"})
+_PNG_MAX_SMALL_CHUNK = 1024
+"""Every chunk but IDAT is tiny (a palette is at most 768 bytes); a larger one is a payload."""
+_PNG_COLOR_TYPES = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
+
+
 def check_png(path: str, data: bytes, limits: PackageLimits) -> None:
-    """Confirm ``data`` is a well-formed PNG (signature, chunk lengths and CRCs, IHDR, IEND)
-    within the icon limits. The name ``icon.png`` is never enough."""
+    """Confirm ``data`` is a plain, well-formed PNG within the icon limits.
+
+    The name ``icon.png`` is never enough, and neither is a valid signature: the chunk walk
+    allows only ``IHDR``, ``PLTE``, ``IDAT``, ``IEND`` and at most one each of ``tRNS``,
+    ``gAMA``, ``sRGB`` and ``pHYs``. Text chunks (``tEXt``, ``zTXt``, ``iTXt``), private and
+    every other chunk type are refused, so an icon cannot carry metadata, markup or a
+    credential. Structure is checked too: ``IHDR`` first and valid, every CRC, ``PLTE``
+    before ``IDAT``, contiguous ``IDAT``, ``IEND`` last with nothing after it, and no
+    chunk but ``IDAT`` larger than 1 KiB.
+    """
     if len(data) > limits.max_icon_bytes:
         raise _reject(
             "package_file_too_large",
@@ -421,20 +444,50 @@ def check_png(path: str, data: bytes, limits: PackageLimits) -> None:
         )
     if not data.startswith(_PNG_SIGNATURE):
         raise _reject("package_content_invalid", "the icon is not a PNG image", path=path)
-    offset, first, ended = len(_PNG_SIGNATURE), True, False
-    while offset + 12 <= len(data):
+
+    def bad(message: str) -> PackageRejectedError:
+        return _reject("package_content_invalid", message, path=path)
+
+    offset = len(_PNG_SIGNATURE)
+    first, ended, seen_idat, idat_closed, seen_plte = True, False, False, False, False
+    seen_once: set[bytes] = set()
+    while offset + 12 <= len(data) and not ended:
         (length,) = struct.unpack(">I", data[offset : offset + 4])
         kind = data[offset + 4 : offset + 8]
+        if length > limits.max_icon_bytes:
+            raise bad("the icon is not a complete PNG")
         body = data[offset + 8 : offset + 8 + length]
         crc = data[offset + 8 + length : offset + 12 + length]
         if len(body) != length or len(crc) != 4:
-            break
+            raise bad("the icon is not a complete PNG")
+        if kind not in _PNG_CHUNKS and kind not in _PNG_OPTIONAL_ONCE:
+            raise _reject(
+                "package_icon_chunk_forbidden",
+                "the icon has a chunk type that is not allowed",
+                path=path,
+                chunk=kind.decode("ascii", "replace") if kind.isalpha() else "?",
+            )
         if struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF) != crc:
-            raise _reject("package_content_invalid", "the icon is corrupt", path=path)
-        if first:
-            if kind != b"IHDR" or length != 13:
-                raise _reject("package_content_invalid", "the icon is not a PNG image", path=path)
-            width, height = struct.unpack(">II", body[:8])
+            raise bad("the icon is corrupt")
+        if kind != b"IDAT" and length > _PNG_MAX_SMALL_CHUNK:
+            raise _reject(
+                "package_icon_chunk_forbidden",
+                "the icon has an oversize chunk",
+                path=path,
+                limit=_PNG_MAX_SMALL_CHUNK,
+            )
+        if first and kind != b"IHDR":
+            raise bad("the icon is not a PNG image")
+        if kind in _PNG_OPTIONAL_ONCE:
+            if kind in seen_once or seen_idat:
+                raise bad("the icon has a misplaced or repeated chunk")
+            seen_once.add(kind)
+        if kind == b"IHDR":
+            if not first or length != 13:
+                raise bad("the icon is not a PNG image")
+            width, height, depth, color = struct.unpack(">IIBB", body[:10])
+            if depth not in _PNG_COLOR_TYPES.get(color, set()) or body[10:] != b"\x00\x00\x00":
+                raise bad("the icon header is not valid")
             if not (1 <= width <= limits.max_icon_dimension) or not (
                 1 <= height <= limits.max_icon_dimension
             ):
@@ -445,12 +498,22 @@ def check_png(path: str, data: bytes, limits: PackageLimits) -> None:
                     limit=limits.max_icon_dimension,
                 )
             first = False
+        elif kind == b"PLTE":
+            if seen_plte or seen_idat or length % 3 != 0 or not 3 <= length <= 768:
+                raise bad("the icon palette is not valid")
+            seen_plte = True
+        elif kind == b"IDAT":
+            if idat_closed:
+                raise bad("the icon image data is not contiguous")
+            seen_idat = True
+        elif seen_idat:
+            idat_closed = True
+        if kind != b"IDAT" and seen_idat:
+            idat_closed = True
         offset += 12 + length
-        if kind == b"IEND":
-            ended = True
-            break
-    if first or not ended or offset != len(data):
-        raise _reject("package_content_invalid", "the icon is not a complete PNG", path=path)
+        ended = kind == b"IEND"
+    if first or not ended or not seen_idat or offset != len(data):
+        raise bad("the icon is not a complete PNG")
 
 
 def check_files(

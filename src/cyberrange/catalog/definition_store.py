@@ -41,6 +41,7 @@ from cyberrange.domain import (
     ContentHash,
     DefinitionStatus,
     DomainModel,
+    DomainValidationError,
     Name,
     NodeDefinition,
     NodeDefinitionId,
@@ -114,6 +115,20 @@ class DefinitionRecord(DomainModel):
             raise PydanticCustomError(
                 "shared_with_unexpected", "shared_with applies to shared visibility only"
             )
+        if _ORDER[self.status] >= _ORDER[DefinitionStatus.IN_REVIEW] and self.submitted_by is None:
+            raise PydanticCustomError(
+                "review_unrecorded", "a reviewed version records its submitter"
+            )
+        approved = _ORDER[self.status] >= _ORDER[DefinitionStatus.APPROVED]
+        if approved and (
+            self.approved_by is None or self.approved_by in {self.author, self.submitted_by}
+        ):
+            raise PydanticCustomError(
+                "approval_invalid",
+                "an approved version needs an approver other than its author",
+            )
+        if self.status is DefinitionStatus.DEPRECATED and self.deprecated_by is None:
+            raise PydanticCustomError("deprecation_unrecorded", "a deprecation records who made it")
         return self
 
     @property
@@ -423,6 +438,12 @@ WHEN OLD.record_id != NEW.record_id OR OLD.scope != NEW.scope
   OR OLD.definition_id != NEW.definition_id OR OLD.version != NEW.version
   OR OLD.package_digest != NEW.package_digest
 BEGIN SELECT RAISE(ABORT, 'a definition version is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS definitions_forward_only BEFORE UPDATE ON definitions
+WHEN OLD.status != NEW.status AND NOT (
+     (OLD.status = 'draft' AND NEW.status = 'in_review')
+  OR (OLD.status = 'in_review' AND NEW.status = 'approved')
+  OR (OLD.status = 'approved' AND NEW.status = 'deprecated'))
+BEGIN SELECT RAISE(ABORT, 'a definition only moves to its next state'); END;
 """
 
 
@@ -441,21 +462,28 @@ class SqliteDefinitionStore:
             self._db.close()
 
     @staticmethod
-    def _load(row: tuple[str, str, str, str, str, str]) -> DefinitionRecord:
-        record_id, scope, definition_id, version, status, data = row
-        record = DefinitionRecord.from_json(data)
+    def _load(row: tuple[str, str, str, str, str, str, str]) -> DefinitionRecord:
+        """Parse a row and cross-check every indexed column against the record in ``data``;
+        any disagreement (or a record that no longer validates, e.g. approved without a
+        distinct approver) is a ``DefinitionIntegrityError``: the row is never used."""
+        record_id, scope, definition_id, version, status, digest, data = row
+        try:
+            record = DefinitionRecord.from_json(data)
+        except DomainValidationError:
+            raise DefinitionIntegrityError("a stored definition is not valid") from None
         indexed = (
             record.id,
             record.scope,
             record.definition_id,
             record.version,
             record.status.value,
+            record.package_digest,
         )
-        if indexed != (record_id, scope, definition_id, version, status):
+        if indexed != (record_id, scope, definition_id, version, status, digest):
             raise DefinitionIntegrityError("a stored definition does not match its index")
         return record
 
-    _COLUMNS = "record_id, scope, definition_id, version, status, data"
+    _COLUMNS = "record_id, scope, definition_id, version, status, package_digest, data"
 
     def add(self, record: DefinitionRecord, files: Mapping[str, bytes]) -> None:
         _check_inventory(record, files)
