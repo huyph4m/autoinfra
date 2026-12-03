@@ -1518,7 +1518,7 @@ Acceptance:
 ## T42 — Lifecycle operations: extend, suspend, resume, reset, redeploy
 
 **From:** H-T05 adjustment (criterion 8), H-T13 adjustment (criteria 8–9). Decision D14.
-**Owns:** `src/cyberrange/inventory/`, `tests/inventory/`, `src/cyberrange/workflow/`, `tests/workflow/`, `src/cyberrange/adapters/` (only the operation contract and mock provider for suspend/resume/snapshot/revert), `tests/adapters/`
+**Owns:** `src/cyberrange/inventory/`, `tests/inventory/`, `src/cyberrange/workflow/`, `tests/workflow/`, `src/cyberrange/adapters/` (only the operation contract and mock provider for suspend/resume/snapshot/revert), `tests/adapters/`, `tests/api/test_ranges.py` (reset now walks Resetting)
 **Depends:** T39
 
 Acceptance:
@@ -1561,6 +1561,7 @@ Acceptance:
 3. Each node step of the execution plan names the pinned definition (ID, version, digest) and the engine that realises it; its inputs are the validated parameters plus compiler context (names, attachments, addresses, connection reference). A plan compiled earlier is unaffected by a later definition version.
 4. Each definition's declared outputs (management address, console reference, credential references) are part of the plan's expected results. The teardown plan removes every node through the engine that created it.
 5. Topologies without definition pins behave exactly as before (all existing suites pass).
+6. (From T42) Compiled reservations carry the expiry policy (extension allowance, grace) from the request or site defaults, so instance extension is not refused with `extension_limit` by default; a test proves an extension within the allowance succeeds end to end.
 
 ---
 
