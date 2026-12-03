@@ -36,6 +36,7 @@ from cyberrange.domain import (
     DomainModel,
     DomainValidationError,
     canonical_hash,
+    load_json,
 )
 
 EXPORT_SCHEMA = "cyberrange.audit.export.v1"
@@ -116,8 +117,10 @@ def parse_jsonl(text: str) -> tuple[tuple[AuditRecord, ...], ChainDigest]:
 
     *record_lines, digest_line = raw_lines
     try:
-        digest_obj = json.loads(digest_line)
-    except json.JSONDecodeError as exc:
+        digest_obj = load_json(digest_line)  # kernel loader: size cap, no duplicate keys
+    except DomainValidationError as exc:
+        if exc.code not in {"json_syntax", "json_duplicate_key", "json_non_finite"}:
+            raise  # document_too_large, document_too_deep, document_invalid: kernel codes
         raise DomainValidationError(
             "audit export digest line is not valid JSON", code="audit_export_malformed"
         ) from exc

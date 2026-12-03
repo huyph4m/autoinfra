@@ -165,7 +165,6 @@ ALLOW_LIST = {
     "domain/common/serialization.py": "the kernel loaders",
     "api/store.py": "reads its own sqlite rows",
     "api/routes/evidence.py": "reads a scorecard the platform wrote",
-    "audit/export.py": "parses the platform's own digest line",
     "runs/controller.py": "round-trips platform-produced canonical JSON",
 }
 _DIRECT = re.compile(r"\byaml\.(?:safe_)?load(?:_all)?\s*\(|\bjson\.loads?\s*\(")
@@ -181,3 +180,30 @@ def test_no_direct_loading_outside_kernel_loaders() -> None:
         f"direct yaml/json loading in {sorted(offenders - set(ALLOW_LIST))}; "
         f"stale allow-list entries {sorted(set(ALLOW_LIST) - offenders)}"
     )
+
+
+# ---- structured errors for hostile-but-small documents
+
+
+def test_deep_nesting_is_structured() -> None:
+    with pytest.raises(DomainValidationError) as err:
+        load_json("[" * 100_000)
+    assert err.value.code == "document_too_deep"
+    with pytest.raises(DomainValidationError) as err2:
+        load_yaml("[" * 5000 + "]" * 5000)
+    assert err2.value.code in {"document_too_deep", "yaml_syntax"}
+    with pytest.raises(DomainValidationError) as err3:
+        load_yaml("- " * 3000 + "x")
+    assert err3.value.code in {"document_too_deep", "yaml_syntax"}
+
+
+def test_huge_json_integer_is_structured() -> None:
+    with pytest.raises(DomainValidationError) as err:
+        load_json("1" * 5001)
+    assert err.value.code == "document_invalid"
+
+
+def test_load_yaml_rejects_bytes() -> None:
+    with pytest.raises(DomainValidationError) as err:
+        load_yaml(b"a: 1")  # type: ignore[arg-type]
+    assert err.value.code == "yaml_invalid_input"
