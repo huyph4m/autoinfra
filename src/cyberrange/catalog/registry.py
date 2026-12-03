@@ -76,12 +76,13 @@ from cyberrange.domain import (
     looks_like_secret_value,
 )
 from cyberrange.policy import NoCustomRoles, RoleResolver, role_permissions
+from cyberrange.policy.catalog import DEFINITION_APPROVE, DEFINITION_MANAGE, range_role_permissions
 from cyberrange.topology import ApprovalState
 
-PERMISSION_MANAGE = "definition.manage"
+PERMISSION_MANAGE = DEFINITION_MANAGE
 """Register, submit, deprecate, export and import definitions; see ``iac/`` content."""
-PERMISSION_APPROVE = "definition.approve"
-"""Approve a definition version (approver-grade)."""
+PERMISSION_APPROVE = DEFINITION_APPROVE
+"""Approve a definition version (approver-grade, restricted: never in a custom role)."""
 
 _USER_VISIBILITIES = frozenset({Visibility.PRIVATE, Visibility.SHARED, Visibility.TENANT})
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -95,12 +96,17 @@ class DefinitionPermissions(Protocol):
 
 
 class RolePermissions:
-    """Permissions held through the principal's platform and custom roles (T41)."""
+    """Permissions held through the principal's roles (T41): platform and custom roles by the
+    permission catalog, and the range roles ``template_owner`` (manage) and
+    ``security_approver`` (approve) by ``RANGE_ROLE_PERMISSIONS``. An unknown role holds
+    nothing."""
 
     def __init__(self, resolver: RoleResolver | None = None) -> None:
         self._resolver: RoleResolver = resolver or NoCustomRoles()
 
     def holds(self, principal: Principal, permission: str) -> bool:
+        if permission in range_role_permissions(principal.roles):
+            return True
         held = role_permissions(principal.roles, tenant=principal.tenant, resolver=self._resolver)
         return any(permission in perms for perms in held.values())
 
@@ -189,6 +195,9 @@ class DefinitionRegistry:
 
     def can_manage(self, principal: Principal) -> bool:
         return self._permissions.holds(principal, PERMISSION_MANAGE)
+
+    def can_approve(self, principal: Principal) -> bool:
+        return self._permissions.holds(principal, PERMISSION_APPROVE)
 
     # ------------------------------------------------------------------- reads
 
@@ -527,8 +536,8 @@ class DefinitionRegistry:
 
     def submit(self, principal: Principal, record_id: str) -> DefinitionRecord:
         """Draft -> in review, after screening the stored package again (current rules)."""
-        self._require(principal, PERMISSION_MANAGE, "definition.submit", record_id)
         record = self._own(principal, record_id)
+        self._require(principal, PERMISSION_MANAGE, "definition.submit", record.id)
         if record.status is not DefinitionStatus.DRAFT:
             raise DefinitionStateError(
                 f"a {record.status.value} definition cannot be submitted",
@@ -551,8 +560,8 @@ class DefinitionRegistry:
 
     def approve(self, principal: Principal, record_id: str) -> DefinitionRecord:
         """In review -> approved by someone other than the author and the submitter."""
-        self._require(principal, PERMISSION_APPROVE, "definition.approve", record_id)
         record = self._own(principal, record_id)
+        self._require(principal, PERMISSION_APPROVE, "definition.approve", record.id)
         if principal.id in {record.author, record.submitted_by}:
             self._emit(
                 "definition.approve",
@@ -577,12 +586,12 @@ class DefinitionRegistry:
         self, principal: Principal, record_id: str, *, reason: str = ""
     ) -> DefinitionRecord:
         """Approved -> deprecated: no new topology may use it; existing pins report it."""
-        self._require(principal, PERMISSION_MANAGE, "definition.deprecate", record_id)
+        record = self._own(principal, record_id)
+        self._require(principal, PERMISSION_MANAGE, "definition.deprecate", record.id)
         if looks_like_secret_value(reason):
             raise DomainValidationError(
                 "the reason looks like a credential", code="secret_value_forbidden"
             )
-        record = self._own(principal, record_id)
         if record.status is not DefinitionStatus.APPROVED:
             raise DefinitionStateError(
                 f"a {record.status.value} definition cannot be deprecated",
@@ -594,8 +603,8 @@ class DefinitionRegistry:
 
     def export_archive(self, principal: Principal, record_id: str) -> bytes:
         """The package as a deterministic zip (needs ``definition.manage``: it holds ``iac/``)."""
-        self._require(principal, PERMISSION_MANAGE, "definition.export", record_id)
         record = self.get(principal, record_id)
+        self._require(principal, PERMISSION_MANAGE, "definition.export", record.id)
         package = self.load_package(record.id)
         self._emit(
             "definition.export",

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from cyberrange.domain import DomainValidationError
+from cyberrange.domain import DomainValidationError, PlatformRole, Role
 from cyberrange.policy import (
     PERMISSION_CATALOG,
+    PLATFORM_ROLE_PERMISSIONS,
     Action,
     PolicyEngine,
     actions_for,
@@ -14,6 +15,13 @@ from cyberrange.policy import (
     default_bundle_text,
     load_bundle,
     permission_for,
+    restricted_permissions,
+)
+from cyberrange.policy.catalog import (
+    DEFINITION_APPROVE,
+    DEFINITION_MANAGE,
+    RANGE_ROLE_PERMISSIONS,
+    range_role_permissions,
 )
 
 RULE = "authorization:\n  - id: authz.extra\n    permissions: [catalog.view]\n    roles: [{role}]\n"
@@ -22,7 +30,7 @@ RULE = "authorization:\n  - id: authz.extra\n    permissions: [catalog.view]\n  
 def test_every_action_maps_to_exactly_one_permission() -> None:
     mapped = [permission_for(a) for a in Action]
     assert len(set(mapped)) == len(mapped)
-    assert set(mapped) == set(PERMISSION_CATALOG)
+    assert set(mapped) | {DEFINITION_MANAGE, DEFINITION_APPROVE} == set(PERMISSION_CATALOG)
     for action in Action:
         assert actions_for(permission_for(action)) == (action,)
 
@@ -74,3 +82,50 @@ def test_unknown_action_still_fails_to_load() -> None:
     bad = default_bundle_text().replace("actions: [catalog.view]", "actions: [catalog.nuke]", 1)
     with pytest.raises(DomainValidationError):
         load_bundle(bad)
+
+
+# ----------------------------------------------- T43: node definition permissions
+
+
+def test_definition_permissions_are_in_the_catalog_and_enforced_by_a_service() -> None:
+    manage, approve = PERMISSION_CATALOG[DEFINITION_MANAGE], PERMISSION_CATALOG[DEFINITION_APPROVE]
+    assert (manage.area, approve.area) == ("definition", "definition")
+    assert manage.description.strip() and approve.description.strip()
+    assert not manage.restricted and approve.restricted
+    assert DEFINITION_APPROVE in restricted_permissions()
+    # no policy action is behind them, so no bundle rule can grant them by accident
+    assert manage.action is None and approve.action is None
+    assert actions_for(DEFINITION_MANAGE) == () == actions_for(DEFINITION_APPROVE)
+    assert "definition" in catalog_by_area()
+
+
+def test_definition_permissions_are_granted_to_the_documented_roles_only() -> None:
+    holders = {
+        p: {r for r, perms in PLATFORM_ROLE_PERMISSIONS.items() if p in perms}
+        for p in (DEFINITION_MANAGE, DEFINITION_APPROVE)
+    }
+    assert holders[DEFINITION_MANAGE] == {PlatformRole.PLATFORM_ADMIN, PlatformRole.SCENARIO_AUTHOR}
+    assert holders[DEFINITION_APPROVE] == {PlatformRole.PLATFORM_ADMIN}
+    assert {
+        Role.TEMPLATE_OWNER: {DEFINITION_MANAGE},
+        Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
+    } == RANGE_ROLE_PERMISSIONS
+    assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE}
+    assert range_role_permissions(["security_approver", "trainee"]) == {DEFINITION_APPROVE}
+    assert range_role_permissions(["trainee", "viewer", "acme.custom", "bogus"]) == frozenset()
+    for role in ("viewer", "knowledge_curator"):
+        assert not PLATFORM_ROLE_PERMISSIONS[PlatformRole(role)] & {
+            DEFINITION_MANAGE,
+            DEFINITION_APPROVE,
+        }
+
+
+def test_a_custom_role_can_hold_manage_but_never_approve() -> None:
+    from pydantic import ValidationError
+
+    from cyberrange.policy import RoleDefinition
+
+    RoleDefinition(id="acme.definer", permissions=(DEFINITION_MANAGE,))
+    with pytest.raises(ValidationError) as err:
+        RoleDefinition(id="acme.approver", permissions=(DEFINITION_APPROVE,))
+    assert "restricted_permission" in str(err.value)

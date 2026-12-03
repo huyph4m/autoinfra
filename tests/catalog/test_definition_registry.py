@@ -38,7 +38,6 @@ from cyberrange.domain import (
     Topology,
     Visibility,
 )
-from cyberrange.policy import PLATFORM_ROLE_PERMISSIONS
 from cyberrange.topology import ApprovalState, validate_topology
 
 from .definition_support import (
@@ -288,14 +287,49 @@ def test_approval_needs_the_permission_and_a_custom_role_gets_none_by_default(en
         registry.approve(AUTHOR, record.id)  # holds manage, not approve
     with pytest.raises(DefinitionPermissionError):
         registry.approve(READER, record.id)
-    # with the real T41 catalog nobody holds a definition permission yet: fail closed
-    assert all(
-        PERMISSION_MANAGE not in perms and PERMISSION_APPROVE not in perms
-        for perms in PLATFORM_ROLE_PERMISSIONS.values()
-    )
+
+
+def test_the_shipped_catalog_grants_the_definition_permissions_to_the_documented_roles() -> None:
     default = RolePermissions()
-    assert not default.holds(who("a", "platform_admin"), PERMISSION_MANAGE)
-    assert not default.holds(who("a", "platform_admin"), PERMISSION_APPROVE)
+    grants = {
+        "platform_admin": (True, True),
+        "scenario_author": (True, False),
+        "template_owner": (True, False),
+        "security_approver": (False, True),
+        "viewer": (False, False),
+        "knowledge_curator": (False, False),
+        "trainee": (False, False),
+        "acme.unknown": (False, False),  # an unresolvable custom role grants nothing
+    }
+    for role, (manage, approve) in grants.items():
+        assert default.holds(who("a", role), PERMISSION_MANAGE) is manage, role
+        assert default.holds(who("a", role), PERMISSION_APPROVE) is approve, role
+
+
+def test_the_default_permissions_drive_the_whole_lifecycle(tmp_path: Path) -> None:
+    from cyberrange.catalog import InMemoryDefinitionStore
+    from cyberrange.domain import FixedClock, RecordingAuditSink, SequentialIdFactory
+
+    registry = DefinitionRegistry(
+        store=InMemoryDefinitionStore(),
+        clock=FixedClock(),
+        ids=SequentialIdFactory(),
+        audit=RecordingAuditSink(),
+    )
+    owner, approver = who("owner-1", "template_owner"), who("sec-1", "security_approver")
+    record = registry.register(owner, manifest(), files())
+    registry.submit(owner, record.id)
+    with pytest.raises(DefinitionPermissionError):
+        registry.approve(owner, record.id)  # holds manage, not approve
+    admin = who("admin-1", "platform_admin")
+    admin_record = registry.register(admin, manifest(id="admin-made"), files())
+    registry.submit(admin, admin_record.id)
+    with pytest.raises(SelfApprovalError):  # an administrator holds approve but not for their own
+        registry.approve(admin, admin_record.id)
+    assert registry.approve(approver, record.id).status is DefinitionStatus.APPROVED
+    assert registry.approve(who("admin-2", "platform_admin"), admin_record.id).approved_by == (
+        "admin-2"
+    )
 
 
 def test_the_state_machine_only_moves_forward(env) -> None:

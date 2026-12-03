@@ -24,7 +24,6 @@ from .conftest import (
     READER,
     SIM,
     Api,
-    RoleHeaderIdentity,
     Who,
     register_body,
     sample_manifest,
@@ -290,19 +289,30 @@ def test_icon_and_readme_are_served_safely(api: Api) -> None:
 
 
 def test_the_default_registry_is_built_on_demand_with_the_starters(tmp_path: Path) -> None:
+    """No injected registry or permissions: the shipped catalog and real roles drive it."""
     app = create_app(
         Settings(
             identity="test_headers", job_executor="inline", storage="sqlite", data_dir=tmp_path
         ),
-        identity_provider=RoleHeaderIdentity(),
         clock=FixedClock(DEFAULT_EPOCH),
         ids=SequentialIdFactory(),
     )
+    owner = {
+        "X-Test-Principal": "o-1",
+        "X-Test-Tenant": "tenant-a",
+        "X-Test-Roles": "template_owner",
+    }
+    approver = {**owner, "X-Test-Principal": "s-1", "X-Test-Roles": "security_approver"}
     with TestClient(app) as client:
-        response = client.get("/api/v1/definitions/palette", headers=READER.headers())
-        assert response.status_code == 200 and response.json()["count"] == 8
-        # with the shipped permission catalog nobody holds definition.manage yet: fail closed
-        denied = client.post("/api/v1/definitions", headers=AUTHOR.headers(), json=register_body())
-        assert denied.status_code == 403
+        base = "/api/v1/definitions"
+        palette = client.get(f"{base}/palette", headers=owner)
+        assert palette.status_code == 200 and palette.json()["count"] == 8
+        record = client.post(base, headers=owner, json=register_body())
+        assert record.status_code == 201, record.text
+        rid = record.json()["id"]
+        assert client.post(f"{base}/{rid}/submit", headers=owner).status_code == 200
+        assert client.post(f"{base}/{rid}/approve", headers=owner).status_code == 403
+        done = client.post(f"{base}/{rid}/approve", headers=approver)
+        assert done.status_code == 200 and done.json()["status"] == "approved"
     assert (tmp_path / "definitions.db").exists()
     assert any((tmp_path / "definition-blobs").rglob("*"))

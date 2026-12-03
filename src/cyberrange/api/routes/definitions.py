@@ -1,12 +1,14 @@
 """Node definition routes (task T43; plan §4.1, §4.4; decision D7(a)).
 
 Register, list / palette, get, submit, approve, deprecate, export and import of definition
-packages. Reads need the ``catalog.view`` permission and are scoped to the caller's tenant
-(plus platform built-ins); another tenant's definition is a 404 identical to a missing one.
-Writes need ``definition.manage`` (approval: ``definition.approve``) through the registry's
-permission contract. ``iac/`` content is only ever returned to a caller with
-``definition.manage``: the palette never includes it, ``get`` lists files only for managers
-and export is a manage-only operation.
+packages. Every route needs ``catalog.view`` (through the policy engine) or a definition
+permission, and is scoped to the caller's tenant plus platform built-ins: another tenant's
+definition is a 404 identical to a missing one. Writes also need ``definition.manage`` (approval:
+``definition.approve``), which the T41 permission catalog grants to platform_admin,
+scenario_author and template_owner (approval: platform_admin and security_approver); the
+registry checks them after the tenant-scoped lookup, and the approver is never the author.
+``iac/`` content is only ever returned to a caller with ``definition.manage``: the palette
+never includes it, ``get`` lists files only for managers and export is manage-only.
 
 The registry is created on first use from the application's services (sqlite under the data
 directory when the API uses sqlite storage, else in memory) and seeded with the eight starter
@@ -24,7 +26,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from cyberrange.api import schemas as m
-from cyberrange.api.context import GateDep, entity_id
+from cyberrange.api.context import Gate, GateDep, entity_id
 from cyberrange.api.services import Services
 from cyberrange.catalog import (
     InMemoryDefinitionStore,
@@ -100,6 +102,15 @@ class DeprecateRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+def _gate(g: Gate, registry: DefinitionRegistry) -> None:
+    """Entry check of every route: the caller holds a definition permission (so a reviewer
+    who may approve can open what they review) or may view the catalog. Otherwise the policy
+    engine refuses, audited, with its rule IDs."""
+    if registry.can_manage(g.principal) or registry.can_approve(g.principal):
+        return
+    g.require(Action.CATALOG_VIEW, resource_type="definition")
+
+
 def _record_id(raw: str) -> str:
     return entity_id("definition", raw, IdPrefix.NODE_DEFINITION)
 
@@ -133,7 +144,7 @@ def list_definitions(
     registry: RegistryDep,
     status: Annotated[DefinitionStatus | None, Query()] = None,
 ) -> m.ItemList:
-    g.require(Action.CATALOG_VIEW, resource_type="definition")
+    _gate(g, registry)
     items = [record_view(r) for r in registry.list(g.principal, status=status)]
     return m.ItemList(items=items, count=len(items))
 
@@ -149,7 +160,7 @@ def palette(
     category: Annotated[str | None, Query(max_length=64)] = None,
     q: Annotated[str | None, Query(max_length=100)] = None,
 ) -> dict[str, Any]:
-    g.require(Action.CATALOG_VIEW, resource_type="definition")
+    _gate(g, registry)
     groups = registry.palette(g.principal, category=category, query=q)
     return {
         "categories": [{"category": name, "items": list(items)} for name, items in groups.items()],
@@ -159,7 +170,7 @@ def palette(
 
 @router.get("/{record_id}", response_model=dict[str, Any], summary="One definition version")
 def get_definition(record_id: str, g: GateDep, registry: RegistryDep) -> dict[str, Any]:
-    g.require(Action.CATALOG_VIEW, resource_type="definition")
+    _gate(g, registry)
     return registry.detail(g.principal, _record_id(record_id))
 
 
@@ -170,7 +181,7 @@ def get_definition(record_id: str, g: GateDep, registry: RegistryDep) -> dict[st
     summary="The definition's icon (PNG)",
 )
 def get_icon(record_id: str, g: GateDep, registry: RegistryDep) -> Response:
-    g.require(Action.CATALOG_VIEW, resource_type="definition")
+    _gate(g, registry)
     data = registry.read_file(g.principal, _record_id(record_id), ICON_FILE)
     return Response(
         data,
@@ -186,7 +197,7 @@ def get_icon(record_id: str, g: GateDep, registry: RegistryDep) -> Response:
     summary="The definition's readme (served as plain text, never rendered)",
 )
 def get_readme(record_id: str, g: GateDep, registry: RegistryDep) -> Response:
-    g.require(Action.CATALOG_VIEW, resource_type="definition")
+    _gate(g, registry)
     data = registry.read_file(g.principal, _record_id(record_id), README_FILE)
     return Response(
         data,
@@ -202,6 +213,7 @@ def get_readme(record_id: str, g: GateDep, registry: RegistryDep) -> Response:
 def register(
     body: RegisterRequest, g: GateDep, registry: RegistryDep, response: Response
 ) -> dict[str, Any]:
+    _gate(g, registry)
     record = registry.register(
         g.principal,
         body.manifest,
@@ -226,6 +238,7 @@ async def import_package(
     response: Response,
     visibility: Annotated[Visibility, Query()] = Visibility.TENANT,
 ) -> dict[str, Any]:
+    _gate(g, registry)
     limit = registry.limits.max_archive_bytes
     if not registry.can_manage(g.principal):
         registry.import_archive(g.principal, b"")  # refused and audited, nothing is read
@@ -247,12 +260,14 @@ async def import_package(
 
 @router.post("/{record_id}/submit", response_model=dict[str, Any], summary="Submit for review")
 def submit(record_id: str, g: GateDep, registry: RegistryDep) -> dict[str, Any]:
+    _gate(g, registry)
     record = registry.submit(g.principal, _record_id(record_id))
     return registry.detail(g.principal, record.id)
 
 
 @router.post("/{record_id}/approve", response_model=dict[str, Any], summary="Approve a version")
 def approve(record_id: str, g: GateDep, registry: RegistryDep) -> dict[str, Any]:
+    _gate(g, registry)
     record = registry.approve(g.principal, _record_id(record_id))
     return registry.detail(g.principal, record.id)
 
@@ -261,6 +276,7 @@ def approve(record_id: str, g: GateDep, registry: RegistryDep) -> dict[str, Any]
 def deprecate(
     record_id: str, g: GateDep, registry: RegistryDep, body: DeprecateRequest | None = None
 ) -> dict[str, Any]:
+    _gate(g, registry)
     record = registry.deprecate(
         g.principal, _record_id(record_id), reason="" if body is None else body.reason
     )
@@ -274,6 +290,7 @@ def deprecate(
     summary="Export the package as a zip (needs definition.manage)",
 )
 def export(record_id: str, g: GateDep, registry: RegistryDep) -> Response:
+    _gate(g, registry)
     rid = _record_id(record_id)
     data = registry.export_archive(g.principal, rid)
     record = registry.get(g.principal, rid)
