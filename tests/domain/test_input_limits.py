@@ -160,11 +160,9 @@ def test_audit_details_length(clock: FixedClock, ids: SequentialIdFactory) -> No
 # ---- criterion 4: no direct loading outside the kernel loaders
 
 # Call sites that parse their own trusted/internal data, not user-supplied documents.
-# FLAGGED for the orchestrator: api/sites.py takes user YAML directly and should call
-# the kernel load_yaml; the rest parse data the platform itself produced.
+# All entries parse data the platform itself produced.
 ALLOW_LIST = {
     "domain/common/serialization.py": "the kernel loaders",
-    "api/sites.py": "FLAGGED: yaml.safe_load on user inventory text; move to load_yaml",
     "api/store.py": "reads its own sqlite rows",
     "api/routes/evidence.py": "reads a scorecard the platform wrote",
     "audit/export.py": "parses the platform's own digest line",
