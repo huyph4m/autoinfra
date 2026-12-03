@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import Field
 
-from cyberrange.api.schemas import StrictRequest, View
+from cyberrange.api.schemas import ListView, StrictRequest, View
 from cyberrange.poc import BaselineCheck
 from cyberrange.testcases import EnforcementMode
 
@@ -63,9 +63,8 @@ class CharterView(View):
     charter: dict[str, Any]
 
 
-class CharterList(View):
+class CharterList(ListView):
     items: list[CharterView]
-    count: int
 
 
 # ------------------------------------------------------------------------------- sessions
@@ -169,9 +168,8 @@ class VendorGrantView(View):
     grant: dict[str, Any]
 
 
-class VendorGrantList(View):
+class VendorGrantList(ListView):
     items: list[VendorGrantView]
-    count: int
 
 
 # ----------------------------------------------------------------------------- closeout

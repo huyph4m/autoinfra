@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import Gate, GateDep, IdempotencyKeyDep, run_idempotent
+from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, paginate
 from cyberrange.api.routes.reservations import require_provisionable
 from cyberrange.api.store import JobRecord
 from cyberrange.api.views import (
@@ -160,8 +161,15 @@ def provision_range(body: m.ProvisionRequest, request: Request, g: GateDep, key:
     return run_idempotent(g.s, g.principal, request, key, body, 202, submit, location=job_location)
 
 
+_RANGES = ListSpec[m.RangeView](
+    sorts=attr_sorts("created_at", "updated_at", "state", "site"),
+    default_sort="created_at",
+    search=lambda v: (v.id, v.site, v.reservation_id),
+)
+
+
 @router.get("/ranges", response_model=m.RangeList)
-def list_ranges(g: GateDep) -> m.RangeList:
+def list_ranges(g: GateDep, query: ListQueryDep, state: str | None = None) -> m.RangeList:
     items = []
     for record in g.s.workflow_store.list_ranges():
         if record.tenant != g.principal.tenant:
@@ -175,7 +183,10 @@ def list_ranges(g: GateDep) -> m.RangeList:
         ):
             ctx = lookups.RangeContext(record, reservation)
             items.append(_range_view(g, ctx))
-    return m.RangeList(items=items, count=len(items))
+    if state is not None:
+        items = [i for i in items if i.state == state]
+    page = paginate(items, query, _RANGES)
+    return m.RangeList(items=list(page.items), **page.meta())
 
 
 @router.get("/ranges/{range_id}", response_model=m.RangeView)

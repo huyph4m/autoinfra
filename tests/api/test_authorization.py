@@ -50,7 +50,9 @@ def test_table_covers_every_route_in_the_openapi_document(world: World) -> None:
     in_doc = {
         (m, normalise(p))
         for m, p in documented
-        if p not in PUBLIC_PATHS and not p.startswith("/poc/")  # /poc: test_poc_api.py
+        if p not in PUBLIC_PATHS
+        and not p.startswith(("/poc/", "/auth/", "/users"))  # /poc: test_poc_api.py;
+        # /auth and /users: tests/api/identity (they authenticate by real sessions)
     }
     # concrete ids in the table (inline-dut, tcs_...) stand for the template parameters
     concrete = {(m, re.sub(r"\{\}", "X", p)) for m, p in in_doc}
@@ -88,18 +90,23 @@ def test_malformed_identity_is_401_and_never_echoed(world: World, headers: dict[
     assert "superuser" not in response.text and "bad id" not in response.text
 
 
-def test_default_settings_authenticate_nobody(make_env: Any) -> None:
-    env = make_env(settings=Settings())  # identity "none": fail closed
-    response = env.api.get(
-        "/catalog/templates",
-        headers={
-            "X-Test-Principal": "a",
-            "X-Test-Tenant": TENANT,
-            "X-Test-Roles": "tenant_admin",
-        },
-    )
-    assert response.status_code == 401
-    assert "x-cyberrange-identity" not in response.headers
+def test_default_settings_authenticate_nobody() -> None:
+    from fastapi.testclient import TestClient
+
+    from cyberrange.api import create_app
+
+    # no identity_provider argument: sessions only, and headers mean nothing (fail closed)
+    with TestClient(create_app(Settings())) as client:
+        response = client.get(
+            "/api/v1/catalog/templates",
+            headers={
+                "X-Test-Principal": "a",
+                "X-Test-Tenant": TENANT,
+                "X-Test-Roles": "tenant_admin",
+            },
+        )
+        assert response.status_code == 401
+        assert "x-cyberrange-identity" not in response.headers
 
 
 def test_test_identity_responses_are_marked_non_production(world: World) -> None:
@@ -177,9 +184,9 @@ def test_cross_tenant_probes_are_audited_without_leaking(world: World) -> None:
 def test_a_tenant_never_sees_another_tenants_audit_events(world: World) -> None:
     mine = world.api.get("/audit", OTHER_ADMIN, params={"limit": 500}).json()
     assert all(i["event"]["tenant"] == OTHER_TENANT for i in mine["items"])
-    # a tenant filter in the query string is not a parameter at all
-    forced = world.api.get("/audit", OTHER_ADMIN, params={"tenant": TENANT, "limit": 500}).json()
-    assert all(i["event"]["tenant"] == OTHER_TENANT for i in forced["items"])
+    # a tenant filter in the query string is not a parameter at all: refused, never obeyed
+    forced = world.api.get("/audit", OTHER_ADMIN, params={"tenant": TENANT, "limit": 500})
+    assert forced.status_code == 422 and forced.json()["code"] == "unknown_parameter"
     for item in mine["items"]:
         assert world.ids["reservation"] not in str(item)
 

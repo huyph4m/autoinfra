@@ -45,9 +45,19 @@ class Health(View):
     policy_version: str
 
 
-class ItemList(View):
+class ListView(View):
+    """The envelope of every list route (see :mod:`cyberrange.api.pagination`). Subclasses add
+    the typed ``items``."""
+
+    count: int = Field(description="Items on this page.")
+    total: int = Field(description="Items matching the filters and visible to the caller.")
+    limit: int
+    offset: int
+    next_offset: int | None = Field(description="Offset of the next page; null on the last.")
+
+
+class ItemList(ListView):
     items: list[dict[str, Any]]
-    count: int
 
 
 # ------------------------------------------------------------------------ topologies
@@ -111,9 +121,8 @@ class RevisionView(View):
     )
 
 
-class RevisionList(View):
+class RevisionList(ListView):
     items: list[RevisionView]
-    count: int
 
 
 class DiffView(View):
@@ -217,9 +226,8 @@ class ReservationView(View):
     allocations: list[dict[str, Any]] | None = None
 
 
-class ReservationList(View):
+class ReservationList(ListView):
     items: list[ReservationView]
-    count: int
 
 
 # ------------------------------------------------------------------------------ ranges
@@ -248,9 +256,8 @@ class RangeView(View):
     updated_at: datetime
 
 
-class RangeList(View):
+class RangeList(ListView):
     items: list[RangeView]
-    count: int
 
 
 class JobView(View):
@@ -345,9 +352,8 @@ class RunView(View):
     updated_at: datetime
 
 
-class RunList(View):
+class RunList(ListView):
     items: list[RunView]
-    count: int
 
 
 class TimelineView(View):
@@ -436,9 +442,8 @@ class AccessGrantView(View):
     bandwidth_limit_mbps: int
 
 
-class AccessGrantList(View):
+class AccessGrantList(ListView):
     items: list[AccessGrantView]
-    count: int
 
 
 class EmergencyDisconnectRequest(StrictRequest):
@@ -493,9 +498,8 @@ class AuditRecordView(View):
     event: dict[str, Any]
 
 
-class AuditPage(View):
+class AuditPage(ListView):
     items: list[AuditRecordView]
-    count: int
     next_after_sequence: int | None
 
 

@@ -133,7 +133,6 @@ def test_jobs_are_tenant_scoped_and_authorized(env: Env) -> None:
 def test_the_inline_executor_finishes_before_the_response(make_env: Any) -> None:
     env = make_env(
         settings=Settings(
-            identity="test_headers",
             job_executor="inline",
             tenant_quotas={TENANT: {"vcpu": 1000, "memory_mb": 10_000_000, "storage_gb": 100_000}},
         )

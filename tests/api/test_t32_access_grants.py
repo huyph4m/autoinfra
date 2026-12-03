@@ -129,11 +129,7 @@ def test_a_grantee_cannot_name_a_node_an_access_scope_cannot_grant(env: Env) -> 
 def test_access_grants_on_create_count_against_the_access_grant_quota(make_env: Any) -> None:
     """T32 review nit 2: the grantees are charged to the tenant's ``access_grants`` quota."""
     quota = {**BIG_QUOTA, "access_grants": 1}
-    env = make_env(
-        settings=Settings(
-            identity="test_headers", tenant_quotas={TENANT: quota, OTHER_TENANT: quota}
-        )
-    )
+    env = make_env(settings=Settings(tenant_quotas={TENANT: quota, OTHER_TENANT: quota}))
     revision = approved_revision(env.api, "trainee-sandbox")
     two = [GRANTEE, {**GRANTEE, "principal": EVALUATOR.id, "role": "evaluator"}]
     refused = _create(env, revision["id"], two)

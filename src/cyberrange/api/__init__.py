@@ -3,10 +3,12 @@
 Public surface (import from ``cyberrange.api``):
 
 * :func:`create_app` - the application factory (``uvicorn "cyberrange.api:create_app" --factory``).
-* :class:`Settings` - storage (memory/sqlite), identity provider, quotas, job executor.
+* :class:`Settings` - storage (memory/sqlite), sessions, bootstrap administrator, quotas, job
+  executor.
 * :func:`build_services` / :class:`Services` - the composition root wiring every package.
-* :class:`IdentityProvider` with :class:`TestHeaderIdentityProvider` (NON-PRODUCTION) and
-  :class:`DenyAllIdentityProvider` (the default).
+* :class:`IdentityProvider` with :class:`SessionIdentityProvider` (the default) and
+  :class:`DenyAllIdentityProvider`; the NON-PRODUCTION header identity is
+  ``cyberrange.api.testing.TestHeaderIdentityProvider`` (a Python argument, never a setting).
 * :func:`openapi_document` - the OpenAPI schema committed at ``docs/openapi.json``; regenerate
   it with ``python -m cyberrange.api.export_openapi`` (a test fails when it is stale).
 
@@ -22,7 +24,7 @@ from cyberrange.api.app import create_app
 from cyberrange.api.identity import (
     DenyAllIdentityProvider,
     IdentityProvider,
-    TestHeaderIdentityProvider,
+    SessionIdentityProvider,
 )
 from cyberrange.api.services import Services, build_services
 from cyberrange.api.settings import Settings
@@ -39,8 +41,8 @@ __all__ = [
     "DenyAllIdentityProvider",
     "IdentityProvider",
     "Services",
+    "SessionIdentityProvider",
     "Settings",
-    "TestHeaderIdentityProvider",
     "build_services",
     "create_app",
     "openapi_document",

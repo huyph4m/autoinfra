@@ -22,6 +22,7 @@ from cyberrange.api.context import (
     not_found,
     run_idempotent,
 )
+from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, dict_sorts, paginate
 from cyberrange.api.views import diagnostics_view, revision_view
 from cyberrange.domain import (
     DomainValidationError,
@@ -98,8 +99,20 @@ def create_topology(
     return run_idempotent(g.s, g.principal, request, key, body, 201, work, location=_location)
 
 
+_TOPOLOGIES = ListSpec[dict[str, Any]](
+    sorts=dict_sorts("topology_id", "name", "revisions", "latest_status", "updated_at"),
+    default_sort="topology_id",
+    search=lambda d: (d.get("topology_id"), d.get("name")),
+)
+_REVISIONS = ListSpec[m.RevisionView](
+    sorts=attr_sorts("submitted_at", "updated_at", "number", "status"),
+    default_sort="submitted_at",
+    search=lambda v: (v.id, v.comment, v.submitted_by),
+)
+
+
 @router.get("/topologies", response_model=m.ItemList, summary="The caller tenant's topologies")
-def list_topologies(g: GateDep) -> m.ItemList:
+def list_topologies(g: GateDep, query: ListQueryDep, status: str | None = None) -> m.ItemList:
     g.require(Action.TOPOLOGY_VIEW, resource_type="topology")
     lineages: dict[str, list[Any]] = {}
     for revision in g.s.revisions.list(tenant=g.principal.tenant):
@@ -119,7 +132,10 @@ def list_topologies(g: GateDep) -> m.ItemList:
                 "updated_at": latest.updated_at.isoformat(),
             }
         )
-    return m.ItemList(items=items, count=len(items))
+    if status is not None:
+        items = [i for i in items if i["latest_status"] == status]
+    page = paginate(items, query, _TOPOLOGIES)
+    return m.ItemList(items=list(page.items), **page.meta())
 
 
 def _lineage(g: Gate, raw: str) -> tuple[str, list[Any]]:
@@ -136,11 +152,16 @@ def _lineage(g: Gate, raw: str) -> tuple[str, list[Any]]:
     response_model=m.RevisionList,
     summary="Revisions of a topology, oldest first",
 )
-def list_revisions(topology_id: str, g: GateDep) -> m.RevisionList:
+def list_revisions(
+    topology_id: str, g: GateDep, query: ListQueryDep, status: str | None = None
+) -> m.RevisionList:
     tid, revisions = _lineage(g, topology_id)
     g.require(Action.TOPOLOGY_VIEW, resource_type="topology", resource_id=tid)
-    items = [revision_view(r) for r in revisions]
-    return m.RevisionList(items=items, count=len(items))
+    views = [revision_view(r) for r in revisions]
+    if status is not None:
+        views = [v for v in views if v.status == status]
+    page = paginate(views, query, _REVISIONS)
+    return m.RevisionList(items=list(page.items), **page.meta())
 
 
 @router.post(

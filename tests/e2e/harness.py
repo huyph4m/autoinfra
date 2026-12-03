@@ -24,6 +24,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from cyberrange.api import Services, Settings, create_app
+from cyberrange.api.testing import TestHeaderIdentityProvider
 from cyberrange.domain import (
     DEFAULT_EPOCH,
     FixedClock,
@@ -128,7 +129,6 @@ def esxi_inventory_file(tmp_path: Path) -> Path:
 
 def esxi_settings(tmp_path: Path) -> Settings:
     return Settings(
-        identity="test_headers",
         job_executor="inline",
         inventory_file=esxi_inventory_file(tmp_path),
         tenant_quotas={TENANT: BIG_QUOTA},
@@ -143,11 +143,15 @@ def world(tmp_path: Path, *, esxi: bool = False, **overrides: Any) -> Iterator[W
     settings = (
         esxi_settings(tmp_path)
         if esxi
-        else Settings(
-            identity="test_headers", job_executor="inline", tenant_quotas={TENANT: BIG_QUOTA}
-        )
+        else Settings(job_executor="inline", tenant_quotas={TENANT: BIG_QUOTA})
     )
-    app = create_app(settings, clock=clock, ids=SequentialIdFactory(), **overrides)
+    app = create_app(
+        settings,
+        clock=clock,
+        ids=SequentialIdFactory(),
+        identity_provider=TestHeaderIdentityProvider(),
+        **overrides,
+    )
     services: Services = app.state.services
     site = next(iter(services.sites))
     shared = tuple(services.provider.inventory())
