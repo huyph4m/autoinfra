@@ -87,6 +87,11 @@ Checks (each on a fresh subject):
 * ``health`` - ``health()`` and ``lifecycle.observe`` report health, progress and limits;
   with ``make_unhealthy`` neither ``health()`` nor ``lifecycle.observe`` reports
   ``healthy``.
+* ``probe`` - ``probe()`` returns a valid ``ProbeResult`` with a stable reason, is stable and
+  pure (no provider change, no audit event), refuses a connection of an undeclared type, and
+  with ``make_unhealthy`` is not healthy.
+* ``connection_reference`` - a context carrying a ``ConnectionRef`` is accepted; an adapter
+  whose manifest requires a connection refuses a context without one or with the wrong type.
 * ``structured_errors`` - unknown/unsupported operations, bad parameters, missing targets
   and unknown resources yield ``rejected`` receipts with contract codes, no side effects;
   every error code seen is declared.
@@ -114,6 +119,13 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from cyberrange.adapters.connection import (
+    PROBE_REASONS,
+    ConnectionRef,
+    ProbeReason,
+    ProbeResult,
+    ProbeTarget,
+)
 from cyberrange.adapters.contract import FAMILY_INTERFACES, Adapter
 from cyberrange.adapters.errors import CONTRACT_ERROR_CODES, ErrorCode
 from cyberrange.adapters.model import (
@@ -138,6 +150,7 @@ from cyberrange.adapters.operations import (
 )
 from cyberrange.adapters.store import InMemoryReceiptStore
 from cyberrange.domain import AdapterFamily, FixedClock
+from cyberrange.domain import HealthStatus as ProbeStatus
 
 Scenario = tuple[AdapterRequest, ...] | Callable[[WorkloadContext], Iterable[AdapterRequest]]
 """Requests that create resources: fixed, or built per context (e.g. per-reservation
@@ -624,6 +637,71 @@ def check_health(subject: ConformanceSubject) -> None:
         )
 
 
+def check_probe(subject: ConformanceSubject) -> None:
+    """The health probe is valid, stable, side-effect free and honest about problems."""
+    adapter, ctx = subject.adapter, subject.context
+    _run(subject, ctx)
+    before = subject.provider_state()
+    audited = len(getattr(adapter.audit, "events", ()))
+    result = adapter.probe()
+    _require(isinstance(result, ProbeResult), "probe() must return a ProbeResult")
+    _require(result.reason in PROBE_REASONS, f"probe reason {result.reason!r} is not stable")
+    _require(result.latency_ms >= 0, "probe latency is negative")
+    _require(adapter.probe().status is result.status, "probe is not stable on an unchanged backend")
+    _require(subject.provider_state() == before, "probe changed provider state (it must be pure)")
+    _require(len(getattr(adapter.audit, "events", ())) == audited, "probe emitted an audit event")
+    stranger = ProbeTarget(
+        ref=ConnectionRef(
+            connection_id="con_000001", connection_type="no_such_type", secret_version=1
+        ),
+        endpoint=None,
+    )
+    mismatch = adapter.probe(stranger)
+    _require(
+        mismatch.status is ProbeStatus.DOWN
+        and mismatch.reason == ProbeReason.CONNECTION_TYPE_MISMATCH.value,
+        "probe accepted a connection of a type the adapter does not declare",
+    )
+    if subject.make_unhealthy is not None:
+        subject.make_unhealthy()
+        sick = adapter.probe()
+        _require(
+            sick.status is not ProbeStatus.HEALTHY and sick.reason != ProbeReason.OK.value,
+            "probe still reports healthy after the backend was made unhealthy",
+        )
+
+
+def check_connection_reference(subject: ConformanceSubject) -> None:
+    """Connections reach an adapter only as references in the context."""
+    adapter, ctx = subject.adapter, subject.context
+    requirement = adapter.manifest.connection
+    kind = requirement.connection_type if requirement is not None else "simulated"
+    with_ref = ctx.evolve(
+        connections={
+            kind: ConnectionRef(connection_id="con_000001", connection_type=kind, secret_version=2)
+        }
+    )
+    receipt = adapter.execute(with_ref, _lifecycle(subject, DISCOVER, "conn-ref"))
+    _require(receipt.ok, f"a context with a connection reference was refused: {receipt.error_code}")
+    if requirement is not None and requirement.required:
+        bare = ctx.evolve(connections={})
+        refused = adapter.execute(bare, _lifecycle(subject, DISCOVER, "conn-missing"))
+        _rejected(
+            adapter, refused, [ErrorCode.CONNECTION_REF_MISSING], "a context without the connection"
+        )
+        wrong = ctx.evolve(
+            connections={
+                requirement.connection_type: ConnectionRef(
+                    connection_id="con_000001", connection_type="other_type"
+                )
+            }
+        )
+        refused = adapter.execute(wrong, _lifecycle(subject, DISCOVER, "conn-wrong"))
+        _rejected(
+            adapter, refused, [ErrorCode.CONNECTION_TYPE_MISMATCH], "a connection of another type"
+        )
+
+
 def check_structured_errors(subject: ConformanceSubject) -> None:
     adapter, ctx = subject.adapter, subject.context
     _run(subject, ctx)
@@ -814,6 +892,8 @@ CONFORMANCE_CHECKS: dict[str, Callable[[ConformanceSubject], None]] = {
     "cleanup_isolated": check_cleanup_isolated,
     "safe_stop": check_safe_stop,
     "health": check_health,
+    "probe": check_probe,
+    "connection_reference": check_connection_reference,
     "structured_errors": check_structured_errors,
     "context_refusal": check_context_refusal,
 }

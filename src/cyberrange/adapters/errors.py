@@ -30,6 +30,8 @@ class ErrorCode(StrEnum):
     CONTEXT_SITE_MISMATCH = "context_site_mismatch"
     CONTEXT_SCOPE_DENIED = "context_scope_denied"
     CREDENTIAL_REF_MISSING = "credential_ref_missing"
+    CONNECTION_REF_MISSING = "connection_ref_missing"
+    CONNECTION_TYPE_MISMATCH = "connection_type_mismatch"
     OUTSIDE_CONTEXT = "outside_context"
     RESOURCE_NOT_FOUND = "resource_not_found"
     RESOURCE_CONFLICT = "resource_conflict"

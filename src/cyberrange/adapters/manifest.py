@@ -24,6 +24,7 @@ from typing import Annotated
 from pydantic import Field, NonNegativeInt, PositiveInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
+from cyberrange.adapters.connection import ConnectionRequirement
 from cyberrange.adapters.errors import CONTRACT_ERROR_CODES
 from cyberrange.adapters.model import CodeName, LifecyclePhase, OperationName, Parameters
 from cyberrange.adapters.operations import OPERATIONS, UNIVERSAL_OPERATIONS
@@ -259,6 +260,9 @@ class CapabilityManifest(DomainModel):
     inputs: InputSchema = InputSchema()
     policy: PolicyProfile
     runtime: RuntimeProfile
+    connection: ConnectionRequirement | None = None
+    """The kind of saved connection the adapter reaches its external system through, with the
+    non-secret settings its endpoint needs (task T46); ``None``: no external connection."""
     metadata: Parameters = Field(default_factory=dict)
     approval: ManifestApproval = ManifestApproval()
     checksum: ContentHash | None = None
