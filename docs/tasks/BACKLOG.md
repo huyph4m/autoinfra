@@ -1390,7 +1390,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | merged |
 | T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | merged |
 | T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | merged |
-| T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | in_progress |
+| T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | merged |
 | T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | merged |
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | pending |
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | pending |
@@ -1611,6 +1611,8 @@ Acceptance:
 
 **From:** H-T26. **Plan:** §4.1.
 **Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`
+
+**Carried from T44 review:** accepted schema patterns with three overlapping quantifiers still cost about 1.5 s per match on a 256-character value. Add a total validation budget per scenario, or tighten `pattern_is_safe` to two quantifiers or 128 characters, and test that a scenario with many such fields validates within the budget.
 **Depends:** T44 T45
 
 Scope: `Scenario` wraps T04 revision history: title, summary, tags, owner, tenant and project, status (draft, in review, approved, archived), working draft, revisions, and a layout document (positions, sticky notes, viewport) stored outside the topology content hash. Operations: create (blank, from template, from library entry, by import), rename and retag, save draft (optimistic concurrency), validate, submit, approve (T41), diff, duplicate, transfer ownership, archive and restore, delete, export and import as one package (topology YAML, layout, metadata). Lists with search by title and tag, filters by owner and status, sorting, pagination.
