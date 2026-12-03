@@ -60,18 +60,19 @@ from cyberrange.domain import (
     PocSessionRequiredError,
     RangeState,
     StateMachine,
-    derive_key,
 )
 from cyberrange.inventory import AllocationService, ReservationService, ReservationState
 from cyberrange.workflow.engine import DEFAULT_CONTEXT_TTL, WorkflowEngine
 from cyberrange.workflow.errors import WorkflowNotFoundError, WorkflowStateError
 from cyberrange.workflow.model import (
     Checkpoint,
+    OperationRecord,
     RangeRecord,
     StepStatus,
     WorkflowRecord,
     WorkflowStatus,
 )
+from cyberrange.workflow.operations import LifecycleOperations, OperationResult
 from cyberrange.workflow.readiness import ReadinessGate, ReadinessResult
 from cyberrange.workflow.reconcile import Reconciler, ReconciliationReport
 from cyberrange.workflow.screening import screen_actor, screen_reason
@@ -225,6 +226,7 @@ class RangeLifecycleService:
         self._access = access_revoker
         self._sweepers = tuple(access_sweepers)
         self._ttl = context_ttl
+        self._operations = LifecycleOperations(self)
 
     # -- provision ------------------------------------------------------------------
 
@@ -310,51 +312,65 @@ class RangeLifecycleService:
 
     # -- reset ----------------------------------------------------------------------
 
-    def reset(self, range_id: str, *, actor: str) -> RangeRecord:
-        """Revert every workload to the reset checkpoint and re-verify readiness."""
-        actor = screen_actor(actor)
-        record = self._require_range(range_id)
-        machine = self._restore(range_id)
-        if machine.state is not RangeState.ACTIVE:
-            raise WorkflowStateError(
-                f"range {range_id} is {machine.state.value}, not active; cannot reset",
-                code="range_not_active",
-                details={"range_id": range_id, "state": machine.state.value},
-            )
-        if record.checkpoint is None:
-            raise WorkflowStateError(
-                f"range {range_id} has no reset checkpoint", code="no_checkpoint"
-            )
-        plan = self._plan_of(record)
-        adapters = self._resolve(plan)
-        compute = adapters[AdapterFamily.COMPUTE]
-        machine = self._to(
-            machine, record, RangeState.CONFIGURING, actor=actor, reason="reset to checkpoint"
+    def reset(
+        self, range_id: str, *, actor: str, idempotency_key: str | None = None
+    ) -> RangeRecord:
+        """Revert every workload to the reset checkpoint and re-verify readiness.
+
+        Runs as a durable operation (Active -> Resetting -> ReadinessVerification ->
+        Active; see :mod:`cyberrange.workflow.operations`). Returns the range record; use
+        :meth:`reset_operation` for the operation's own result."""
+        return self.reset_operation(range_id, actor=actor, idempotency_key=idempotency_key).range
+
+    # -- day-two operations (task T42; D14) ------------------------------------------
+
+    def reset_operation(
+        self, range_id: str, *, actor: str, idempotency_key: str | None = None
+    ) -> OperationResult:
+        return self._operations.reset(range_id, actor=actor, idempotency_key=idempotency_key)
+
+    def suspend(
+        self, range_id: str, *, actor: str, idempotency_key: str | None = None
+    ) -> OperationResult:
+        """Suspend the range's running workloads; reservation and addresses are kept."""
+        return self._operations.suspend(range_id, actor=actor, idempotency_key=idempotency_key)
+
+    def resume(
+        self, range_id: str, *, actor: str, idempotency_key: str | None = None
+    ) -> OperationResult:
+        """Resume a suspended range with the resources and addresses it had."""
+        return self._operations.resume(range_id, actor=actor, idempotency_key=idempotency_key)
+
+    def extend(
+        self, range_id: str, *, new_end: datetime, actor: str, idempotency_key: str | None = None
+    ) -> OperationResult:
+        """Extend the range's reservation; an Expiring range returns to Active."""
+        return self._operations.extend(
+            range_id, new_end=new_end, actor=actor, idempotency_key=idempotency_key
         )
-        context = self._context(record, compute)
-        seq = len(machine.history)
-        for workload in record.checkpoint.workloads:
-            key = derive_key("reset", record.reservation_id, str(seq), workload)
-            compute.revert(context, key, workload, snapshot=record.checkpoint.snapshot)
-        machine = self._to(
-            machine,
-            record,
-            RangeState.READINESS_VERIFICATION,
-            actor=actor,
-            reason="verifying readiness after reset",
+
+    def redeploy_node(
+        self, range_id: str, node: str, *, actor: str, idempotency_key: str | None = None
+    ) -> OperationResult:
+        """Remove and re-create exactly one node of the range."""
+        return self._operations.redeploy_node(
+            range_id, node, actor=actor, idempotency_key=idempotency_key
         )
-        readiness = self._verify_readiness(plan, record)
-        if not readiness.passed:
-            self._to(
-                machine,
-                record,
-                RangeState.INVALID,
-                actor=actor,
-                reason="readiness failed after reset",
-            )
-            return self._require_range(range_id)
-        self._to(machine, record, RangeState.ACTIVE, actor=actor, reason="ready after reset")
-        return self._require_range(range_id)
+
+    def resume_operation(self, operation_id: str) -> OperationResult:
+        """Drive an unfinished operation on (crash recovery)."""
+        return self._operations.resume_operation(operation_id)
+
+    def recover_operations(self) -> tuple[OperationResult, ...]:
+        """Drive every unfinished operation to a terminal state."""
+        return self._operations.recover()
+
+    def tick_operation(self, operation_id: str) -> OperationRecord:
+        """Advance one operation by one unit (used by recovery and tests)."""
+        return self._operations.tick(operation_id)
+
+    def operations(self, range_id: str) -> tuple[OperationRecord, ...]:
+        return self._operations.operations(range_id)
 
     # -- expiry ---------------------------------------------------------------------
 
@@ -370,6 +386,7 @@ class RangeLifecycleService:
         actor = screen_actor(actor)
         reason = screen_reason(reason)
         self.sweep_access(actor=actor)
+        self.mark_expiring(actor=actor)
         # One clock read decides who is due, and exactly that set is handed on: access is
         # revoked for the due ranges and only those reservations (plus due ones that have no
         # range, so no access) are expired. A reservation that crosses its expiry after this
@@ -396,10 +413,7 @@ class RangeLifecycleService:
             machine = self._restore(record.id)
             if machine.state in RANGE_LIFECYCLE.terminal:
                 continue
-            if machine.state is RangeState.ACTIVE:
-                machine = self._to(
-                    machine, record, RangeState.EXPIRING, actor=actor, reason="window ended"
-                )
+            machine = self._begin_expiry(machine, record, actor=actor)
             results.append(
                 self._teardown(
                     record,
@@ -410,6 +424,66 @@ class RangeLifecycleService:
                 )
             )
         return tuple(results)
+
+    def mark_expiring(self, *, actor: str = "system") -> tuple[str, ...]:
+        """Move every Active range whose window has ended but whose grace period has not
+        (its reservation is still held) to Expiring, where an extension can still rescue it
+        (D14). Returns the range IDs moved. Nothing is removed."""
+        actor = screen_actor(actor)
+        now = self._clock.now()
+        moved: list[str] = []
+        for record in self._store.list_ranges():
+            machine = self._restore(record.id)
+            if machine.state is not RangeState.ACTIVE:
+                continue
+            reservation = self._reservations.get(record.reservation_id)
+            if reservation.state is not ReservationState.HELD:
+                continue
+            if reservation.reservation.window.end <= now:
+                self._to(machine, record, RangeState.EXPIRING, actor=actor, reason="window ended")
+                moved.append(record.id)
+        return tuple(moved)
+
+    def _begin_expiry(
+        self, machine: StateMachine[RangeState], record: RangeRecord, *, actor: str
+    ) -> StateMachine[RangeState]:
+        """Active (or Suspended, via Active) -> Expiring; any other state is left alone."""
+        if machine.state is RangeState.SUSPENDED:
+            machine = self._to(
+                machine,
+                record,
+                RangeState.ACTIVE,
+                actor=actor,
+                reason="window ended while suspended",
+            )
+        if machine.state is RangeState.ACTIVE:
+            machine = self._to(
+                machine, record, RangeState.EXPIRING, actor=actor, reason="window ended"
+            )
+        return machine
+
+    def _enter_teardown(
+        self,
+        machine: StateMachine[RangeState],
+        record: RangeRecord,
+        *,
+        actor: str,
+        reason: str,
+    ) -> StateMachine[RangeState]:
+        """Move to Teardown by a legal path: a Suspended range leaves suspension first, and
+        a range caught mid-operation (Resetting, ReadinessVerification) is marked Invalid,
+        the halted state whose recovery is teardown."""
+        if machine.state is RangeState.TEARDOWN:
+            return machine
+        if machine.state is RangeState.SUSPENDED:
+            machine = self._to(
+                machine, record, RangeState.ACTIVE, actor=actor, reason="leaving suspension"
+            )
+        if not machine.can_transition(RangeState.TEARDOWN):
+            machine = self._to(
+                machine, record, RangeState.INVALID, actor=actor, reason="interrupted by teardown"
+            )
+        return self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
 
     def sweep_access(self, *, actor: str = "system") -> AccessSweepResult:
         """Expire grants and tunnels past their own expiry (T08 ``sweep_expired``).
@@ -451,12 +525,8 @@ class RangeLifecycleService:
                 continue
             if record.reservation_id not in due:
                 continue
-            if machine.state is RangeState.ACTIVE:
-                machine = self._to(
-                    machine, record, RangeState.EXPIRING, actor=actor, reason="window ended"
-                )
-            if machine.state is not RangeState.TEARDOWN:
-                machine = self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
+            machine = self._begin_expiry(machine, record, actor=actor)
+            machine = self._enter_teardown(machine, record, actor=actor, reason=reason)
             try:
                 self._revoke_access(record, actor=actor)
             except Exception as exc:
@@ -496,8 +566,7 @@ class RangeLifecycleService:
         if machine.state in RANGE_LIFECYCLE.terminal:
             # Already torn down: an idempotent no-op returning the existing outcome.
             return self._existing_teardown_result(record)
-        if machine.state is not RangeState.TEARDOWN:
-            machine = self._to(machine, record, RangeState.TEARDOWN, actor=actor, reason=reason)
+        machine = self._enter_teardown(machine, record, actor=actor, reason=reason)
 
         # Revoke access before anything is removed (plan §4.3 step 6; safety invariant 7).
         # If revocation raises, nothing below runs: no workload or network is removed, the
@@ -808,6 +877,12 @@ class RangeLifecycleService:
             if workflow.reservation_id != record.reservation_id:
                 continue
             for step in self._store.steps(workflow.id):
+                for rid in step.created:
+                    created.setdefault(rid, None)
+                released.update(step.released)
+        # Lifecycle operations (redeploy) create and release resources too (T42).
+        for op in self._store.list_operations(range_id=record.id):
+            for step in self._store.steps(op.id):
                 for rid in step.created:
                     created.setdefault(rid, None)
                 released.update(step.released)

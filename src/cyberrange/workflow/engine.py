@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from cyberrange.adapters import (
     Adapter,
@@ -68,6 +68,27 @@ from cyberrange.workflow.model import (
 )
 from cyberrange.workflow.screening import screen_actor
 from cyberrange.workflow.store import WorkflowStore
+
+
+class StepOwner(Protocol):
+    """What :meth:`WorkflowEngine.execute_step` needs of the thing a step belongs to: a
+    :class:`WorkflowRecord` or an :class:`~cyberrange.workflow.OperationRecord` (T42)."""
+
+    @property
+    def id(self) -> str: ...
+    @property
+    def site(self) -> str: ...
+    @property
+    def tenant(self) -> str: ...
+    @property
+    def actor(self) -> str: ...
+    @property
+    def reservation_id(self) -> str: ...
+    @property
+    def correlation_id(self) -> str: ...
+    @property
+    def range_id(self) -> str | None: ...
+
 
 DEFAULT_CONTEXT_TTL = timedelta(hours=1)
 """How long each adapter call's workload context is valid (<= the contract's 24h cap)."""
@@ -238,7 +259,7 @@ class WorkflowEngine:
                 continue
             if record.status.failed:
                 return self._on_failure(workflow, step, record, adapters)
-            record, _ = self._execute(
+            record, _ = self.execute_step(
                 workflow, adapters[step.adapter.family], step.request, step.id
             )
             if record.status is StepStatus.SUCCEEDED:
@@ -349,7 +370,7 @@ class WorkflowEngine:
             parameters=parameters,
             timeout_seconds=step.request.timeout_seconds,
         )
-        self._execute(
+        self.execute_step(
             workflow,
             adapter,
             request,
@@ -361,9 +382,9 @@ class WorkflowEngine:
 
     # -- one adapter call with retries ----------------------------------------------
 
-    def _execute(
+    def execute_step(
         self,
-        workflow: WorkflowRecord,
+        workflow: StepOwner,
         adapter: Adapter,
         request: AdapterRequest,
         step_id: str,
@@ -479,7 +500,7 @@ class WorkflowEngine:
             for pin in plan.adapters
         }
 
-    def _context(self, workflow: WorkflowRecord, adapter: Adapter) -> WorkloadContext:
+    def _context(self, workflow: StepOwner, adapter: Adapter) -> WorkloadContext:
         now = self._clock.now()
         refs = sorted(adapter.manifest.policy.secret_references)
         credentials = {ref: f"secret://{workflow.site}/workflow/{ref}" for ref in refs}
@@ -540,4 +561,4 @@ def _merge(existing: tuple[str, ...], more: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*existing, *more)))
 
 
-__all__ = ["DEFAULT_CONTEXT_TTL", "WorkflowEngine"]
+__all__ = ["DEFAULT_CONTEXT_TTL", "StepOwner", "WorkflowEngine"]

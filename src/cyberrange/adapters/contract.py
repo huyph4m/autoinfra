@@ -895,6 +895,16 @@ class ComputeAdapter(Adapter):
     def power_off(self, context: WorkloadContext, key: str, target: str) -> ExecutionReceipt:
         return self.call(context, "compute.workload.power_off", key, target=target)
 
+    def suspend(self, context: WorkloadContext, key: str, target: str) -> ExecutionReceipt:
+        """Suspend a running workload, keeping its resources and addresses (an optional
+        operation: an adapter whose manifest does not list it refuses with
+        ``unsupported_operation``)."""
+        return self.call(context, "compute.workload.suspend", key, target=target)
+
+    def resume(self, context: WorkloadContext, key: str, target: str) -> ExecutionReceipt:
+        """Resume a suspended workload (optional, like :meth:`suspend`)."""
+        return self.call(context, "compute.workload.resume", key, target=target)
+
     def delete(self, context: WorkloadContext, key: str, target: str) -> ExecutionReceipt:
         return self.call(context, "compute.workload.delete", key, target=target)
 

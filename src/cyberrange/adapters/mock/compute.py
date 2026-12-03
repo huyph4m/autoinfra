@@ -139,7 +139,35 @@ class MockComputeAdapter(MockAdapter, ComputeAdapter):
         )
 
     def do_compute_workload_suspend(self, call: Call) -> None:
+        """Only a running workload suspends; an already suspended one is left as it is. The
+        workload keeps its resource, bindings and addresses (nothing is released)."""
+        workload = self._ready(call)
+        if workload.attributes.get("power") == "suspended":
+            call.outputs["already_suspended"] = True
+            return
+        if not workload.running:
+            raise AdapterRejectedError(
+                "only a running workload can be suspended",
+                code=ErrorCode.RESOURCE_NOT_READY,
+                details={"resource_id": workload.id, "power": workload.attributes.get("power")},
+            )
         self._power(call, "suspended", False)
+
+    def do_compute_workload_resume(self, call: Call) -> None:
+        """A suspended workload runs again; a running one is left as it is; anything else
+        (powered off) is refused rather than silently started."""
+        workload = self._ready(call)
+        power = workload.attributes.get("power")
+        if power == "suspended":
+            self._power(call, "on", True)
+        elif workload.running:
+            call.outputs["already_running"] = True
+        else:
+            raise AdapterRejectedError(
+                "only a suspended workload can be resumed",
+                code=ErrorCode.RESOURCE_NOT_READY,
+                details={"resource_id": workload.id, "power": power},
+            )
 
     def do_compute_workload_power_off(self, call: Call) -> None:
         """Absent-tolerant and idempotent, like ``delete``: a workload that was never

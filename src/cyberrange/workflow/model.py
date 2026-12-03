@@ -22,15 +22,16 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import NonNegativeInt, PositiveInt
+from pydantic import Field, NonNegativeInt, PositiveInt
 
-from cyberrange.adapters import Effect
+from cyberrange.adapters import AdapterRequest, Effect
 from cyberrange.domain import (
     AdapterFamily,
     ContentHash,
     CorrelationId,
     DomainModel,
     EntityId,
+    FrozenMap,
     IdempotencyKey,
     Name,
     RangeId,
@@ -202,5 +203,70 @@ class RangeRecord(DomainModel):
     provision_workflow_id: WorkflowId | None = None  # type: ignore[valid-type]
     teardown_workflow_id: WorkflowId | None = None  # type: ignore[valid-type]
     checkpoint: Checkpoint | None = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class OperationKind(StrEnum):
+    """The day-two operations on a live range (decision D14)."""
+
+    SUSPEND = "suspend"
+    RESUME = "resume"
+    EXTEND = "extend"
+    RESET = "reset"
+    REDEPLOY = "redeploy"
+
+    @property
+    def uses_adapter_steps(self) -> bool:
+        """Extension is a reservation change; every other operation calls adapters."""
+        return self is not OperationKind.EXTEND
+
+
+class OperationStep(DomainModel):
+    """One adapter call of an operation, fixed when the operation is created.
+
+    The operation record carries the exact request of every step (the same shape a compiled
+    plan step has), so a resumed operation re-issues the identical call with the identical
+    idempotency key without needing the live provider or the caller."""
+
+    step_id: EntityId
+    stage: Name
+    family: AdapterFamily
+    request: AdapterRequest
+    effect: Effect
+    compensation: Name | None = None
+    retry_max_attempts: PositiveInt = 1
+    retry_backoff_seconds: NonNegativeInt = 0
+
+
+class OperationRecord(DomainModel):
+    """Durable state of one lifecycle operation (an instance of the provision workflow's
+    failure model: steps, retries, compensation, operator actions).
+
+    ``(range_id, idempotency_key)`` is unique: a repeated request with the same key returns
+    this record and never repeats a side effect (safety invariant 4). ``request_hash``
+    fingerprints what was asked, so the same key with different parameters conflicts.
+    Per-step state lives in :class:`StepRecord` rows keyed by this record's ``id``.
+    """
+
+    id: WorkflowId  # type: ignore[valid-type]
+    kind: OperationKind
+    range_id: RangeId
+    reservation_id: ReservationId
+    correlation_id: CorrelationId
+    tenant: Name
+    site: Name
+    actor: Name
+    idempotency_key: IdempotencyKey
+    request_hash: ContentHash
+    parameters: FrozenMap[Name, Text] = Field(default_factory=dict)
+    steps: tuple[OperationStep, ...] = ()
+    status: WorkflowStatus = WorkflowStatus.RUNNING
+    failed_step_id: EntityId | None = None
+    operator_actions: tuple[OperatorAction, ...] = ()
+    residual_resource_ids: tuple[Text, ...] = ()
+    error_code: Name | None = None
+    error_message: Text | None = None
+    error_details: FrozenMap[Name, Text] = Field(default_factory=dict)
     created_at: UtcDatetime
     updated_at: UtcDatetime
