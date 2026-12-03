@@ -67,7 +67,6 @@ def esxi_inventory_file(tmp_path: Path, *, mixed: bool = False) -> Path:
 
 def esxi_settings(tmp_path: Path, **extra: Any) -> Settings:
     return Settings(
-        identity="test_headers",
         job_executor="inline",
         inventory_file=esxi_inventory_file(tmp_path, mixed=extra.pop("mixed", False)),
         tenant_quotas={TENANT: BIG_QUOTA, OTHER_TENANT: BIG_QUOTA},

@@ -39,6 +39,7 @@ from cyberrange.api.context import (
     not_found,
     run_idempotent,
 )
+from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, paginate
 from cyberrange.api.routes.evidence import load_package
 from cyberrange.api.routes.ranges import (
     job_location,
@@ -316,14 +317,36 @@ def create_charter(
     )
 
 
+_CHARTERS = ListSpec[p.CharterView](
+    sorts=attr_sorts("created_at", "title", "control_class", "safety_mode"),
+    default_sort="created_at",
+    search=lambda v: (v.id, v.title, v.created_by),
+)
+_MEMBERS = ListSpec[Any](
+    sorts=attr_sorts("recorded_at", "principal"),
+    default_sort="recorded_at",
+    search=lambda v: (v.id, v.principal),
+)
+_VENDOR_GRANTS = ListSpec[Any](
+    sorts=attr_sorts("expires_at", "status", "principal"),
+    default_sort="principal",
+    search=lambda v: (v.id, v.principal),
+)
+
+
 @router.get("/charters", response_model=p.CharterList)
-def list_charters(g: GateDep) -> p.CharterList:
+def list_charters(
+    g: GateDep, query: ListQueryDep, control_class: str | None = None
+) -> p.CharterList:
     items = [
         _charter_view(g, record)
         for record in g.s.charters.charters(g.principal.tenant)
         if _can_view_charter(g, record)
     ]
-    return p.CharterList(items=items, count=len(items))
+    if control_class is not None:
+        items = [i for i in items if i.control_class == control_class]
+    page = paginate(items, query, _CHARTERS)
+    return p.CharterList(items=list(page.items), **page.meta())
 
 
 @router.get("/charters/{charter_id}", response_model=p.CharterView)
@@ -791,9 +814,8 @@ class VendorMemberView(m.View):
     revoked_at: datetime | None
 
 
-class VendorMemberList(m.View):
+class VendorMemberList(m.ListView):
     items: list[VendorMemberView]
-    count: int
 
 
 def _with_vendor_members(g: Gate, record: ReservationRecord) -> ReservationRecord:
@@ -854,13 +876,14 @@ def record_vendor_member(
     response_model=VendorMemberList,
     summary="The vendor members recorded on the POC reservation",
 )
-def list_vendor_members(reservation_id: str, g: GateDep) -> VendorMemberList:
+def list_vendor_members(reservation_id: str, g: GateDep, query: ListQueryDep) -> VendorMemberList:
     ctx = _view_session(g, reservation_id)
     items = [
         _member_view(member)
         for member in g.s.poc_vendor.members_for(ctx.reservation.id, tenant=g.principal.tenant)
     ]
-    return VendorMemberList(items=items, count=len(items))
+    page = paginate(items, query, _MEMBERS)
+    return VendorMemberList(items=list(page.items), **page.meta())
 
 
 @router.get(
@@ -868,13 +891,18 @@ def list_vendor_members(reservation_id: str, g: GateDep) -> VendorMemberList:
     response_model=p.VendorGrantList,
     summary="The vendor access grants of the reservation",
 )
-def list_vendor_access(reservation_id: str, g: GateDep) -> p.VendorGrantList:
+def list_vendor_access(
+    reservation_id: str, g: GateDep, query: ListQueryDep, status: str | None = None
+) -> p.VendorGrantList:
     ctx = _view_session(g, reservation_id)
     items = [
         _grant_view(grant)
         for grant in g.s.poc_vendor.grants_for(ctx.reservation.id, tenant=g.principal.tenant)
     ]
-    return p.VendorGrantList(items=items, count=len(items))
+    if status is not None:
+        items = [i for i in items if i.status == status]
+    page = paginate(items, query, _VENDOR_GRANTS)
+    return p.VendorGrantList(items=list(page.items), **page.meta())
 
 
 @router.post(

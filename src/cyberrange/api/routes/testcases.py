@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import GateDep, IdempotencyKeyDep, not_found, run_idempotent
+from cyberrange.api.pagination import ListQueryDep, ListSpec, dict_sorts, paginate
 from cyberrange.domain import ConflictError, NotFoundError
 from cyberrange.inventory import ReservationState
 from cyberrange.policy import Action
@@ -23,6 +24,13 @@ from cyberrange.testcases import ResolutionStatus
 from cyberrange.testcases import ResolveRequest as ResolverRequest
 
 router = APIRouter(prefix="/testcases", tags=["test cases"])
+
+
+_SPEC = ListSpec[dict[str, Any]](
+    sorts=dict_sorts("id", "title", "scenario_family", "control_class", "safety_class"),
+    default_sort="id",
+    search=lambda d: (d.get("id"), d.get("title"), d.get("objective"), *d.get("tags", ())),
+)
 
 
 def _summary(revision: Any) -> dict[str, Any]:
@@ -43,10 +51,20 @@ def _summary(revision: Any) -> dict[str, Any]:
 
 
 @router.get("", response_model=m.ItemList, summary="Latest revision of every test case")
-def list_test_cases(g: GateDep) -> m.ItemList:
+def list_test_cases(
+    g: GateDep,
+    query: ListQueryDep,
+    control_class: str | None = None,
+    safety_class: str | None = None,
+) -> m.ItemList:
     g.require(Action.TESTCASE_VIEW, resource_type="testcase")
     items = [_summary(r) for r in g.s.test_cases.latest()]
-    return m.ItemList(items=items, count=len(items))
+    if control_class is not None:
+        items = [i for i in items if i["control_class"] == control_class]
+    if safety_class is not None:
+        items = [i for i in items if i["safety_class"] == safety_class]
+    page = paginate(items, query, _SPEC)
+    return m.ItemList(items=list(page.items), **page.meta())
 
 
 @router.get("/{test_case_id}", response_model=dict[str, Any])

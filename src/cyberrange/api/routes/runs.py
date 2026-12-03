@@ -34,6 +34,8 @@ from cyberrange.api.context import (
     not_found,
     run_idempotent,
 )
+from cyberrange.api.errors import ServiceUnavailableError
+from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, paginate
 from cyberrange.api.routes.ranges import job_location, job_view
 from cyberrange.api.views import run_view
 from cyberrange.domain import (
@@ -51,12 +53,14 @@ from cyberrange.domain import (
     SafetyClass,
     derive_key,
 )
-from cyberrange.evidence import PackageVerificationError
+from cyberrange.evidence import EvidenceStoreUnavailableError, PackageVerificationError
 from cyberrange.inventory import ReservationState
 from cyberrange.policy import Action
 from cyberrange.runs import RunNotApprovedError, RunRecord, RunRequest
 from cyberrange.testcases import StimulusPlan
 from cyberrange.topology import TopologyRevision
+
+EVIDENCE_RETRY_AFTER_SECONDS = 30
 
 router = APIRouter(tags=["runs"])
 
@@ -173,8 +177,15 @@ def create_run(body: m.RunCreateRequest, request: Request, g: GateDep, key: Idem
     return run_idempotent(g.s, g.principal, request, key, body, 201, work, location=_location)
 
 
+_RUNS = ListSpec[m.RunView](
+    sorts=attr_sorts("created_at", "updated_at", "state", "safety_class"),
+    default_sort="created_at",
+    search=lambda v: (v.id, v.requested_by, v.reservation_id),
+)
+
+
 @router.get("/runs", response_model=m.RunList)
-def list_runs(g: GateDep) -> m.RunList:
+def list_runs(g: GateDep, query: ListQueryDep, state: str | None = None) -> m.RunList:
     items = []
     for record in g.s.controller.list_runs(g.principal.tenant):
         reservation = lookups.reservation_of(g, record.reservation_id)
@@ -185,7 +196,10 @@ def list_runs(g: GateDep) -> m.RunList:
             reservation=reservation,
         ):
             items.append(render_run(g, record))
-    return m.RunList(items=items, count=len(items))
+    if state is not None:
+        items = [i for i in items if i.state.value == state]
+    page = paginate(items, query, _RUNS)
+    return m.RunList(items=list(page.items), **page.meta())
 
 
 @router.get("/runs/{run_id}", response_model=m.RunView)
@@ -359,7 +373,9 @@ def recover_evidence(
     (``evidence_package_unavailable``), a package that fails verification
     (``evidence_integrity_failed``), a package that is not the one the run recorded
     (``recovery_package_mismatch``) and a store that holds different bytes
-    (``recovery_conflict``).
+    (``recovery_conflict``); a package that names no reservation is 409
+    ``recovery_unbound``; a store that is down is 503 ``evidence_store_unavailable`` with
+    ``Retry-After`` (audited, nothing written, recoverable once the store is back).
 
     One failed call writes two audit events: this route's ``evidence.recover.request`` and
     the ``evidence.package.recover`` event from ``evidence/recovery.py`` (which the controller
@@ -395,6 +411,16 @@ def recover_evidence(
                 "the evidence package failed verification; nothing was recovered",
                 code="evidence_integrity_failed",
                 details={"problems": problems},
+            ) from exc
+        except (OSError, EvidenceStoreUnavailableError) as exc:
+            # The store is down: nothing was written (recovery plans before it writes and
+            # the controller keeps the package untouched). Audited, then 503 so the caller
+            # retries once the store is back.
+            audit(AuditOutcome.FAILURE, {"result": "evidence_store_unavailable"})
+            raise ServiceUnavailableError(
+                "the evidence store is unavailable; retry once it is back",
+                code="evidence_store_unavailable",
+                retry_after_seconds=EVIDENCE_RETRY_AFTER_SECONDS,
             ) from exc
         except (NotFoundError, DomainValidationError) as exc:
             if exc.code != "package_not_found":

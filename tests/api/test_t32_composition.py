@@ -141,7 +141,6 @@ def _two_esxi_sites(tmp_path: Path) -> Settings:
     path = tmp_path / "two.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     return Settings(
-        identity="test_headers",
         job_executor="inline",
         inventory_file=path,
         tenant_quotas={TENANT: BIG_QUOTA, OTHER_TENANT: BIG_QUOTA},
