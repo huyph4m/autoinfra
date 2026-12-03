@@ -33,6 +33,7 @@ from cyberrange.policy.authorization import (
     evaluate_authorization,
 )
 from cyberrange.policy.bundle import PolicyBundle, load_default_bundle
+from cyberrange.policy.catalog import NoCustomRoles, RoleResolver
 from cyberrange.policy.decision import DecisionKind, Effect, PolicyDecision, make_decision
 from cyberrange.policy.egress import (
     EgressContext,
@@ -40,6 +41,7 @@ from cyberrange.policy.egress import (
     evaluate_egress,
     evaluate_egress_rules,
 )
+from cyberrange.policy.launch import evaluate_launch
 from cyberrange.policy.quotas import (
     BundleApprovalGate,
     BundleQuotaLimits,
@@ -52,14 +54,15 @@ from cyberrange.policy.safety import SafetyContext, evaluate_safety
 class PolicyEngine:
     """Evaluates authorization, safety, approvals, egress and quotas against one bundle."""
 
-    def __init__(self, bundle: PolicyBundle) -> None:
+    def __init__(self, bundle: PolicyBundle, roles: RoleResolver | None = None) -> None:
         self._bundle = bundle
         self._ref = bundle.ref
+        self._roles: RoleResolver = roles or NoCustomRoles()
 
     @classmethod
-    def default(cls) -> PolicyEngine:
+    def default(cls, roles: RoleResolver | None = None) -> PolicyEngine:
         """An engine over the default bundle shipped with the package."""
-        return cls(load_default_bundle())
+        return cls(load_default_bundle(), roles)
 
     @property
     def bundle(self) -> PolicyBundle:
@@ -99,7 +102,7 @@ class PolicyEngine:
                 ),
             )
         request = AuthorizationRequest(principal=principal, action=known, resource=resource, at=at)
-        return evaluate_authorization(self._bundle, self._ref, request)
+        return evaluate_authorization(self._bundle, self._ref, request, self._roles)
 
     def require(
         self,
@@ -126,6 +129,32 @@ class PolicyEngine:
         at: datetime,
     ) -> PolicyDecision:
         return evaluate_safety(self._bundle, self._ref, context, approvals, at=at)
+
+    def evaluate_launch(
+        self,
+        principal: Principal,
+        context: SafetyContext,
+        requested: QuotaRequest,
+        approvals: Sequence[Approval] = (),
+        *,
+        project: str | None = None,
+        tenant_in_use: QuotaRequest | None = None,
+        project_in_use: QuotaRequest | None = None,
+        at: datetime,
+    ) -> PolicyDecision:
+        """Approve a launch by rule (lowest class within quota) or require the §11 approvers."""
+        return evaluate_launch(
+            self._bundle,
+            self._ref,
+            principal,
+            context,
+            requested,
+            approvals,
+            project=project,
+            tenant_in_use=tenant_in_use,
+            project_in_use=project_in_use,
+            at=at,
+        )
 
     def evaluate_approval_request(
         self,
