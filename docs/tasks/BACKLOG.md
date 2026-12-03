@@ -1391,10 +1391,10 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | merged |
 | T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | merged |
 | T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | in_progress |
-| T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | in_progress |
+| T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | merged |
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | pending |
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | pending |
-| T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | pending |
+| T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | in_progress |
 | T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | pending |
 | T50 | Integration health | H-T31 | M2 | T46 | TR-10 | pending |
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | pending |
@@ -1820,7 +1820,7 @@ Acceptance:
 ## T58 — Packaging, deployment and operations
 
 **From:** H-T40. **Plan:** §12.
-**Owns:** `deploy/`, `docs/operations/`, `tests/deploy/`
+**Owns:** `deploy/`, `docs/operations/`, `tests/deploy/`; widened by the orchestrator: `README.md` identity and quick-start sections and the `serve` note in `src/cyberrange/cli.py` (stale since T45: `CYBERRANGE_IDENTITY=test_headers` is retired; describe session sign-in and the bootstrap admin)
 **Depends:** T45 T49
 
 Acceptance:
