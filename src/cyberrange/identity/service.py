@@ -5,8 +5,13 @@ bootstrap) and ``scope`` (a tenant name, or ``None`` for platform-wide). Platfor
 scope and every escalation (granting or removing platform-administrator status, changing
 tenant membership) require the actor to be an active platform administrator; a tenant scope
 requires the actor to be an active member of that tenant or a platform administrator.
-Users outside the scope are indistinguishable from users that do not exist. T45 adds the
-route-level permission checks on top of these invariants.
+A tenant-scoped caller can never act on a platform administrator or on a user who also
+belongs to another tenant (that needs a platform administrator). Events for platform-level
+changes (tenant membership, platform-admin status) carry ``tenant=None``. ``invite``
+reports ``login_unavailable`` when a login exists anywhere, so a caller allowed to invite can
+probe login names (sign-in itself reveals nothing); T45 should gate invitations on a
+tenant-admin permission. Users outside the scope are indistinguishable from users that do
+not exist. T45 adds the route-level permission checks on top of these invariants.
 """
 
 from __future__ import annotations
@@ -144,7 +149,11 @@ class IdentityService:
         if session is None or session.revoked_at is not None:
             raise _invalid_session()
         idle = timedelta(seconds=self._cfg.session_idle_seconds)
-        if now >= session.absolute_expires_at or now - session.last_active_at >= idle:
+        interval = timedelta(seconds=self._cfg.activity_interval_seconds)
+        # last_active_at lags real use by < one interval (throttled writes), so the idle
+        # limit is widened by one interval: a session never expires before ``idle`` of true
+        # inactivity, and always by ``idle + interval``.
+        if now >= session.absolute_expires_at or now - session.last_active_at >= idle + interval:
             raise _invalid_session()
         try:
             user = self._users.get_user(session.user_id)
@@ -152,10 +161,10 @@ class IdentityService:
             raise _invalid_session() from None
         if user.status is not UserStatus.ACTIVE:
             raise _invalid_session()
-        interval = timedelta(seconds=self._cfg.activity_interval_seconds)
         if now - session.last_active_at >= interval:
+            # Targeted write: a concurrent revoke is never undone.
+            self._sessions.touch(session.id, now)
             session = session.evolve(last_active_at=now)
-            self._sessions.update_session(session)
         if user.last_activity_at is None or now - user.last_activity_at >= interval:
             with self._lock:
                 user = self._users.get_user(user.id).evolve(last_activity_at=now)
@@ -175,18 +184,18 @@ class IdentityService:
             session = self._sessions.get_session(session_id)
         except NotFoundError:
             raise NotFoundError("session not found") from None
-        self._scoped_user(scope, session.user_id)  # hides sessions outside the scope
+        self._controlled_user(actor, scope, session.user_id)  # hides/guards outside the scope
         if self._sessions.revoke(session_id, self._clock.now()):
             self._emit(actor, "identity.session_revoke", "session", session_id, scope)
 
     def revoke_user_sessions(self, *, actor: str, scope: str | None, user_id: str) -> int:
         self._authorize(actor, scope)
-        user = self._scoped_user(scope, user_id)
+        user = self._controlled_user(actor, scope, user_id)
         return self._revoke_all(actor, user, scope)
 
     def list_sessions(self, *, actor: str, scope: str | None, user_id: str) -> tuple[Session, ...]:
         self._authorize(actor, scope)
-        self._scoped_user(scope, user_id)
+        self._controlled_user(actor, scope, user_id)
         return self._sessions.list_for_user(user_id)
 
     # ------------------------------------------------------------- administration
@@ -253,7 +262,7 @@ class IdentityService:
     ) -> User:
         self._authorize(actor, scope)
         with self._lock:
-            user = self._scoped_user(scope, user_id)
+            user = self._controlled_user(actor, scope, user_id)
             changes: dict[str, str | None] = {}
             if display_name is not None:
                 changes["display_name"] = display_name
@@ -272,7 +281,7 @@ class IdentityService:
         return updated
 
     def set_tenants(self, *, actor: str, user_id: str, tenants: tuple[str, ...]) -> User:
-        """Change tenant membership (platform administrators only)."""
+        """Change tenant membership (platform administrators only; audited at platform scope)."""
         self._require_platform_admin(actor)
         with self._lock:
             user = self._users.get_user(user_id)
@@ -283,7 +292,7 @@ class IdentityService:
             "identity.user_update",
             "user",
             user_id,
-            updated.tenants[0],
+            None,
             {"fields": ["tenants"]},
         )
         return updated
@@ -301,7 +310,7 @@ class IdentityService:
             "identity.user_update",
             "user",
             user_id,
-            updated.tenants[0],
+            None,
             {"fields": ["platform_admin"], "platform_admin": value},
         )
         return updated
@@ -309,7 +318,7 @@ class IdentityService:
     def disable_user(self, *, actor: str, scope: str | None, user_id: str) -> User:
         self._authorize(actor, scope)
         with self._lock:
-            user = self._scoped_user(scope, user_id)
+            user = self._controlled_user(actor, scope, user_id)
             if user.status is UserStatus.DISABLED:
                 return user
             self._refuse_last_admin(user)
@@ -329,7 +338,7 @@ class IdentityService:
     def enable_user(self, *, actor: str, scope: str | None, user_id: str) -> User:
         self._authorize(actor, scope)
         with self._lock:
-            user = self._scoped_user(scope, user_id)
+            user = self._controlled_user(actor, scope, user_id)
             if user.status is not UserStatus.DISABLED:
                 return user
             status = UserStatus.ACTIVE if self._local.has_password(user.id) else UserStatus.INVITED
@@ -343,7 +352,7 @@ class IdentityService:
         """Issue a reset token (or a fresh invitation for a user who never accepted one)."""
         self._authorize(actor, scope)
         with self._lock:
-            user = self._scoped_user(scope, user_id)
+            user = self._controlled_user(actor, scope, user_id)
             if user.status is UserStatus.DISABLED:
                 raise ConflictError("user is disabled", code="user_disabled")
             purpose = (
@@ -413,10 +422,11 @@ class IdentityService:
     def change_password(self, *, user_id: str, current: str, new: str) -> None:
         with self._lock:
             user = self._users.get_user(user_id)
-            if user.status is not UserStatus.ACTIVE or not self._local.verify_current(
-                user, current
-            ):
+            if user.status is not UserStatus.ACTIVE:
                 raise invalid_credentials()
+            # Same failure counting and lockout as sign-in, so a stolen session token is
+            # not an unthrottled password-guessing oracle.
+            self._local.authenticate({"login": user.login, "password": current})
             self._local.set_password(user, new)
             self._revoke_all(user.id, user, None)
         self._emit(user.id, "identity.password_change", "user", user.id, user.tenants[0])
@@ -560,6 +570,17 @@ class IdentityService:
             user.platform_admin or user.in_tenant(scope)
         ):
             raise PolicyDeniedError("not permitted", code="scope_denied")
+
+    def _controlled_user(self, actor: str, scope: str | None, user_id: str) -> User:
+        """Scoped lookup for operations that act on the user; refuses takeover.
+
+        A tenant-scoped caller may not act on a platform administrator, nor on a user who
+        also belongs to a tenant outside the scope; those need a platform administrator.
+        """
+        user = self._scoped_user(scope, user_id)
+        if scope is not None and (user.platform_admin or set(user.tenants) != {scope}):
+            self._require_platform_admin(actor)
+        return user
 
     def _scoped_user(self, scope: str | None, user_id: str) -> User:
         try:

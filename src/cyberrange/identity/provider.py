@@ -89,12 +89,6 @@ class LocalIdentityProvider:
             if cred is not None and (cred.failed_attempts or cred.locked_until):
                 self._users.set_credential(cred.evolve(failed_attempts=0, locked_until=None))
 
-    def verify_current(self, user: User, password: str) -> bool:
-        cred = self._users.get_credential(user.id)
-        return (
-            verify_password(password, cred.password if cred else self._dummy) and cred is not None
-        )
-
     def authenticate(self, presented: Mapping[str, str]) -> User:
         login_raw = presented.get("login", "")
         password = presented.get("password", "")

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from cyberrange.domain import ConflictError, NotFoundError
+from cyberrange.domain import ConflictError, NotFoundError, utc_iso
 from cyberrange.identity.models import Credential, Session, TokenRecord, User
 
 
@@ -49,6 +49,10 @@ class SessionStore(Protocol):
     def find_by_hash(self, token_hash: str) -> Session | None: ...
     def get_session(self, session_id: str) -> Session: ...
     def update_session(self, session: Session) -> None: ...
+    def touch(self, session_id: str, at: datetime) -> None:
+        """Set only ``last_active_at``, and only if the session is not revoked."""
+        ...
+
     def revoke(self, session_id: str, at: datetime) -> bool:
         """True if the session was live and is now revoked."""
         ...
@@ -152,6 +156,12 @@ class InMemorySessionStore:
             if session.id not in self._sessions:
                 raise NotFoundError("session not found")
             self._sessions[session.id] = session
+
+    def touch(self, session_id: str, at: datetime) -> None:
+        with self._lock:
+            s = self._sessions.get(session_id)
+            if s is not None and s.revoked_at is None:
+                self._sessions[session_id] = s.evolve(last_active_at=at)
 
     def revoke(self, session_id: str, at: datetime) -> bool:
         with self._lock:
@@ -348,6 +358,14 @@ class SqliteSessionStore(_Sqlite):
             )
             if cur.rowcount == 0:
                 raise NotFoundError("session not found")
+
+    def touch(self, session_id: str, at: datetime) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE sessions SET data = json_set(data, '$.last_active_at', ?) "
+                "WHERE id = ? AND json_extract(data, '$.revoked_at') IS NULL",
+                (utc_iso(at), session_id),
+            )
 
     def revoke(self, session_id: str, at: datetime) -> bool:
         with self._lock:

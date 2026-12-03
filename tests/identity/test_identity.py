@@ -114,7 +114,9 @@ def test_session_idle_and_absolute_expiry(h: Harness) -> None:
     h.service.validate_session(s.token)  # slides idle window
     secs(h, 1700)
     h.service.validate_session(s.token)
-    secs(h, 1801)
+    secs(h, 1859)  # never early: idle + one throttle interval (1800 + 60)
+    h.service.validate_session(s.token)
+    secs(h, 1861)
     with pytest.raises(UnauthenticatedError):
         h.service.validate_session(s.token)
     s2 = h.service.sign_in("ann", GOOD_PW)
@@ -462,3 +464,92 @@ def test_secure_token_source_and_hash() -> None:
     assert src.new_token() != src.new_token()
     assert len(src.random_bytes(16)) == 16
     assert hash_token("a").startswith("sha256:")
+
+
+# ---- review round 1 ----------------------------------------------------------------
+
+
+def test_idle_bound_is_precise(h: Harness) -> None:
+    h.invite_active("ann")
+    s = h.service.sign_in("ann", GOOD_PW)
+    secs(h, 1859)
+    h.service.validate_session(s.token)
+    s = h.service.sign_in("ann", GOOD_PW)
+    secs(h, 1860)
+    with pytest.raises(UnauthenticatedError):
+        h.service.validate_session(s.token)
+
+
+def test_tenant_member_cannot_act_on_platform_admin(h: Harness) -> None:
+    member = h.invite_active("mem", ("platform",))  # shares a tenant with root
+    root = h.admin_id
+    scoped = dict(actor=member.id, scope="platform")
+    calls = [
+        lambda: h.service.reset_credentials(**scoped, user_id=root),
+        lambda: h.service.disable_user(**scoped, user_id=root),
+        lambda: h.service.update_user(**scoped, user_id=root, display_name="Pwned"),
+        lambda: h.service.enable_user(**scoped, user_id=root),
+        lambda: h.service.revoke_user_sessions(**scoped, user_id=root),
+        lambda: h.service.list_sessions(**scoped, user_id=root),
+    ]
+    sess = h.service.sign_in("root", GOOD_PW)
+    calls.append(lambda: h.service.revoke_session(**scoped, session_id=sess.session.id))
+    for call in calls:
+        with pytest.raises(PolicyDeniedError):
+            call()
+    assert h.users.get_user(root).display_name == "Root"
+    assert h.service.validate_session(sess.token)
+    assert h.service.sign_in("root", GOOD_PW)
+
+
+def test_tenant_member_cannot_act_on_multi_tenant_user(h: Harness) -> None:
+    member = h.invite_active("mem", ("acme",))
+    other = h.invite_active("two", ("acme", "beta"))
+    scoped = dict(actor=member.id, scope="acme")
+    with pytest.raises(PolicyDeniedError):
+        h.service.reset_credentials(**scoped, user_id=other.id)
+    with pytest.raises(PolicyDeniedError):
+        h.service.disable_user(**scoped, user_id=other.id)
+    # a platform administrator still can
+    h.service.disable_user(actor=h.admin_id, scope="acme", user_id=other.id)
+
+
+def test_revoke_between_read_and_touch_stays_revoked(h: Harness) -> None:
+    h.invite_active("ann")
+    s = h.service.sign_in("ann", GOOD_PW)
+    secs(h, 120)  # past the throttle so validate wants to write
+    real = h.sessions.touch
+
+    def racing_touch(session_id, at):  # type: ignore[no-untyped-def]
+        h.sessions.revoke(session_id, at)  # revoke lands between read and write
+        real(session_id, at)
+
+    h.sessions.touch = racing_touch  # type: ignore[method-assign]
+    h.service.validate_session(s.token)  # this request began before the revoke
+    h.sessions.touch = real  # type: ignore[method-assign]
+    assert h.sessions.get_session(s.session.id).revoked_at is not None
+    with pytest.raises(UnauthenticatedError):
+        h.service.validate_session(s.token)
+
+
+def test_change_password_is_lockout_limited(h: Harness) -> None:
+    ann = h.invite_active("ann")
+    for _ in range(3):
+        with pytest.raises(UnauthenticatedError):
+            h.service.change_password(user_id=ann.id, current="Wrong-Pass-123!", new=OTHER_PW)
+    with pytest.raises(UnauthenticatedError):  # correct current password, now locked
+        h.service.change_password(user_id=ann.id, current=GOOD_PW, new=OTHER_PW)
+    with pytest.raises(UnauthenticatedError):
+        h.service.sign_in("ann", GOOD_PW)
+    secs(h, 601)
+    h.service.change_password(user_id=ann.id, current=GOOD_PW, new=OTHER_PW)
+
+
+def test_platform_changes_audited_at_platform_scope(h: Harness) -> None:
+    two = h.invite_active("two", ("acme", "beta"))
+    h.service.set_platform_admin(actor=h.admin_id, user_id=two.id, value=True)
+    h.service.set_tenants(actor=h.admin_id, user_id=two.id, tenants=("beta", "acme"))
+    events = [
+        e for e in h.audit._events if e.action == "identity.user_update" and e.actor == h.admin_id
+    ]
+    assert len(events) == 2 and all(e.tenant is None for e in events)
