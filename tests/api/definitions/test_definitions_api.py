@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from cyberrange.api import Settings, create_app
+from cyberrange.api.testing import TestHeaderIdentityProvider
 from cyberrange.catalog import starter_packages
 from cyberrange.catalog.package import ICON_FILE
 from cyberrange.domain import DEFAULT_EPOCH, FixedClock, SequentialIdFactory
@@ -291,9 +292,8 @@ def test_icon_and_readme_are_served_safely(api: Api) -> None:
 def test_the_default_registry_is_built_on_demand_with_the_starters(tmp_path: Path) -> None:
     """No injected registry or permissions: the shipped catalog and real roles drive it."""
     app = create_app(
-        Settings(
-            identity="test_headers", job_executor="inline", storage="sqlite", data_dir=tmp_path
-        ),
+        Settings(job_executor="inline", storage="sqlite", data_dir=tmp_path),
+        identity_provider=TestHeaderIdentityProvider(),
         clock=FixedClock(DEFAULT_EPOCH),
         ids=SequentialIdFactory(),
     )

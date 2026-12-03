@@ -5894,6 +5894,70 @@
               ],
               "title": "Status"
             }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
           }
         ],
         "responses": {
@@ -5946,6 +6010,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {
@@ -6027,6 +6101,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {
@@ -6111,6 +6195,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {
@@ -6221,6 +6315,16 @@
             },
             "description": "Conflicts with the resource state."
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6305,6 +6409,16 @@
             },
             "description": "Conflicts with the resource state."
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6388,6 +6502,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {
@@ -6490,6 +6614,16 @@
             },
             "description": "Conflicts with the resource state."
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6567,6 +6701,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {
@@ -6646,6 +6790,16 @@
             },
             "description": "Conflicts with the resource state."
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6723,6 +6877,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {
@@ -6807,6 +6971,16 @@
               }
             },
             "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
           },
           "422": {
             "content": {

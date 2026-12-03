@@ -139,6 +139,7 @@ WORLD_LISTS: tuple[tuple[str, Who, bool], ...] = (
     ("/catalog/templates", AUTHOR, True),
     ("/testcases", AUTHOR, True),
     ("/audit", AUDITOR, True),
+    ("/definitions", AUTHOR, True),
     ("/reservations/{sandbox}/access-grants", TRAINER, True),
 )
 POC_LISTS: tuple[tuple[str, Who, bool], ...] = (

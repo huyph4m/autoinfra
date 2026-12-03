@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cyberrange.api import schemas as m
 from cyberrange.api.context import Gate, GateDep, entity_id
+from cyberrange.api.pagination import ListQueryDep, ListSpec, dict_sorts, paginate
 from cyberrange.api.services import Services
 from cyberrange.catalog import (
     InMemoryDefinitionStore,
@@ -138,15 +139,24 @@ def _files(body: RegisterRequest, registry: DefinitionRegistry) -> dict[str, byt
 # ---------------------------------------------------------------------------- reads
 
 
+_DEFINITIONS = ListSpec[dict[str, Any]](
+    sorts=dict_sorts("definition_id", "version", "display_name", "category", "status"),
+    default_sort=None,  # the registry's own order
+    search=lambda d: (d.get("definition_id"), d.get("display_name"), d.get("category")),
+)
+
+
 @router.get("", response_model=m.ItemList, summary="Definitions visible to the caller")
 def list_definitions(
     g: GateDep,
     registry: RegistryDep,
+    query: ListQueryDep,
     status: Annotated[DefinitionStatus | None, Query()] = None,
 ) -> m.ItemList:
     _gate(g, registry)
     items = [record_view(r) for r in registry.list(g.principal, status=status)]
-    return m.ItemList(items=items, count=len(items))
+    page = paginate(items, query, _DEFINITIONS)
+    return m.ItemList(items=list(page.items), **page.meta())
 
 
 @router.get(

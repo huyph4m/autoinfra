@@ -13,7 +13,7 @@ from fastapi import Request
 from fastapi.testclient import TestClient
 
 from cyberrange.api import Settings, create_app
-from cyberrange.api.identity import (
+from cyberrange.api.testing import (
     TEST_PRINCIPAL_HEADER,
     TEST_ROLES_HEADER,
     TEST_TENANT_HEADER,
@@ -116,7 +116,7 @@ class Api:
 @pytest.fixture
 def api(tmp_path: Path) -> Iterator[Api]:
     app = create_app(
-        Settings(identity="test_headers", job_executor="inline"),
+        Settings(job_executor="inline"),
         identity_provider=RoleHeaderIdentity(),
         clock=FixedClock(DEFAULT_EPOCH),
         ids=SequentialIdFactory(),

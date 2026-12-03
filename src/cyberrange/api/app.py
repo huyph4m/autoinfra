@@ -117,7 +117,9 @@ def create_app(
     install_error_handlers(app)
     for router in discover_routers():
         app.include_router(router, prefix=API_PREFIX)
-    app.state.body_limit_overrides = {}  # path prefix -> bytes, for a later upload route
+    # path prefix -> bytes. The package import route enforces the registry's exact archive limit
+    # itself and answers 422 package_too_large, so the generic cap is only a coarse outer bound.
+    app.state.body_limit_overrides = {f"{API_PREFIX}/definitions/import": 16 * 1024 * 1024}
 
     def body_limit(path: str) -> int:
         overrides: dict[str, int] = app.state.body_limit_overrides
