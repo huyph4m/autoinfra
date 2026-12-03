@@ -1387,9 +1387,9 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T38 | Kernel input limits: YAML aliases, document size, value length | H-T01 adj. | M0 | — | all | merged |
 | T39 | Domain revision for the target requirements | H-T23 | M0 | T38 | TR-4 TR-5 TR-9 | merged |
 | T40 | Identity, users and sessions | H-T28 | M1 | T39 (started in parallel) | TR-7 | merged |
-| T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | in_progress |
+| T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | merged |
 | T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | in_progress |
-| T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | pending |
+| T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | in_progress |
 | T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | pending |
 | T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | pending |
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | pending |
