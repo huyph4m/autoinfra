@@ -11,6 +11,8 @@ Structured errors (``DomainValidationError`` code ``validation_error``, with the
 error ``type`` in ``details["errors"]``):
 
 * ``settings_too_deep`` - nesting deeper than :data:`MAX_SETTINGS_DEPTH`;
+* ``invalid_settings_key`` - a map key (at any depth) that is not a ``Name``; reports the
+  path of the containing map, not the key;
 * ``settings_too_large`` - more than :data:`MAX_SETTINGS_ENTRIES` entries (map entries plus
   list items, at every depth) or more than :data:`MAX_SETTINGS_BYTES` of canonical JSON.
 
@@ -20,6 +22,7 @@ Only the limit and a path/count are reported, never a value.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Annotated, Any
 
@@ -33,6 +36,9 @@ from cyberrange.domain.common import (
     SecretRef,
     check_no_secrets,
 )
+from cyberrange.domain.common.model import NAME_PATTERN
+
+_NAME_RE = re.compile(NAME_PATTERN)
 
 MAX_SETTINGS_DEPTH = 6
 """Maximum nesting of maps/lists. The top-level map is depth 1."""
@@ -62,9 +68,9 @@ def check_settings_limits(data: Any) -> Any:
     if not isinstance(data, Mapping):
         return data  # type errors are reported by the field's own validation
     entries = 0
-    stack: list[tuple[Any, int]] = [(data, 1)]
+    stack: list[tuple[Any, int, str]] = [(data, 1, "")]
     while stack:
-        value, depth = stack.pop()
+        value, depth, path = stack.pop()
         if isinstance(value, Mapping | list | tuple):
             if depth > MAX_SETTINGS_DEPTH:
                 raise PydanticCustomError(
@@ -72,6 +78,14 @@ def check_settings_limits(data: Any) -> Any:
                     "settings nest deeper than {limit} levels",
                     {"limit": MAX_SETTINGS_DEPTH},
                 )
+            if isinstance(value, Mapping):
+                for key in sorted(value, key=str):
+                    if not isinstance(key, str) or not _NAME_RE.match(key):
+                        raise PydanticCustomError(
+                            "invalid_settings_key",
+                            "settings keys must match {pattern} (at {path})",
+                            {"pattern": NAME_PATTERN, "path": path or "<root>"},
+                        )
             children = _children(value)
             entries += len(children)
             if entries > MAX_SETTINGS_ENTRIES:
@@ -80,7 +94,10 @@ def check_settings_limits(data: Any) -> Any:
                     "settings hold more than {limit} entries",
                     {"limit": MAX_SETTINGS_ENTRIES},
                 )
-            stack.extend((child, depth + 1) for child in children)
+            if isinstance(value, Mapping):
+                stack.extend((v, depth + 1, f"{path}.{k}" if path else k) for k, v in value.items())
+            else:
+                stack.extend((c, depth + 1, f"{path}[{i}]") for i, c in enumerate(children))
     try:
         size = len(json.dumps(data, default=_size_of_other, separators=(",", ":")).encode())
     except (TypeError, ValueError):

@@ -149,7 +149,7 @@ bandwidth, subnet, VLAN, routes, `inspection_required` and an optional
   depth**. Limits, checked iteratively on the raw input before validation (so hostile
   nesting costs nothing): `MAX_SETTINGS_DEPTH` = 6 container levels (the top map is level
   1) -> `settings_too_deep`; `MAX_SETTINGS_ENTRIES` = 1000 map entries plus list items at
-  all depths, and `MAX_SETTINGS_BYTES` = 64 KiB of compact JSON -> `settings_too_large`.
+  all depths, and `MAX_SETTINGS_BYTES` = 64 KiB of compact JSON -> `settings_too_large`. A map key (at any depth) that is not a `Name` gives the single error `invalid_settings_key`, reporting the path of the containing map.
   Errors name only the limit, never a value. Values are deeply immutable (`FrozenDict`,
   tuples). `Topology.variables`, hints and run parameters keep their flat, scalar-or-list
   shape.
@@ -167,7 +167,7 @@ bandwidth, subnet, VLAN, routes, `inspection_required` and an optional
   `description`, `default`, `enum`, `const`, `minimum`, `maximum`, `minLength`,
   `maxLength`, `pattern` (must compile), `format` (ipv4, ipv6, cidr, hostname, uri),
   `properties`, `required`, `additionalProperties` (boolean only), `items` (one schema),
-  `minItems`, `maxItems`; nesting <= `MAX_SCHEMA_DEPTH` (6), <= `MAX_SCHEMA_PROPERTIES`
+  `minItems`, `maxItems`; a `pattern` is at most `MAX_SCHEMA_PATTERN_LENGTH` (200) characters and must compile - whoever *evaluates* schemas must use a safe (linear-time or time-limited) matcher; nesting <= `MAX_SCHEMA_DEPTH` (6), <= `MAX_SCHEMA_PROPERTIES`
   (100) per object. Codes: `unsupported_schema_keyword`, `unsupported_schema_type`,
   `unsupported_schema_format`, `invalid_schema`, `schema_too_deep`, `schema_too_large`,
   plus `value_too_long` / `secret_value_forbidden` for `default`/`enum`/`const` values. A
@@ -179,7 +179,7 @@ bandwidth, subnet, VLAN, routes, `inspection_required` and an optional
 - **`DefinitionLookup`** (Protocol) `resolve(pin) -> DefinitionResolution`. The result is
   always explicit: `DefinitionResolutionStatus` is `approved`, `unknown`, `unapproved`
   (draft or in review), `deprecated` or `digest_mismatch`; `definition` is present unless
-  unknown; only `usable` (approved) may drive a new topology. Nothing is substituted and
+  unknown; only `usable` (approved) may drive a new topology. A `DefinitionResolution` refuses any contradiction (approved status with a non-approved or mismatching definition, unknown with a definition, ...). Nothing is substituted and
   `None` is never a failure signal. `classify_definition` is the shared decision helper and
   `StaticDefinitionLookup` an in-memory implementation for tests and built-ins.
 - **Open node vocabulary.** `NodeType` stays a small coarse kind for validation rules; the
@@ -410,6 +410,8 @@ Exception states, in both lifecycles:
 | `SUPPORTED_SCHEMA_TYPES` | The allowed schema `type` values. |
 | `SUPPORTED_SCHEMA_FORMATS` | The allowed schema `format` values. |
 | `MAX_SCHEMA_DEPTH` | Maximum schema nesting (6). |
+| `MAX_SCHEMA_PATTERN_LENGTH` | Maximum schema `pattern` length (200); evaluators must use a safe matcher. |
+| `resolution_status` | The single status consistent with a pin and a stored definition. |
 | `MAX_SCHEMA_PROPERTIES` | Maximum properties per schema object (100). |
 | `DefinitionLookup` | Protocol: `resolve(pin) -> DefinitionResolution`. |
 | `DefinitionResolution` | Explicit lookup outcome: pin, status, definition (absent if unknown); `usable`. |

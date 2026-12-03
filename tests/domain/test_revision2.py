@@ -255,6 +255,34 @@ def test_resolution_requires_a_definition_exactly_when_found() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "status,definition",
+    [
+        ("approved", definition_data(status="draft")),
+        ("approved", definition_data(status="deprecated")),
+        ("approved", definition_data(version="1.2.1")),  # other version than the pin
+        ("approved", definition_data(display_name="Changed")),  # digest differs
+        ("unapproved", definition_data(status="approved")),
+        ("deprecated", definition_data(status="approved")),
+        ("digest_mismatch", definition_data()),  # digest actually matches
+        ("unknown", definition_data()),
+    ],
+)
+def test_resolution_refuses_contradictions(status: str, definition: dict[str, Any]) -> None:
+    pin = NodeDefinition.parse(definition_data()).pin()
+    with pytest.raises(DomainValidationError):
+        domain.DefinitionResolution.parse({"pin": pin, "status": status, "definition": definition})
+
+
+def test_pattern_length_is_capped() -> None:
+    ok = {"type": "string", "pattern": "a" * domain.MAX_SCHEMA_PATTERN_LENGTH}
+    NodeDefinition.parse(definition_data(parameter_schema=ok))
+    bad = {"type": "string", "pattern": "a" * (domain.MAX_SCHEMA_PATTERN_LENGTH + 1)}
+    with pytest.raises(DomainValidationError) as err:
+        NodeDefinition.parse(definition_data(parameter_schema=bad))
+    assert "schema_too_large" in str(err.value.details)
+
+
 def test_duplicate_definition_versions_are_rejected() -> None:
     d = NodeDefinition.parse(definition_data())
     with pytest.raises(DomainValidationError) as err:
@@ -365,9 +393,15 @@ def test_byte_limit(topology_data: dict[str, Any]) -> None:
 
 
 def test_non_map_settings_and_bad_nested_keys_still_fail(topology_data: dict[str, Any]) -> None:
-    for config in ([1, 2], "x", {"a": {"bad key": 1}}, {"a": {1: 2}}):
+    for config in ([1, 2], "x"):
         with pytest.raises(DomainValidationError):
             Topology.parse(_node_config(topology_data, config))  # type: ignore[arg-type]
+    for config in ({"a": {"bad key": 1}}, {"a": [{"x": {1: 2}}]}, {"bad key": 1}):
+        with pytest.raises(DomainValidationError) as err:
+            Topology.parse(_node_config(topology_data, config))
+        errors = err.value.details["errors"]
+        assert [e["type"] for e in errors] == ["invalid_settings_key"]
+        assert "bad key" not in str(err.value)
 
 
 # --------------------------------------------------------------- criterion 3: lifecycle

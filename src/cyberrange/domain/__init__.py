@@ -94,6 +94,7 @@ from cyberrange.domain.common import (
 )
 from cyberrange.domain.definition import (
     MAX_SCHEMA_DEPTH,
+    MAX_SCHEMA_PATTERN_LENGTH,
     MAX_SCHEMA_PROPERTIES,
     SUPPORTED_SCHEMA_FORMATS,
     SUPPORTED_SCHEMA_KEYWORDS,
@@ -111,6 +112,7 @@ from cyberrange.domain.definition import (
     StaticDefinitionLookup,
     check_parameter_schema,
     classify_definition,
+    resolution_status,
 )
 from cyberrange.domain.definition_ref import (
     DefinitionVersion,
@@ -224,6 +226,7 @@ __all__ = [
     "MAX_FREEFORM_STRING_LENGTH",
     "MAX_SAFE_INTEGER",
     "MAX_SCHEMA_DEPTH",
+    "MAX_SCHEMA_PATTERN_LENGTH",
     "MAX_SCHEMA_PROPERTIES",
     "MAX_SETTINGS_BYTES",
     "MAX_SETTINGS_DEPTH",
@@ -400,6 +403,7 @@ __all__ = [
     "looks_like_secret_value",
     "prefixed_id",
     "range_state_machine",
+    "resolution_status",
     "run_state_machine",
     "utc_iso",
     "validation_error_from_pydantic",

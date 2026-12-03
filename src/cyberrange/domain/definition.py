@@ -67,6 +67,11 @@ EntryPoint = Annotated[
 """A relative path inside the definition package (no leading ``/``, no ``.``/``..``)."""
 
 MAX_SCHEMA_DEPTH = 6
+MAX_SCHEMA_PATTERN_LENGTH = 200
+"""Maximum length of a schema ``pattern``. Patterns are regular expressions supplied by
+authors: whoever *evaluates* a parameter schema must use a safe matcher (linear-time or
+with a timeout), never a backtracking engine on untrusted input; the domain only bounds the
+pattern's size and checks that it compiles."""
 MAX_SCHEMA_PROPERTIES = 100
 
 SUPPORTED_SCHEMA_KEYWORDS: frozenset[str] = frozenset(
@@ -134,6 +139,8 @@ def check_parameter_schema(schema: Any, path: str = "", depth: int = 1) -> None:
         if key == "pattern":
             if not isinstance(value, str):
                 raise _schema_error("invalid_schema", "pattern must be a string", here)
+            if len(value) > MAX_SCHEMA_PATTERN_LENGTH:
+                raise _schema_error("schema_too_large", "pattern is too long", here)
             try:
                 re.compile(value)
             except re.error:
@@ -301,10 +308,13 @@ class DefinitionResolution(DomainModel):
     @model_validator(mode="after")
     def _consistent(self) -> DefinitionResolution:
         unknown = self.status is DefinitionResolutionStatus.UNKNOWN
-        if unknown != (self.definition is None):
+        if unknown != (self.definition is None) or self.status is not resolution_status(
+            self.pin, self.definition
+        ):
             raise PydanticCustomError(
                 "inconsistent_resolution",
-                "a resolution carries a definition exactly when it is not unknown",
+                "resolution status {status} contradicts the pin and definition",
+                {"status": self.status.value},
             )
         return self
 
@@ -320,21 +330,29 @@ class DefinitionLookup(Protocol):
     def resolve(self, pin: NodeDefinitionPin) -> DefinitionResolution: ...
 
 
+def resolution_status(
+    pin: NodeDefinitionPin, definition: NodeDefinition | None
+) -> DefinitionResolutionStatus:
+    """The one status that is consistent with ``pin`` and what a store holds (or ``None``)."""
+    if definition is None or (definition.id, definition.version) != (pin.id, pin.version):
+        return DefinitionResolutionStatus.UNKNOWN
+    if definition.digest != pin.digest:
+        return DefinitionResolutionStatus.DIGEST_MISMATCH
+    if definition.status is DefinitionStatus.APPROVED:
+        return DefinitionResolutionStatus.APPROVED
+    if definition.status is DefinitionStatus.DEPRECATED:
+        return DefinitionResolutionStatus.DEPRECATED
+    return DefinitionResolutionStatus.UNAPPROVED
+
+
 def classify_definition(
     pin: NodeDefinitionPin, definition: NodeDefinition | None
 ) -> DefinitionResolution:
     """Build the :class:`DefinitionResolution` for ``pin`` given what a store holds under the
     pin's ID and version (``None`` if nothing). Shared by every ``DefinitionLookup``."""
-    if definition is None or (definition.id, definition.version) != (pin.id, pin.version):
-        return DefinitionResolution(pin=pin, status=DefinitionResolutionStatus.UNKNOWN)
-    if definition.digest != pin.digest:
-        status = DefinitionResolutionStatus.DIGEST_MISMATCH
-    elif definition.status is DefinitionStatus.APPROVED:
-        status = DefinitionResolutionStatus.APPROVED
-    elif definition.status is DefinitionStatus.DEPRECATED:
-        status = DefinitionResolutionStatus.DEPRECATED
-    else:
-        status = DefinitionResolutionStatus.UNAPPROVED
+    status = resolution_status(pin, definition)
+    if status is DefinitionResolutionStatus.UNKNOWN:
+        definition = None  # a definition under another ID/version is not this pin's
     return DefinitionResolution(pin=pin, status=status, definition=definition)
 
 
