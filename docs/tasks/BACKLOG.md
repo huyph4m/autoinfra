@@ -1385,8 +1385,8 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | ID | Task | From | Milestone | Depends | Targets | Status |
 |---|---|---|---|---|---|---|
 | T38 | Kernel input limits: YAML aliases, document size, value length | H-T01 adj. | M0 | — | all | merged |
-| T39 | Domain revision for the target requirements | H-T23 | M0 | T38 | TR-4 TR-5 TR-9 | pending |
-| T40 | Identity, users and sessions | H-T28 | M1 | T39 | TR-7 | pending |
+| T39 | Domain revision for the target requirements | H-T23 | M0 | T38 | TR-4 TR-5 TR-9 | in_progress |
+| T40 | Identity, users and sessions | H-T28 | M1 | T39 (started in parallel, rebases on T39) | TR-7 | in_progress |
 | T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | pending |
 | T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | pending |
 | T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | pending |
