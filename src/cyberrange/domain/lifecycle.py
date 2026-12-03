@@ -42,6 +42,8 @@ class RangeState(StrEnum):
     CONFIGURING = "configuring"
     READINESS_VERIFICATION = "readiness_verification"
     ACTIVE = "active"
+    SUSPENDED = "suspended"
+    RESETTING = "resetting"
     EXPIRING = "expiring"
     TEARDOWN = "teardown"
     ARCHIVED = "archived"
@@ -166,8 +168,14 @@ _range_table[RangeState.SCHEDULED].add(RangeState.TEARDOWN)
 _range_table[RangeState.ACTIVE].add(RangeState.CONFIGURING)
 # Closeout before the window ends.
 _range_table[RangeState.ACTIVE].add(RangeState.TEARDOWN)
-# Extension granted while expiring (bounded by the reservation's expiry policy).
+# Extension granted while expiring, before teardown begins (D14).
 _range_table[RangeState.EXPIRING].add(RangeState.ACTIVE)
+# Suspend and resume (D14): the reservation and addresses are kept while suspended.
+_range_table[RangeState.ACTIVE].add(RangeState.SUSPENDED)
+_range_table[RangeState.SUSPENDED] = {RangeState.ACTIVE}
+# Reset to checkpoint (D14): re-verify readiness afterwards, then back to Active.
+_range_table[RangeState.ACTIVE].add(RangeState.RESETTING)
+_range_table[RangeState.RESETTING] = {RangeState.READINESS_VERIFICATION}
 
 RANGE_LIFECYCLE: LifecycleSpec[RangeState] = LifecycleSpec(
     name="range",

@@ -9,14 +9,15 @@ from __future__ import annotations
 from pydantic import Field, field_validator
 
 from cyberrange.domain.common import DomainModel, Name
-from cyberrange.domain.enums import PrincipalKind, Role
+from cyberrange.domain.enums import PrincipalKind
+from cyberrange.domain.roles import RoleRef
 
 
 class Principal(DomainModel):
     id: Name
     tenant: Name
     kind: PrincipalKind = PrincipalKind.USER
-    roles: tuple[Role, ...] = Field(min_length=1)
+    roles: tuple[RoleRef, ...] = Field(min_length=1)
     projects: tuple[Name, ...] = ()
     display_name: str = ""
 
@@ -25,5 +26,5 @@ class Principal(DomainModel):
     def _normalise(cls, values: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(sorted(set(values)))
 
-    def has_role(self, role: Role) -> bool:
+    def has_role(self, role: str) -> bool:
         return role in self.roles

@@ -14,6 +14,7 @@ from pydantic_core import PydanticCustomError
 
 from cyberrange.domain.common import (
     DomainModel,
+    DomainValidationError,
     EntityId,
     IdempotencyKey,
     Name,
@@ -21,7 +22,8 @@ from cyberrange.domain.common import (
     UtcDatetime,
     ensure_utc,
 )
-from cyberrange.domain.enums import AccessKind, ApprovalStatus, ResourceKind, Role, VpnProtocol
+from cyberrange.domain.enums import AccessKind, ApprovalStatus, ResourceKind, VpnProtocol
+from cyberrange.domain.roles import RoleRef
 
 
 class TimeWindow(DomainModel):
@@ -111,7 +113,7 @@ class AccessGrantSpec(DomainModel):
     """
 
     principal: Name
-    role: Role
+    role: RoleRef
     kind: AccessKind
     protocol: VpnProtocol | None = None
     targets: tuple[Name, ...] = Field(min_length=1)
@@ -198,6 +200,24 @@ class Reservation(DomainModel):
     def expires_at(self) -> datetime:
         """End of the window plus the grace period."""
         return self.window.end + timedelta(seconds=self.expiry.grace_seconds)
+
+    def extend_to(self, new_end: datetime) -> Reservation:
+        """A new reservation identical to this one except for a later window end (D14).
+
+        The ID, correlation ID, idempotency key, quota, locks and grants are unchanged. Locks
+        keep their own (shorter) windows: extending a lock over the added time is a capacity
+        and conflict decision for the reservation service, not a domain operation. An end
+        that is not strictly later than the current end raises ``DomainValidationError``
+        (``reservation_extension_not_later``).
+        """
+        end = ensure_utc(new_end)
+        if end <= self.window.end:
+            raise DomainValidationError(
+                f"reservation {self.id!r}: new end must be later than the current end",
+                code="reservation_extension_not_later",
+                details={"reservation": self.id},
+            )
+        return self.evolve(window=TimeWindow(start=self.window.start, end=end))
 
     def is_active_at(self, moment: datetime) -> bool:
         """Approved and inside the window."""

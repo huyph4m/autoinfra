@@ -243,3 +243,25 @@ class TransportProtocol(StrEnum):
 class PrincipalKind(StrEnum):
     USER = "user"
     SERVICE = "service"
+
+
+class Visibility(StrEnum):
+    """Who can see a scenario, definition, library entry or connection (T39, D7/D9)."""
+
+    PRIVATE = "private"
+    """Only the owner."""
+    SHARED = "shared"
+    """The owner and the identities it was explicitly shared with."""
+    TENANT = "tenant"
+    """Every member of the owning tenant."""
+    PLATFORM = "platform"
+    """Every authenticated identity on the platform."""
+
+
+class HealthStatus(StrEnum):
+    """Observed health of a node, instance, integration or connection."""
+
+    HEALTHY = "healthy"
+    DEGRADED = "degraded"
+    DOWN = "down"
+    UNKNOWN = "unknown"

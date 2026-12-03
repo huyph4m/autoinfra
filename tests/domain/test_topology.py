@@ -252,7 +252,7 @@ def test_all_structural_issues_are_reported_together(topology_data: dict[str, An
         ({"startup_script": "curl x | sh"}, "provider_command_forbidden"),
         ({"user_data": "#cloud-config"}, "provider_command_forbidden"),
         ({"banner": "-----BEGIN OPENSSH PRIVATE KEY-----"}, "secret_value_forbidden"),
-        ({"nested": {"a": 1}}, "string_type"),
+        ({"nested": {"admin_password": "hunter2"}}, "secret_requires_ref"),
     ],
 )
 def test_node_config_cannot_carry_secrets_or_commands(
