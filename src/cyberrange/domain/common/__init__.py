@@ -57,6 +57,7 @@ from cyberrange.domain.common.model import (
     utc_iso,
 )
 from cyberrange.domain.common.secret_refs import (
+    MAX_FREEFORM_STRING_LENGTH,
     ConfigScalar,
     ConfigValue,
     SecretRef,
@@ -68,6 +69,8 @@ from cyberrange.domain.common.secret_refs import (
     looks_like_secret_value,
 )
 from cyberrange.domain.common.serialization import (
+    DEFAULT_MAX_DOCUMENT_BYTES,
+    check_document_size,
     dump_yaml,
     load_json,
     load_yaml,
@@ -76,6 +79,8 @@ from cyberrange.domain.common.serialization import (
 
 __all__ = [
     "DEFAULT_EPOCH",
+    "DEFAULT_MAX_DOCUMENT_BYTES",
+    "MAX_FREEFORM_STRING_LENGTH",
     "MAX_SAFE_INTEGER",
     "ApprovalId",
     "AuditEventId",
@@ -121,6 +126,7 @@ __all__ = [
     "UtcDatetime",
     "canonical_hash",
     "canonical_json",
+    "check_document_size",
     "check_no_secrets",
     "derive_key",
     "dump_yaml",

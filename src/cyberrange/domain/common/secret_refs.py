@@ -335,8 +335,36 @@ def find_forbidden_content(data: Any, path: str = "") -> list[tuple[str, str]]:
     return problems
 
 
+MAX_FREEFORM_STRING_LENGTH = 4096
+"""Maximum characters in any free-form string value (config, variables, parameters,
+audit details, hints)."""
+
+
+def find_oversized_values(data: Any, path: str = "") -> list[str]:
+    """Paths of string values longer than ``MAX_FREEFORM_STRING_LENGTH`` (values not echoed)."""
+    found: list[str] = []
+    if isinstance(data, Mapping):
+        for key in sorted(data, key=str):
+            here = f"{path}.{key}" if path else str(key)
+            found.extend(find_oversized_values(data[key], here))
+    elif isinstance(data, list | tuple):
+        for i, item in enumerate(data):
+            found.extend(find_oversized_values(item, f"{path}[{i}]"))
+    elif isinstance(data, str) and len(data) > MAX_FREEFORM_STRING_LENGTH:
+        found.append(path or "<root>")
+    return found
+
+
 def check_no_secrets(data: Any) -> Any:
-    """Pydantic after-validator: reject forbidden content, never echoing the value."""
+    """Pydantic after-validator: reject oversized strings and forbidden content, never
+    echoing the value."""
+    oversized = find_oversized_values(data)
+    if oversized:
+        raise PydanticCustomError(
+            "value_too_long",
+            "string value longer than {limit} characters at {paths}",
+            {"limit": MAX_FREEFORM_STRING_LENGTH, "paths": ", ".join(oversized)},
+        )
     problems = find_forbidden_content(data)
     if problems:
         code = problems[0][0]
