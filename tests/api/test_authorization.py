@@ -51,8 +51,8 @@ def test_table_covers_every_route_in_the_openapi_document(world: World) -> None:
         (m, normalise(p))
         for m, p in documented
         if p not in PUBLIC_PATHS
-        and not p.startswith(("/poc/", "/auth/", "/users"))  # /poc: test_poc_api.py;
-        # /auth and /users: tests/api/identity (they authenticate by real sessions)
+        and not p.startswith(("/poc/", "/auth/", "/users", "/rbac"))  # /poc: test_poc_api.py;
+        # /auth and /users: tests/api/identity; /rbac: tests/api/rbac (real sessions)
     }
     # concrete ids in the table (inline-dut, tcs_...) stand for the template parameters
     concrete = {(m, re.sub(r"\{\}", "X", p)) for m, p in in_doc}

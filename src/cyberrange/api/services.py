@@ -57,7 +57,7 @@ from cyberrange.adapters import (
 )
 from cyberrange.adapters.backend import SiteRoutedBackend
 from cyberrange.api.jobs import InlineExecutor, JobRunner
-from cyberrange.api.roles import PlatformAdminRoleSource, RoleSource
+from cyberrange.api.roles import RoleSource
 from cyberrange.api.secrets import env_secret_resolver
 from cyberrange.api.settings import EsxiSiteSettings, Settings
 from cyberrange.api.sites import (
@@ -119,8 +119,10 @@ from cyberrange.policy import (
     ApprovalService,
     InMemoryApprovalStore,
     PolicyEngine,
+    RoleResolver,
     SqliteApprovalStore,
 )
+from cyberrange.rbac import InMemoryRbacStore, RbacRoleSource, SqliteRbacStore
 from cyberrange.runs import (
     HmacSigner,
     InMemoryRunIdentityService,
@@ -341,7 +343,14 @@ def _build_services(
     audit: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
     )
-    policy = PolicyEngine.default()
+    # Roles come from stored assignments (task T48) unless a test supplies its own source;
+    # a source that also resolves custom roles (``resolve``) feeds the policy engine too.
+    role_source = role_source or RbacRoleSource(
+        track(SqliteRbacStore(root / "rbac.db")) if sqlite else InMemoryRbacStore()
+    )
+    policy = PolicyEngine.default(
+        roles=role_source if isinstance(role_source, RoleResolver) else None
+    )
     approvals = ApprovalService(
         policy.bundle,
         track(SqliteApprovalStore(root / "approvals.db")) if sqlite else InMemoryApprovalStore(),
@@ -636,6 +645,6 @@ def _build_services(
         poc_closeout=poc_closeout,
         poc_bakeoff=poc_bakeoff,
         identity=identity,
-        role_source=role_source or PlatformAdminRoleSource(),
+        role_source=role_source,
         _closers=closers,
     )

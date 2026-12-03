@@ -2,8 +2,8 @@
 
 Public (no identity): ``POST /auth/sign-in``, ``/auth/accept-invitation``,
 ``/auth/complete-reset``. Self-service (a session): ``POST /auth/sign-out``,
-``GET /auth/me``, ``POST /auth/change-password``. Administration (a signed-in principal who is
-a tenant administrator or platform administrator): ``/users`` and its sessions.
+``GET /auth/me``, ``POST /auth/change-password``. Administration (a signed-in principal who
+holds the ``user.manage`` catalog permission, task T48): ``/users`` and its sessions.
 
 Sign-in delivers the session one of two ways. ``delivery=cookie`` (the default, for browsers)
 sets an ``HttpOnly``, ``Secure``, ``SameSite=Strict`` cookie, keeps the token out of the body
@@ -14,10 +14,11 @@ Administration scope. A call acts on the caller's active tenant. A platform admi
 pass ``scope=platform`` to act across tenants and is the only one who may grant platform
 administration or change tenant membership. A tenant-scoped caller **never sees** a platform
 administrator (lists omit them, a direct read is an ordinary 404) and sees only its own tenant
-in another user's membership. Roles come from the platform's role source; until the assignment
-store (T48) exists, "may administer users" means the caller holds ``tenant_admin`` or
-``platform_admin``. Invitations are gated the same way, so only an administrator can probe
-whether a login exists (``login_unavailable``).
+in another user's membership. Roles come from the platform's role source (assignments, T48);
+"may administer users" means the caller holds the ``user.manage`` permission (platform
+administrators, ``tenant_admin``, or a custom role that includes it). Invitations are gated
+the same way, so only an administrator can probe whether a login exists
+(``login_unavailable``).
 
 One-time secrets (invitation and reset tokens) appear once in the response to the call that
 made them; an ``Idempotency-Key`` replay returns the same user without the token.
@@ -51,9 +52,11 @@ from cyberrange.domain import (
     DomainValidationError,
     PlatformRole,
     PolicyDeniedError,
-    Role,
 )
 from cyberrange.identity import Session, User, UserStatus
+from cyberrange.policy import NoCustomRoles, RoleResolver
+from cyberrange.policy.catalog import USER_MANAGE
+from cyberrange.rbac import principal_holds, requires_permission
 
 router = APIRouter(tags=["identity"])
 
@@ -311,6 +314,20 @@ class AdminScope:
     platform_admin: bool
 
 
+def _holds_user_manage(g: Any) -> bool:
+    """Whether the caller holds the ``user.manage`` catalog permission (task T48): through a
+    platform role, a custom role or ``tenant_admin``."""
+    source = g.s.role_source
+    resolver = source if isinstance(source, RoleResolver) else NoCustomRoles()
+    return principal_holds(
+        g.principal.roles,
+        USER_MANAGE,
+        tenant=g.principal.tenant,
+        resolver=resolver,
+        bundle=g.s.policy.bundle,
+    )
+
+
 @authorizes
 def user_admin(
     g: GateDep,
@@ -321,11 +338,12 @@ def user_admin(
 ) -> AdminScope:
     roles = set(g.principal.roles)
     is_platform = PlatformRole.PLATFORM_ADMIN.value in roles
-    allowed = is_platform if scope == "platform" else (is_platform or Role.TENANT_ADMIN in roles)
+    holds = _holds_user_manage(g)
+    allowed = (is_platform and holds) if scope == "platform" else holds
     if not allowed:
         g.event("identity.user_admin", "user", "-", AuditOutcome.DENIED, details={"scope": scope})
         raise PolicyDeniedError(
-            "user administration needs the tenant administrator role"
+            f"user administration needs the {USER_MANAGE} permission"
             if scope == "tenant"
             else "platform scope needs the platform administrator role",
             code="user_admin_required",
@@ -337,6 +355,7 @@ def user_admin(
     )
 
 
+requires_permission(user_admin, USER_MANAGE)
 AdminDep = Annotated[AdminScope, Depends(user_admin)]
 
 

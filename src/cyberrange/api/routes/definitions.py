@@ -40,11 +40,18 @@ from cyberrange.catalog.definition_store import DefinitionStore
 from cyberrange.catalog.package import ICON_FILE, README_FILE
 from cyberrange.catalog.registry import DefinitionRegistry, RolePermissions
 from cyberrange.domain import DefinitionStatus, IdPrefix, Visibility
-from cyberrange.policy import Action
+from cyberrange.policy import Action, RoleResolver
 
 router = APIRouter(prefix="/definitions", tags=["definitions"])
 
 _BUILD_LOCK = threading.Lock()
+
+
+def _custom_roles(services: Services) -> RoleResolver | None:
+    """The role source's custom-role resolver (task T48), so a custom role holding
+    ``definition.manage`` works here as it does in the policy engine."""
+    source = services.role_source
+    return source if isinstance(source, RoleResolver) else None
 
 
 def _build_registry(services: Services, permissions: Any) -> DefinitionRegistry:
@@ -61,7 +68,7 @@ def _build_registry(services: Services, permissions: Any) -> DefinitionRegistry:
         clock=services.clock,
         ids=services.ids,
         audit=services.audit,
-        permissions=permissions or RolePermissions(),
+        permissions=permissions or RolePermissions(_custom_roles(services)),
     )
     install_starters(registry)
     return registry
