@@ -61,7 +61,35 @@ _CODE_STATUS: dict[str, int] = {
     "approval_required": 403,
     "extension_limit": 409,
     "rollback_failed": 500,
+    # evidence recovery (task T37): an unbound package is a state precondition, not bad input
+    "recovery_unbound": 409,
+    # transport and browser-session guards (task T45)
+    "request_too_large": 413,
+    "csrf_invalid": 403,
+    "csrf_origin": 403,
+    "tenant_required": 422,
 }
+
+
+class ServiceUnavailableError(CyberRangeError):
+    """A dependency the platform needs is down; the same request may succeed later (HTTP 503
+    with ``Retry-After``). Carries ``retry_after_seconds`` in ``details``."""
+
+    default_code = "service_unavailable"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        retry_after_seconds: int = 30,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            code=code,
+            details={**(details or {}), "retry_after_seconds": retry_after_seconds},
+        )
 
 
 def status_for(exc: CyberRangeError) -> int:
@@ -70,6 +98,8 @@ def status_for(exc: CyberRangeError) -> int:
         return _CODE_STATUS[exc.code]
     if isinstance(exc, UnauthenticatedError):
         return 401
+    if isinstance(exc, ServiceUnavailableError):
+        return 503
     if isinstance(exc, PolicyDeniedError):
         return 403
     if isinstance(exc, NotFoundError | RunNotFoundError | WorkflowNotFoundError):
@@ -100,9 +130,11 @@ _TITLES = {
     404: "Not found",
     405: "Method not allowed",
     409: "Conflict",
+    413: "Request too large",
     422: "Unprocessable request",
     500: "Internal error",
     502: "Backend operation failed",
+    503: "Service unavailable",
 }
 
 
@@ -163,7 +195,12 @@ def problem_body(exc: CyberRangeError, instance: str | None = None) -> tuple[int
 
 def domain_problem(exc: CyberRangeError, instance: str | None = None) -> JSONResponse:
     status, body = problem_body(exc, instance)
-    headers = {"WWW-Authenticate": 'Bearer realm="cyberrange"'} if status == 401 else None
+    headers: dict[str, str] | None = None
+    if status == 401:
+        headers = {"WWW-Authenticate": 'Bearer realm="cyberrange"'}
+    elif status == 503:
+        wait = exc.details.get("retry_after_seconds", 30)
+        headers = {"Retry-After": str(wait if isinstance(wait, int) and wait > 0 else 30)}
     return JSONResponse(body, status_code=status, media_type=PROBLEM_MEDIA_TYPE, headers=headers)
 
 

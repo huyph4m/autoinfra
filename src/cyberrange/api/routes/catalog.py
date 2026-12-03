@@ -8,11 +8,23 @@ from fastapi import APIRouter
 
 from cyberrange.api import schemas as m
 from cyberrange.api.context import GateDep, not_found
+from cyberrange.api.pagination import ListQueryDep, ListSpec, dict_sorts, paginate
 from cyberrange.api.views import diagnostics_view
 from cyberrange.catalog import ComponentNotFoundError, TemplateNotFoundError
 from cyberrange.policy import Action
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
+
+_COMPONENTS = ListSpec[dict[str, Any]](
+    sorts=dict_sorts("id", "display_name", "category", "node_type"),
+    default_sort=None,  # the palette's own order is what the designer shows
+    search=lambda d: (d.get("id"), d.get("display_name"), d.get("category"), d.get("description")),
+)
+_TEMPLATES = ListSpec[dict[str, Any]](
+    sorts=dict_sorts("id", "display_name", "category"),
+    default_sort="id",
+    search=lambda d: (d.get("id"), d.get("display_name"), d.get("category"), d.get("description")),
+)
 
 
 @router.get(
@@ -20,10 +32,10 @@ router = APIRouter(prefix="/catalog", tags=["catalog"])
     response_model=m.ItemList,
     summary="Approved component palette (designer node creator)",
 )
-def list_components(g: GateDep) -> m.ItemList:
+def list_components(g: GateDep, query: ListQueryDep) -> m.ItemList:
     g.require(Action.CATALOG_VIEW, resource_type="catalog")
-    items = list(g.s.components.palette())
-    return m.ItemList(items=items, count=len(items))
+    page = paginate(list(g.s.components.palette()), query, _COMPONENTS)
+    return m.ItemList(items=list(page.items), **page.meta())
 
 
 @router.get("/components/{component_id}", response_model=dict[str, Any])
@@ -40,10 +52,10 @@ def get_component(component_id: str, g: GateDep) -> dict[str, Any]:
     response_model=m.ItemList,
     summary="Topology template gallery (designer templates page)",
 )
-def list_templates(g: GateDep) -> m.ItemList:
+def list_templates(g: GateDep, query: ListQueryDep) -> m.ItemList:
     g.require(Action.CATALOG_VIEW, resource_type="catalog")
-    items = list(g.s.templates.gallery())
-    return m.ItemList(items=items, count=len(items))
+    page = paginate(list(g.s.templates.gallery()), query, _TEMPLATES)
+    return m.ItemList(items=list(page.items), **page.meta())
 
 
 @router.get("/templates/{template_id}", response_model=dict[str, Any])

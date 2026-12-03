@@ -1,13 +1,16 @@
-"""The FastAPI application factory (task T16; plan §3 portal/API).
+"""The FastAPI application factory (tasks T16, T45; plan §3 portal/API).
 
 ``create_app(settings, ...)`` builds the services (the composition root in
-:mod:`cyberrange.api.services`), installs the problem-response handlers and mounts every
-router under ``/api/v1``. Run it with ``uvicorn "cyberrange.api:create_app" --factory``.
+:mod:`cyberrange.api.services`), installs the problem-response handlers and the transport
+guards (request size limit, response headers) and mounts every discovered router under
+``/api/v1`` (:func:`cyberrange.api.routers.discover_routers`; nothing is registered by hand).
+Run it with ``uvicorn "cyberrange.api:create_app" --factory``.
 
-Identity is pluggable: pass ``identity_provider`` (anything implementing
-:class:`~cyberrange.api.identity.IdentityProvider`); otherwise ``settings.identity`` picks the
-fail-closed deny-all provider (default) or the **non-production** test-header provider.
-Authorization is always the T03 policy engine, tenant scoping is always applied (see
+Identity is sessions (:class:`~cyberrange.api.identity.SessionIdentityProvider`): a bearer
+token for the CLI, an ``HttpOnly``/``Secure``/``SameSite`` cookie plus CSRF token for browsers.
+``identity_provider`` is a **Python argument for the test suite** (the header-trusting
+:class:`~cyberrange.api.testing.TestHeaderIdentityProvider`); no setting selects it.
+Authorization is always the policy engine, tenant scoping is always applied (see
 :mod:`cyberrange.api.context`).
 """
 
@@ -21,26 +24,9 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 
 from cyberrange.api.errors import PROBLEM_MEDIA_TYPE, install_error_handlers
-from cyberrange.api.identity import (
-    NON_PRODUCTION_HEADER,
-    NON_PRODUCTION_MARKER,
-    DenyAllIdentityProvider,
-    IdentityProvider,
-    TestHeaderIdentityProvider,
-)
-from cyberrange.api.routes import (
-    access,
-    catalog,
-    definitions,
-    evidence,
-    governance,
-    poc,
-    ranges,
-    reservations,
-    runs,
-    testcases,
-    topologies,
-)
+from cyberrange.api.identity import IdentityProvider, SessionIdentityProvider
+from cyberrange.api.middleware import RequestSizeLimit, ResponseHeaders
+from cyberrange.api.routers import discover_routers
 from cyberrange.api.schemas import Problem
 from cyberrange.api.services import Services, build_services
 from cyberrange.api.settings import Settings
@@ -51,32 +37,35 @@ LOG = logging.getLogger("cyberrange.api")
 API_PREFIX = "/api/v1"
 
 _DESCRIPTION = """\
-REST API of the cyber range platform: catalog and templates, topologies and revisions,
-reservations, ranges, test cases and stimulus-plan resolution, runs, evidence, access grants,
-POC charters/sessions/bake-offs/closeout (`/poc`) and audit.
+REST API of the cyber range platform: sign-in and user administration (`/auth`, `/users`),
+catalog and templates, topologies and revisions, reservations, ranges, test cases and
+stimulus-plan resolution, runs, evidence, access grants, POC charters/sessions/bake-offs/closeout
+(`/poc`) and audit.
 
 * **Errors** are `application/problem+json` with a stable `code` (see `Problem`).
-* **Identity** is pluggable. The MVP ships a header-based test provider that is **not for
-  production**; every route except `/health` needs an identity and is authorised by the
-  policy engine and scoped to the caller's tenant. Another tenant's resources are 404.
+* **Identity** is a session: `POST /auth/sign-in` with `delivery=bearer` returns a token for
+  `Authorization: Bearer`; the default sets an HttpOnly, Secure, SameSite=Strict cookie and
+  returns a CSRF token that browser requests change state with in `X-CSRF-Token`. Every route
+  but the public ones (health, sign-in, accept-invitation, complete-reset) needs a session and
+  is authorised by the policy engine and scoped to the caller's tenant. Another tenant's
+  resources are 404.
+* **Lists** share one convention: `limit`, `offset`, `sort`, `q` and exact-match filters; the
+  envelope is `items`, `count`, `total`, `limit`, `offset`, `next_offset`.
 * **Idempotency**: mutating `POST` routes accept an `Idempotency-Key` header.
+* **Size**: a request body over the configured limit is a 413 before it is parsed.
 * **Long operations** (provision, reset, teardown, run start) answer `202` with a job to poll
   at `/api/v1/jobs/{id}`.
 """
 
-_ROUTERS = (
-    governance.router,
-    catalog.router,
-    definitions.router,
-    topologies.router,
-    reservations.router,
-    ranges.router,
-    testcases.router,
-    runs.router,
-    evidence.router,
-    access.router,
-    poc.router,
+PUBLIC_PATHS = frozenset(
+    {
+        f"{API_PREFIX}/health",
+        f"{API_PREFIX}/auth/sign-in",
+        f"{API_PREFIX}/auth/accept-invitation",
+        f"{API_PREFIX}/auth/complete-reset",
+    }
 )
+"""Routes that need no identity (documented as such in the OpenAPI document)."""
 
 
 def create_app(
@@ -94,11 +83,7 @@ def create_app(
         services = build_services(settings, clock=clock, ids=ids, **service_overrides)
     settings = services.settings
     if identity_provider is None:
-        identity_provider = (
-            TestHeaderIdentityProvider()
-            if settings.identity == "test_headers"
-            else DenyAllIdentityProvider()
-        )
+        identity_provider = SessionIdentityProvider(services.identity, services.role_source)
     if not identity_provider.production_ready:
         LOG.warning(
             "identity provider %r trusts request headers and is NOT for production",
@@ -123,23 +108,36 @@ def create_app(
             403: {"model": Problem, "description": "The policy engine denied the action."},
             404: {"model": Problem, "description": "Not found (or another tenant's resource)."},
             409: {"model": Problem, "description": "Conflicts with the resource state."},
+            413: {"model": Problem, "description": "The request body is over the size limit."},
             422: {"model": Problem, "description": "Invalid request or document."},
         },
     )
     app.state.services = services
     app.state.identity_provider = identity_provider
     install_error_handlers(app)
-    for router in _ROUTERS:
+    for router in discover_routers():
         app.include_router(router, prefix=API_PREFIX)
+    # path prefix -> bytes. The package import route enforces the registry's exact archive limit
+    # itself and answers 422 package_too_large, so the generic cap is only a coarse outer bound.
+    app.state.body_limit_overrides = {f"{API_PREFIX}/definitions/import": 16 * 1024 * 1024}
+
+    def body_limit(path: str) -> int:
+        overrides: dict[str, int] = app.state.body_limit_overrides
+        best = max((p for p in overrides if path.startswith(p)), key=len, default=None)
+        return overrides[best] if best is not None else settings.max_request_bytes
+
+    app.add_middleware(RequestSizeLimit, limit=body_limit)
+    app.add_middleware(ResponseHeaders)
     # static designer bundle at /designer (GET only, outside the API schema and its auth)
     mount_designer(app)
 
-    if not identity_provider.production_ready:
+    marker: tuple[str, str] | None = getattr(identity_provider, "response_marker", None)
+    if not identity_provider.production_ready and marker is not None:
 
         @app.middleware("http")
         async def mark_non_production(request: Request, call_next: Any) -> Response:
             response: Response = await call_next(request)
-            response.headers[NON_PRODUCTION_HEADER] = NON_PRODUCTION_MARKER
+            response.headers[marker[0]] = marker[1]
             return response
 
     security = identity_provider.openapi_security()
@@ -151,8 +149,10 @@ def create_app(
             if security:
                 schema.setdefault("components", {})["securitySchemes"] = security
                 schema["security"] = [{name: []} for name in security]
-            # the health route needs no identity
-            schema["paths"][f"{API_PREFIX}/health"]["get"]["security"] = []
+            # the public routes need no identity
+            for path in PUBLIC_PATHS:
+                for operation in schema["paths"][path].values():
+                    operation["security"] = []
             app.openapi_schema = schema
         return app.openapi_schema
 

@@ -29,7 +29,6 @@ CRED_REF = "secret://sites/lab-east/vcenter-service-account"
 
 def fake_services(tmp_path: Path) -> Services:
     settings = Settings(
-        identity="test_headers",
         job_executor="inline",
         inventory_file=esxi_inventory_file(tmp_path),
         tenant_quotas={TENANT: BIG_QUOTA},

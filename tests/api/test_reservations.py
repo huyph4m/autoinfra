@@ -25,7 +25,7 @@ from .conftest import (
 
 
 def test_a_tenant_without_a_quota_is_denied(make_env: Any) -> None:
-    env = make_env(settings=Settings(identity="test_headers"))  # no quotas anywhere
+    env = make_env(settings=Settings())  # no quotas anywhere
     revision = approved_revision(env.api)
     response = env.api.post(
         "/reservations", TRAINER, {"revision_id": revision["id"], "window": window(env)}

@@ -7,8 +7,9 @@ from datetime import datetime
 from fastapi import APIRouter, Query, Request
 
 from cyberrange.api import schemas as m
-from cyberrange.api.context import GateDep, get_services
-from cyberrange.domain import DomainValidationError
+from cyberrange.api.context import GateDep, PublicDep, get_services
+from cyberrange.api.pagination import ListQueryDep, ListSpec, paginate
+from cyberrange.audit import AuditRecord
 from cyberrange.policy import Action
 
 API_VERSION = "v1"
@@ -21,7 +22,7 @@ router = APIRouter(tags=["governance"])
     response_model=m.Health,
     summary="Liveness; the only route that needs no identity",
 )
-def health(request: Request) -> m.Health:
+def health(request: Request, _public: PublicDep) -> m.Health:
     services = get_services(request)
     return m.Health(
         status="ok", api_version=API_VERSION, policy_version=services.policy.ref.version
@@ -43,6 +44,13 @@ def get_policy(g: GateDep) -> m.PolicyView:
     )
 
 
+_AUDIT = ListSpec[AuditRecord](
+    sorts={"sequence": lambda r: r.sequence, "at": lambda r: r.event.timestamp},
+    default_sort="sequence",
+    search=lambda r: (r.event.action, r.event.actor, r.event.subject_id, r.event.subject_type),
+)
+
+
 @router.get(
     "/audit",
     response_model=m.AuditPage,
@@ -58,14 +66,10 @@ def query_audit(
     start: datetime | None = None,
     end: datetime | None = None,
     after_sequence: int = Query(default=0, ge=0),
-    limit: int = Query(default=100, ge=1),
+    *,
+    query: ListQueryDep,
 ) -> m.AuditPage:
     g.require(Action.AUDIT_VIEW, resource_type="audit")
-    maximum = g.s.settings.audit_page_max
-    if limit > maximum:
-        raise DomainValidationError(
-            f"limit may be at most {maximum}", code="limit_too_large", details={"max": maximum}
-        )
     records = [
         r
         for r in g.s.audit.query(
@@ -80,7 +84,7 @@ def query_audit(
         )
         if r.sequence > after_sequence
     ]
-    page = records[:limit]
+    page = paginate(records, query, _AUDIT, max_limit=g.s.settings.audit_page_max)
     return m.AuditPage(
         items=[
             m.AuditRecordView(
@@ -89,8 +93,8 @@ def query_audit(
                 previous_hash=r.previous_hash,
                 event=r.event.to_data(),
             )
-            for r in page
+            for r in page.items
         ],
-        count=len(page),
-        next_after_sequence=page[-1].sequence if len(records) > limit else None,
+        next_after_sequence=page.items[-1].sequence if page.next_offset is not None else None,
+        **page.meta(),
     )

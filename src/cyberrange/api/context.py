@@ -20,6 +20,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from cyberrange.api.identity import SessionContext, session_context
 from cyberrange.api.services import Services
 from cyberrange.api.store import IdempotencyState
 from cyberrange.domain import (
@@ -42,12 +43,34 @@ IDEMPOTENCY_HEADER = "Idempotency-Key"
 _KEY_PATTERN_OK = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.:/-")
 
 
+def authorizes[F: Callable[..., Any]](dependency: F) -> F:
+    """Mark a dependency as one that authenticates and/or authorises its route.
+
+    ``tests/api/core/test_authorization_walk.py`` fails for any registered route whose
+    dependency tree holds no marked dependency (and is not an explicitly allowed public
+    route), so a new route cannot ship without going through one."""
+    dependency.__cr_authorizes__ = True  # type: ignore[attr-defined]
+    return dependency
+
+
+def is_authorizing(dependency: Callable[..., Any]) -> bool:
+    return getattr(dependency, "__cr_authorizes__", False) is True
+
+
+def public() -> None:
+    """Marks a route that deliberately needs no identity (listed in the walk test)."""
+
+
+PublicDep = Annotated[None, Depends(public)]
+
+
 def get_services(request: Request) -> Services:
     services = request.app.state.services
     assert isinstance(services, Services)
     return services
 
 
+@authorizes
 def get_principal(request: Request) -> Principal:
     """Authenticate through the configured provider (401 if it refuses)."""
     provider = request.app.state.identity_provider
@@ -56,6 +79,14 @@ def get_principal(request: Request) -> Principal:
     return principal
 
 
+@authorizes
+def get_session(request: Request) -> SessionContext:
+    """The session of the request (bearer or cookie, CSRF-checked for browser changes). Only
+    for self-service routes; everything else goes through :func:`get_principal`."""
+    return session_context(request, get_services(request).identity)
+
+
+SessionDep = Annotated[SessionContext, Depends(get_session)]
 ServicesDep = Annotated[Services, Depends(get_services)]
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
 
@@ -207,6 +238,7 @@ class Gate:
         return decision.enforce()
 
 
+@authorizes
 def gate(services: ServicesDep, principal: PrincipalDep) -> Gate:
     return Gate(services, principal)
 
@@ -255,8 +287,12 @@ def run_idempotent(
     work: Callable[[], BaseModel | dict[str, Any]],
     *,
     location: Callable[[dict[str, Any]], str | None] | None = None,
+    redact: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> JSONResponse:
     """Run ``work`` once per ``Idempotency-Key`` and answer ``status_code`` with its body.
+
+    ``redact`` maps the body to what is **stored and replayed** (the first response is
+    unredacted): a one-time secret such as an invitation token must not sit in the record.
 
     Without a key it simply runs. With one, the first execution is recorded atomically:
     a repeat with the same body replays the stored response (``Idempotent-Replayed: true``),
@@ -304,7 +340,12 @@ def run_idempotent(
         services.api_store.abandon_idempotent(principal.tenant, principal.id, scope, key)
         raise
     services.api_store.complete_idempotent(
-        principal.tenant, principal.id, scope, key, status_code, body
+        principal.tenant,
+        principal.id,
+        scope,
+        key,
+        status_code,
+        body if redact is None else redact(body),
     )
     return respond(body, False)
 

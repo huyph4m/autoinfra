@@ -13,11 +13,10 @@ from cyberrange.api import (
     IdentityProvider,
     Services,
     Settings,
-    TestHeaderIdentityProvider,
     build_services,
     create_app,
 )
-from cyberrange.api.identity import NON_PRODUCTION_HEADER
+from cyberrange.api.testing import NON_PRODUCTION_HEADER, TestHeaderIdentityProvider
 from cyberrange.domain import (
     DEFAULT_EPOCH,
     DomainValidationError,
@@ -40,7 +39,7 @@ def request_with(headers: dict[str, str]) -> Request:
 
 
 def test_settings_are_strict_and_fail_closed() -> None:
-    assert Settings().identity == "none" and Settings().storage == "memory"
+    assert Settings().storage == "memory" and Settings().bootstrap_admin is None
     assert Settings().tenant_quotas == {}  # no quota: every reservation is denied
     with pytest.raises(DomainValidationError):
         Settings(storage="sqlite")  # needs data_dir
@@ -49,7 +48,7 @@ def test_settings_are_strict_and_fail_closed() -> None:
     with pytest.raises(DomainValidationError):
         Settings(tenant_quotas={"t": {"vcpu": -1}})
     with pytest.raises(ValueError):
-        Settings(identity="oidc")  # type: ignore[arg-type]
+        Settings(identity="test_headers")  # type: ignore[arg-type]  # not selectable (T45)
     with pytest.raises(ValueError):
         Settings(surprise=1)  # type: ignore[call-arg]
 
@@ -59,12 +58,11 @@ def test_settings_from_environment(tmp_path: Path) -> None:
         {
             "CYBERRANGE_STORAGE": "sqlite",
             "CYBERRANGE_DATA_DIR": str(tmp_path),
-            "CYBERRANGE_IDENTITY": "test_headers",
             "CYBERRANGE_JOB_EXECUTOR": "inline",
         }
     )
     assert settings.storage == "sqlite" and settings.data_dir == tmp_path
-    assert settings.identity == "test_headers" and settings.job_executor == "inline"
+    assert settings.job_executor == "inline"
     assert Settings.from_env({}) == Settings()
     with pytest.raises(ValueError):
         Settings.from_env({"CYBERRANGE_STORAGE": "oracle"})
@@ -146,7 +144,7 @@ def test_esxi_sites_compose_with_the_fake_client_by_default(tmp_path: Path) -> N
 
 def test_create_app_accepts_prebuilt_services() -> None:
     services = build_services(
-        Settings(identity="test_headers", job_executor="inline"),
+        Settings(job_executor="inline"),
         clock=FixedClock(DEFAULT_EPOCH),
         ids=SequentialIdFactory(),
     )
