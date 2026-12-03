@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .conftest import World, window
+from .conftest import AUTHOR, World, window
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,36 @@ class Route:
         path = self.path
         for key, value in ids.items():
             path = path.replace(key, value)
+        if "{definition}" in path:
+            path = path.replace("{definition}", _definition_id(w))
         return path
+
+
+_DEFINITION_MANIFEST = {
+    "id": "acme-sensor",
+    "version": "1.0.0",
+    "display_name": "Acme sensor",
+    "category": "security",
+    "kind": "sensor",
+    "ports": [{"id": "mgmt", "type": "management"}],
+    "engine": {"name": "simulated", "entry_point": "iac/main.sim.yaml"},
+}
+
+
+def _definition_body(w: World) -> dict[str, Any]:
+    return {
+        "manifest": _DEFINITION_MANIFEST,
+        "files": {"iac/main.sim.yaml": "engine: simulated\n"},
+    }
+
+
+def _definition_id(w: World) -> str:
+    """The ID of a registered tenant-a draft (registering is idempotent by package digest)."""
+    if "definition" not in w.ids:
+        response = w.api.post("/definitions", AUTHOR, _definition_body(w))
+        assert response.status_code == 201, response.text
+        w.ids["definition"] = response.json()["id"]
+    return w.ids["definition"]
 
 
 def _doc(w: World) -> dict[str, Any]:
@@ -137,6 +166,19 @@ ROUTES: tuple[Route, ...] = (
         "/reservations/{sandbox}/quarantine/lift",
         lambda w: {"reason": "test"},
     ),
+    # node definitions: catalog.view (or a definition permission) to enter; registering,
+    # submitting, deprecating and exporting need definition.manage, approving definition.approve
+    Route("GET", "/definitions", resource=False),
+    Route("GET", "/definitions/palette", resource=False),
+    Route("POST", "/definitions", _definition_body, resource=False),
+    Route("POST", "/definitions/import", lambda w: {}, resource=False),
+    Route("GET", "/definitions/{definition}"),
+    Route("GET", "/definitions/{definition}/icon"),
+    Route("GET", "/definitions/{definition}/readme"),
+    Route("GET", "/definitions/{definition}/export"),
+    Route("POST", "/definitions/{definition}/submit"),
+    Route("POST", "/definitions/{definition}/approve"),
+    Route("POST", "/definitions/{definition}/deprecate", lambda w: {}),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})
