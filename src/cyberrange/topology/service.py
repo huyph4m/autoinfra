@@ -37,7 +37,7 @@ from cyberrange.topology.revisions import (
     revision_to_yaml,
 )
 from cyberrange.topology.store import RevisionStore
-from cyberrange.topology.validation import check_min_prefixlen, validate_topology
+from cyberrange.topology.validation import check_min_prefixlen, validate_data, validate_topology
 
 _SUBJECT = "topology_revision"
 
@@ -110,6 +110,16 @@ class RevisionService:
         """Validate a topology against the current approvals (no side effects)."""
         return validate_topology(
             topology,
+            self._approvals,
+            min_prefixlen=self._min_prefixlen,
+            definitions=self._definitions,
+        )
+
+    def validate_data(self, data: Mapping[str, Any] | str) -> ValidationReport:
+        """Validate an unparsed topology document with this service's approvals and
+        definition lookup (schema and structural failures become diagnostics)."""
+        return validate_data(
+            data,
             self._approvals,
             min_prefixlen=self._min_prefixlen,
             definitions=self._definitions,

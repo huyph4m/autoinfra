@@ -73,7 +73,16 @@ from cyberrange.api.sites import (
 )
 from cyberrange.api.store import ApiStore, InMemoryApiStore, SqliteApiStore
 from cyberrange.audit import AuditStore, InMemoryAuditStore, SqliteAuditStore
-from cyberrange.catalog import ComponentCatalog, TemplateCatalog
+from cyberrange.catalog import (
+    ChainedApprovalLookup,
+    ComponentCatalog,
+    DefinitionRegistry,
+    DefinitionStore,
+    InMemoryDefinitionStore,
+    SqliteDefinitionStore,
+    TemplateCatalog,
+    install_starters,
+)
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
 from cyberrange.domain import (
     ApprovalRecord,
@@ -155,6 +164,9 @@ class Services:
     audit: AuditStore
     policy: PolicyEngine
     components: ComponentCatalog
+    definitions: DefinitionRegistry
+    """Node definition registry (T43), with the built-in starters installed. Topology
+    validation, approval and compilation resolve pinned definitions through it (T44)."""
     templates: TemplateCatalog
     revisions: RevisionService
     inventory: Inventory
@@ -351,11 +363,23 @@ def _build_services(
     )
     components = ComponentCatalog.load_default()
     templates = TemplateCatalog.load_default(components)
+    definition_store: DefinitionStore
+    if sqlite:
+        definition_store = track(
+            SqliteDefinitionStore(root / "definitions.db", root / "definition-blobs")
+        )
+    else:
+        definition_store = InMemoryDefinitionStore()
+    definitions = DefinitionRegistry(store=definition_store, clock=clock, ids=ids, audit=audit)
+    install_starters(definitions)
     revisions = RevisionService(
         store=track(SqliteRevisionStore(root / "revisions.db"))
         if sqlite
         else InMemoryRevisionStore(),
-        approvals=components,
+        # The component catalog answers first; the registry only answers names the catalog
+        # does not know. Pins are resolved per tenant through ``definitions.lookup``.
+        approvals=ChainedApprovalLookup(components, definitions),
+        definitions=definitions.lookup,
         clock=clock,
         ids=ids,
         audit=audit,
@@ -459,6 +483,7 @@ def _build_services(
         ids=ids,
         audit=audit,
         route_matrices=CharterRouteMatrixSource(charters),
+        definitions=definitions.lookup,
     )
     workflow_store = (
         track(SqliteWorkflowStore(root / "workflow.db")) if sqlite else InMemoryWorkflowStore()
@@ -605,6 +630,7 @@ def _build_services(
         audit=audit,
         policy=policy,
         components=components,
+        definitions=definitions,
         templates=templates,
         revisions=revisions,
         inventory=inventory,

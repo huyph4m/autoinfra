@@ -10,16 +10,15 @@ registry checks them after the tenant-scoped lookup, and the approver is never t
 ``iac/`` content is only ever returned to a caller with ``definition.manage``: the palette
 never includes it, ``get`` lists files only for managers and export is manage-only.
 
-The registry is created on first use from the application's services (sqlite under the data
-directory when the API uses sqlite storage, else in memory) and seeded with the eight starter
-definitions; a deployment or test may set ``app.state.definition_registry`` beforehand.
+The registry is the one the application's services compose (``Services.definitions``: sqlite
+under the data directory when the API uses sqlite storage, else in memory, seeded with the
+eight starter definitions); a deployment or test may set ``app.state.definition_registry``.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
-import threading
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -28,56 +27,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from cyberrange.api import schemas as m
 from cyberrange.api.context import Gate, GateDep, entity_id
 from cyberrange.api.pagination import ListQueryDep, ListSpec, dict_sorts, paginate
-from cyberrange.api.services import Services
 from cyberrange.catalog import (
-    InMemoryDefinitionStore,
     PackageRejectedError,
-    SqliteDefinitionStore,
-    install_starters,
     record_view,
 )
-from cyberrange.catalog.definition_store import DefinitionStore
 from cyberrange.catalog.package import ICON_FILE, README_FILE
-from cyberrange.catalog.registry import DefinitionRegistry, RolePermissions
+from cyberrange.catalog.registry import DefinitionRegistry
 from cyberrange.domain import DefinitionStatus, IdPrefix, Visibility
 from cyberrange.policy import Action
 
 router = APIRouter(prefix="/definitions", tags=["definitions"])
 
-_BUILD_LOCK = threading.Lock()
-
-
-def _build_registry(services: Services, permissions: Any) -> DefinitionRegistry:
-    store: DefinitionStore
-    settings = services.settings
-    if settings.storage == "sqlite" and settings.data_dir is not None:
-        root = settings.data_dir
-        store = SqliteDefinitionStore(root / "definitions.db", root / "definition-blobs")
-        services._closers.append(store.close)
-    else:
-        store = InMemoryDefinitionStore()
-    registry = DefinitionRegistry(
-        store=store,
-        clock=services.clock,
-        ids=services.ids,
-        audit=services.audit,
-        permissions=permissions or RolePermissions(),
-    )
-    install_starters(registry)
-    return registry
-
 
 def get_registry(request: Request) -> DefinitionRegistry:
     state = request.app.state
-    registry = getattr(state, "definition_registry", None)
-    if registry is None:
-        with _BUILD_LOCK:
-            registry = getattr(state, "definition_registry", None)
-            if registry is None:
-                registry = _build_registry(
-                    state.services, getattr(state, "definition_permissions", None)
-                )
-                state.definition_registry = registry
+    # One registry per application: the one the services compose (so the compiler and the
+    # revision service see the same definitions); a test may set ``definition_registry``.
+    registry = getattr(state, "definition_registry", None) or state.services.definitions
     assert isinstance(registry, DefinitionRegistry)
     return registry
 
