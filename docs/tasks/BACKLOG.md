@@ -1437,7 +1437,7 @@ T37 (API status-code polish) is folded into T45 as its criterion 9.
 ## T38 — Kernel input limits: YAML aliases, document size, value length
 
 **From:** H-T01 adjustment, criteria 9–10 (the handover's §4.2 findings that reproduce on the merged kernel).
-**Owns:** `src/cyberrange/domain/`, `tests/domain/`, `docs/domain.md`
+**Owns:** `src/cyberrange/domain/`, `tests/domain/`, `docs/domain.md`, `src/cyberrange/api/sites.py` (switch to the kernel loader), `tests/api/test_t38_*.py`
 **Depends:** —
 
 Measured on the merged kernel: `domain.common.serialization.load_yaml` accepts anchors and
