@@ -1629,7 +1629,7 @@ Acceptance:
 ## T48 — Role and permission management
 
 **From:** H-T29. Decision D10.
-**Owns:** `src/cyberrange/rbac/`, `tests/rbac/`, `src/cyberrange/api/routers/rbac.py`, `tests/api/rbac/`
+**Owns:** `src/cyberrange/rbac/`, `tests/rbac/`, `src/cyberrange/api/routers/rbac.py`, `tests/api/rbac/`; widened by the orchestrator: `src/cyberrange/policy/catalog.py` and `tests/policy/test_permission_catalog.py` (administration permissions `user.manage`, `role.view`, `role.manage`, `role.assign`), `src/cyberrange/api/routers/identity.py` (user administration gated by `user.manage`), the role-source wiring in `src/cyberrange/api/services.py` and `src/cyberrange/api/routes/definitions.py`, the bootstrap-assignment setting in `src/cyberrange/api/settings.py` (decision D17), `/rbac` rows in `tests/api/routes_table.py` and `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, and `docs/openapi.json`. Route-table coverage is never weakened by exclusion. **D17 (orchestrator):** approver-grade built-in roles are never minted through the API; the operator seeds initial assignments through configuration (`bootstrap_assignments`: user, built-in role, tenant), applied idempotently at start-up and audited with a system actor, the same trust level as `bootstrap_admin`
 **Depends:** T41 T45
 
 Scope: the permission catalog read-only, grouped by area; built-in roles read-only; custom roles as named, versioned permission sets (stored; implements T41's `RoleResolver`); assignments binding a user to a role at platform, tenant or project scope; effective-permission query with explanations; the guards of invariant 15. Changes take effect on the next request.
