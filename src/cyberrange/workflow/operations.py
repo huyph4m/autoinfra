@@ -45,7 +45,6 @@ lacks an operation the request needs (ESXi has no suspend/resume) is refused wit
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -67,8 +66,10 @@ from cyberrange.domain import (
     RangeState,
     StateMachine,
     canonical_hash,
+    canonical_json,
     derive_key,
     ensure_utc,
+    load_json,
 )
 from cyberrange.workflow.errors import WorkflowError, WorkflowStateError
 from cyberrange.workflow.model import (
@@ -330,7 +331,7 @@ class LifecycleOperations:
     def _raise_recorded(op: OperationRecord) -> None:
         """Re-raise the error a rejected extension recorded (first run and replays alike)."""
         cls = _ERRORS.get(op.error_details.get("error_type", ""), WorkflowStateError)
-        details = {k: json.loads(v) for k, v in op.error_details.items() if k != "error_type"}
+        details = {k: load_json(v) for k, v in op.error_details.items() if k != "error_type"}
         raise cls(op.error_message or "extension rejected", code=op.error_code, details=details)
 
     # -- planning the steps ---------------------------------------------------------
@@ -570,7 +571,7 @@ class LifecycleOperations:
 
     def _reject(self, op: OperationRecord, exc: CyberRangeError) -> OperationRecord:
         """Record a rejected extension: nothing changed, so it is ``compensated``."""
-        details = {k: json.dumps(v, default=str, sort_keys=True) for k, v in exc.details.items()}
+        details = {k: canonical_json(_plain(v)) for k, v in exc.details.items()}
         details["error_type"] = type(exc).__name__
         op = op.evolve(
             status=WorkflowStatus.COMPENSATED,
@@ -911,6 +912,17 @@ class LifecycleOperations:
                 },
             )
         )
+
+
+def _plain(value: Any) -> Any:
+    """A JSON-safe copy of error details (anything else becomes its text)."""
+    if isinstance(value, Mapping):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    if isinstance(value, str | bool | int | float) or value is None:
+        return value
+    return str(value)
 
 
 def derive_step_id(operation_id: str, index: int) -> str:
