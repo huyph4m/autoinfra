@@ -64,11 +64,34 @@ def live_gateway_gate(environ: Mapping[str, str]) -> LiveGate:
     return LiveGate(True, "opted in", connection)
 
 
-def _https_transport(target: ProbeTarget) -> Transport:
-    endpoint = target.endpoint
+def _split_endpoint(endpoint: str | None) -> tuple[str, int]:
+    """``host``, ``host:port`` or ``[ipv6]:port`` to ``(host, port)``; anything malformed is
+    an unreachable gateway (never a bare ValueError)."""
+    bad = GatewayError("the connection endpoint is not usable", code=UNREACHABLE)
     if not endpoint:
-        raise GatewayError("the connection has no endpoint", code=UNREACHABLE)
-    host, _, port = endpoint.partition(":")
+        raise bad
+    host, port_text, has_port = endpoint, "", False
+    if endpoint.startswith("["):
+        host, closed, rest = endpoint[1:].partition("]")
+        if not closed or not host or (rest and not rest.startswith(":")):
+            raise bad
+        port_text, has_port = rest[1:], bool(rest)
+    elif endpoint.count(":") == 1:
+        host, _, port_text = endpoint.partition(":")
+        has_port = True
+    elif endpoint.count(":") > 1:
+        raise bad  # a bare IPv6 address is ambiguous: it must be bracketed
+    if not host:
+        raise bad
+    if not has_port:
+        return host, 443
+    if not (port_text.isascii() and port_text.isdigit()) or not 1 <= int(port_text) <= 65535:
+        raise bad
+    return host, int(port_text)
+
+
+def _https_transport(target: ProbeTarget) -> Transport:
+    host, port = _split_endpoint(target.endpoint)
     context = ssl.create_default_context()
     if not target.tls_verify:
         context.check_hostname = False
@@ -77,9 +100,7 @@ def _https_transport(target: ProbeTarget) -> Transport:
     def send(
         method: str, path: str, headers: Mapping[str, str], body: bytes | None, timeout: float
     ) -> tuple[int, bytes]:
-        conn = http.client.HTTPSConnection(
-            host, int(port) if port else 443, timeout=timeout, context=context
-        )
+        conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)
         try:
             conn.request(method, path, body=body, headers=dict(headers))
             response = conn.getresponse()

@@ -4,8 +4,8 @@
 instance, connected since, last seen, and whether the peer shook hands inside the configured
 interval. A peer the gateway does not report as recently seen is shown not connected.
 
-* ``vpn.session.view`` lists and reads; a caller without it lists nothing and reads the same
-  404 as for a missing session.
+* ``vpn.session.view`` lists and reads; a caller without it lists nothing and gets an audited
+  403 when reading one session (the same answer for every ID, so it reveals nothing).
 * ``vpn.session.revoke`` revokes one session (the gateway peer is removed first, then the
   grant and its credentials), audited. Another tenant's session and a missing one are the
   same 404.
@@ -44,8 +44,8 @@ SessionsDep = Annotated[VpnSessionService, Depends(get_vpn_sessions)]
 
 @authorizes
 def view_gate(g: GateDep) -> Gate:
-    """No refusal: the service answers an empty list or the one 404 to a caller without
-    ``vpn.session.view``."""
+    """No refusal here: the service answers an empty list (list) or an audited 403 (read) to a
+    caller without ``vpn.session.view``."""
     return g
 
 

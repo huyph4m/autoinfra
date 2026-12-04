@@ -26,6 +26,7 @@ from typing import Protocol
 
 from cyberrange.access._audit import Auditor, check_reason
 from cyberrange.access.errors import (
+    CredentialRevocationFailed,
     SessionRevocationFailed,
     VpnPermissionError,
     VpnSessionNotFound,
@@ -210,16 +211,21 @@ class VpnSessionService:
         seen, readable = self._observe()
         return self._row(grant, seen, readable, reveal=self.can_revoke(principal))
 
-    def _visible(self, principal: Principal, session_id: str) -> AccessGrant:
+    def _visible(
+        self, principal: Principal, session_id: str, *, finishing: bool = False
+    ) -> AccessGrant:
+        """The caller's tenant's live session. With ``finishing`` (revoke only) a grant that
+        is already revoked or expired but whose credentials were not revoked also resolves,
+        so a retry after a credential failure can finish the job."""
         try:
             grant = self._store.get_grant(session_id)
         except NotFoundError:
             raise VpnSessionNotFound("VPN session not found") from None
-        if (
-            grant.tenant != principal.tenant
-            or grant.status is not GrantStatus.ACTIVE
-            or grant.expires_at <= self._clock.now()
-        ):
+        live = grant.status is GrantStatus.ACTIVE and grant.expires_at > self._clock.now()
+        unfinished = (
+            finishing and grant.status is not GrantStatus.ACTIVE and not grant.credentials_revoked
+        )
+        if grant.tenant != principal.tenant or not (live or unfinished):
             raise VpnSessionNotFound("VPN session not found")
         return grant
 
@@ -227,7 +233,7 @@ class VpnSessionService:
         """Revoke one session: drop the peer, then revoke the grant and its credentials."""
         reason = check_reason(reason)
         self._require(principal, VPN_SESSION_REVOKE)
-        grant = self._visible(principal, session_id)
+        grant = self._visible(principal, session_id, finishing=True)
         seen, readable = self._observe()
         before = self._row(grant, seen, readable, reveal=True)
         details = {"reservation_id": grant.reservation_id, "identity": grant.identity}
@@ -248,7 +254,20 @@ class VpnSessionService:
                 "the gateway could not drop the peer, so the session was not revoked; retry",
                 details={"session_id": grant.id, "gateway_error": exc.code},
             ) from None
-        self._access.revoke_grant(grant.id, actor=principal.id, reason=reason)
+        try:
+            self._access.revoke_grant(grant.id, actor=principal.id, reason=reason)
+        except CredentialRevocationFailed as exc:
+            self._audit.emit(
+                actor=principal.id,
+                action="vpn.session.revoke",
+                subject_type="vpn_session",
+                subject_id=grant.id,
+                tenant=grant.tenant,
+                correlation_id=grant.correlation_id,
+                outcome=AuditOutcome.FAILURE,
+                details={**details, "error_code": exc.code, "peer_removed": True},
+            )
+            raise
         self._audit.emit(
             actor=principal.id,
             action="vpn.session.revoke",

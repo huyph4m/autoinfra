@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 
 from cyberrange.access import (
+    CredentialRevocationFailed,
     GrantStatus,
     SessionRevocationFailed,
     VpnPermissionError,
@@ -211,3 +212,52 @@ def test_the_sweep_skips_a_reservation_whose_peer_cannot_be_dropped(rig: Rig) ->
     assert rig.service.sweep_expired() == ()
     assert rig.world.access.get_grant(alice.id).status is GrantStatus.ACTIVE
     assert rig.service.sweep_expired() == (alice.id,)
+
+
+def test_a_credential_failure_is_audited_and_the_retry_finishes_the_job(rig: Rig) -> None:
+    alice = rig.grant("alice")
+    rig.world.keys.fail("revoke")
+    before = len(rig.world.audit.events)
+    with pytest.raises(CredentialRevocationFailed):
+        rig.service.revoke(ADMIN, alice.id, reason="cut")
+    assert rig.gateway.snapshot() == ()  # the peer is gone: access is cut
+    stored = rig.world.access.get_grant(alice.id)
+    assert stored.status is GrantStatus.REVOKED and not stored.credentials_revoked
+    failure = [
+        e
+        for e in rig.world.audit.events[before:]
+        if e.action == "vpn.session.revoke" and e.outcome is AuditOutcome.FAILURE
+    ]
+    assert failure and failure[0].details["error_code"] == "credential_revocation_failed"
+    assert failure[0].actor == ADMIN.id and failure[0].correlation_id == alice.correlation_id
+    # not listed or readable any more, but the retry still reaches the grant
+    assert rig.service.list_for(ADMIN) == ()
+    with pytest.raises(VpnSessionNotFound):
+        rig.service.get(ADMIN, alice.id)
+    rig.service.revoke(ADMIN, alice.id, reason="cut again")
+    assert rig.world.access.get_grant(alice.id).credentials_revoked
+    done = [
+        e
+        for e in rig.world.audit.events
+        if e.action == "vpn.session.revoke" and e.outcome is AuditOutcome.SUCCESS
+    ]
+    assert len(done) == 1
+    with pytest.raises(VpnSessionNotFound):  # finished: nothing left to retry
+        rig.service.revoke(ADMIN, alice.id, reason="again")
+
+
+def test_an_unfinished_revocation_stays_invisible_to_other_tenants(rig: Rig) -> None:
+    alice = rig.grant("alice")
+    rig.world.keys.fail("revoke")
+    with pytest.raises(CredentialRevocationFailed):
+        rig.service.revoke(ADMIN, alice.id, reason="cut")
+    with pytest.raises(VpnSessionNotFound) as foreign:
+        rig.service.revoke(ADMIN_B, alice.id, reason="not mine")
+    with pytest.raises(VpnSessionNotFound) as missing:
+        rig.service.revoke(ADMIN_B, "grt_999999", reason="not mine")
+    assert (foreign.value.code, foreign.value.message, foreign.value.details) == (
+        missing.value.code,
+        missing.value.message,
+        missing.value.details,
+    )
+    assert not rig.world.access.get_grant(alice.id).credentials_revoked

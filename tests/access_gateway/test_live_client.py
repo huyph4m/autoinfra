@@ -225,3 +225,32 @@ def test_the_gate_needs_the_variable_and_a_connection() -> None:
         {"CYBERRANGE_LIVE_VPN_GATEWAY": "1", "CYBERRANGE_VPN_GATEWAY_CONNECTION": "con_000001"}
     )
     assert gate.ok and gate.connection_id == "con_000001"
+
+
+@pytest.mark.parametrize(
+    "endpoint,expected",
+    [
+        ("gw.lab.invalid", ("gw.lab.invalid", 443)),
+        ("gw.lab.invalid:8443", ("gw.lab.invalid", 8443)),
+        ("[2001:db8::1]:8443", ("2001:db8::1", 8443)),
+        ("[2001:db8::1]", ("2001:db8::1", 443)),
+    ],
+)
+def test_endpoints_are_parsed_once_including_bracketed_ipv6(
+    endpoint: str, expected: tuple[str, int]
+) -> None:
+    from cyberrange.access_gateway.live import _split_endpoint
+
+    assert _split_endpoint(endpoint) == expected
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["", "host:", "host:abc", "host:0", "host:99999", "host:-1", ":8443", "2001:db8::1",
+     "[2001:db8::1", "[]:80", "[::1]x", "host:١٢"],
+)  # fmt: skip
+def test_a_malformed_endpoint_is_an_unreachable_gateway_not_a_value_error(endpoint: str) -> None:
+    target = ProbeTarget(ref=REF, endpoint=endpoint, credential=lambda: MARKER)
+    with pytest.raises(GatewayError) as caught:
+        HttpGatewayClient(target, allow_live=True)
+    assert caught.value.code == "gateway_unreachable"
