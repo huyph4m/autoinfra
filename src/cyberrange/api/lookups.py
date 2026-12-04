@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from cyberrange.access import AccessGrant
 from cyberrange.api.context import Gate, entity_id, not_found
 from cyberrange.api.store import JobRecord
-from cyberrange.domain import IdPrefix, NotFoundError
+from cyberrange.domain import IdPrefix, NotFoundError, PolicyDeniedError
 from cyberrange.inventory import ReservationRecord
 from cyberrange.poc import BakeOffSpec, CharterNotFoundError, CharterRecord, PocSession, VendorGrant
 from cyberrange.poc.bakeoff import K_BAKEOFF
 from cyberrange.poc.session import K_SESSION
 from cyberrange.poc.vendor import K_VENDOR_GRANT
 from cyberrange.runs import RunNotFoundError, RunRecord
+from cyberrange.scenarios import Caller, Right
 from cyberrange.topology import TopologyRevision
 from cyberrange.workflow import RangeRecord, WorkflowNotFoundError
 
@@ -25,6 +26,35 @@ def revision(g: Gate, raw: str) -> TopologyRevision:
     except NotFoundError:
         raise not_found("revision", rid) from None
     g.visible(found.tenant, "revision", rid)
+    return found
+
+
+def check_lineage(g: Gate, kind: str, resource_id: str, topology_id: str, need: Right) -> bool:
+    """Apply scenario rights to a revision lineage (invariant 16). A caller who may not view a
+    scenario-owned lineage gets the same 404 as for a missing object, before any status check;
+    one who may view but lacks ``need`` is refused. Returns True when a scenario owns the
+    lineage (or owned it: a deleted scenario's lineage is administrators-only) and False when
+    none does (legacy behaviour)."""
+    access = g.s.scenarios.topology_access(Caller.of(g.principal), [topology_id])[topology_id]
+    if access is True:
+        return False
+    if access is None:
+        raise not_found(kind, resource_id)
+    assert isinstance(access, Right)
+    if not access.covers(need):
+        raise PolicyDeniedError(
+            "the caller's right on this scenario does not allow that",
+            code="scenario_right_required",
+            details={"required": need.value, "right": access.value},
+        )
+    return True
+
+
+def scenario_revision(g: Gate, raw: str, need: Right) -> TopologyRevision:
+    """The revision, tenant- and scenario-scoped: ``need`` is the right wanted on the
+    scenario that owns its lineage (``USE`` to reserve or charter it)."""
+    found = revision(g, raw)
+    check_lineage(g, "revision", found.id, found.topology_id, need)
     return found
 
 

@@ -38,3 +38,8 @@ def document(sapp: SessionApp, alice: Person) -> dict[str, Any]:
     response = sapp.post("/catalog/templates/inline-dut/instantiate", alice, {})
     assert response.status_code == 200, response.text
     return response.json()["topology"]
+
+
+@pytest.fixture
+def carol(sapp: SessionApp, root: Person) -> Person:
+    return sapp.invite(root, "carol", "trainer")

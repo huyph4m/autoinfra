@@ -25,6 +25,7 @@ from cyberrange.api.context import (
 from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, dict_sorts, paginate
 from cyberrange.api.views import diagnostics_view, revision_view
 from cyberrange.domain import (
+    ConflictError,
     DomainValidationError,
     IdPrefix,
     PolicyDeniedError,
@@ -65,28 +66,23 @@ def _parse(g: Any, document: dict[str, Any]) -> Topology:
 
 
 def _scenario_check(g: Gate, kind: str, resource_id: str, topology_id: str, need: Right) -> None:
-    """A lineage a scenario owns follows the scenario's rights (invariant 16): a caller who
-    may not view it gets the same 404 as for a missing object; one who may view but lacks
-    ``need`` is refused. A lineage no scenario owns keeps the legacy behaviour; the lineage of
-    a deleted scenario is visible to administrators only."""
-    access = g.s.scenarios.topology_access(Caller.of(g.principal), [topology_id])[topology_id]
-    if access is True:
-        return
-    if access is None:
-        raise not_found(kind, resource_id)
-    assert isinstance(access, Right)
-    if not access.covers(need):
-        raise PolicyDeniedError(
-            "the caller's right on this scenario does not allow that",
-            code="scenario_right_required",
-            details={"required": need.value, "right": access.value},
-        )
+    lookups.check_lineage(g, kind, resource_id, topology_id, need)
 
 
 def _revision(g: Gate, raw: str, need: Right) -> Any:
-    found = lookups.revision(g, raw)
-    _scenario_check(g, "revision", found.id, found.topology_id, need)
-    return found
+    return lookups.scenario_revision(g, raw, need)
+
+
+def _refuse_scenario_owned(g: Gate, found: Any) -> None:
+    """Approving or rejecting a scenario's revision here would leave the scenario out of
+    step with its revision, so it goes through the scenario routes only."""
+    owned = g.s.scenarios.topology_access(Caller.of(g.principal), [found.topology_id])
+    if owned[found.topology_id] is not True:
+        raise ConflictError(
+            "this revision belongs to a scenario; approve or reject it through the scenario "
+            "routes (POST /scenarios/{id}/approve or /reject)",
+            code="use_scenario_route",
+        )
 
 
 def _location(body: dict[str, Any]) -> str:
@@ -272,6 +268,7 @@ def approve_revision(
 ):
     found = _revision(g, revision_id, Right.VIEW)
     g.require(Action.TOPOLOGY_APPROVE, resource_type="revision", resource_id=found.id)
+    _refuse_scenario_owned(g, found)
 
     def work() -> m.RevisionView:
         approved = g.s.revisions.approve(found.id, actor=g.principal.id, comment=body.comment)
@@ -290,6 +287,7 @@ def reject_revision(
 ):
     found = _revision(g, revision_id, Right.VIEW)
     g.require(Action.TOPOLOGY_APPROVE, resource_type="revision", resource_id=found.id)
+    _refuse_scenario_owned(g, found)
 
     def work() -> m.RevisionView:
         rejected = g.s.revisions.reject(found.id, actor=g.principal.id, comment=body.comment)

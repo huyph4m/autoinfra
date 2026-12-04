@@ -30,6 +30,7 @@ from cyberrange.domain import (
 )
 from cyberrange.inventory import ReservationState
 from cyberrange.policy import Action
+from cyberrange.scenarios import Right
 
 router = APIRouter(tags=["reservations"])
 
@@ -96,7 +97,7 @@ def _grantee_specs(body: m.ReservationCreateRequest, topology: Any) -> tuple[Acc
 def create_reservation(
     body: m.ReservationCreateRequest, request: Request, g: GateDep, key: IdempotencyKeyDep
 ):
-    revision = lookups.revision(g, body.revision_id)
+    revision = lookups.scenario_revision(g, body.revision_id, Right.USE)
     g.require(
         Action.RESERVATION_CREATE,
         resource_type="reservation",

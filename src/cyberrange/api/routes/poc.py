@@ -86,6 +86,7 @@ from cyberrange.poc.session import K_SESSION
 from cyberrange.poc.vendor import VendorMember
 from cyberrange.policy import Action
 from cyberrange.runs import RunNotApprovedError, RunRequest
+from cyberrange.scenarios import Right
 from cyberrange.topology import RevisionStatus, TopologyRevision
 
 router = APIRouter(prefix="/poc", tags=["poc"])
@@ -286,7 +287,7 @@ def create_charter(
         )
     ref = None
     if body.topology_revision_id is not None:
-        revision = lookups.revision(g, body.topology_revision_id)
+        revision = lookups.scenario_revision(g, body.topology_revision_id, Right.USE)
         ref = _revision_ref(revision).to_data()
 
     def work() -> p.CharterView:
