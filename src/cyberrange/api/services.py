@@ -116,6 +116,7 @@ from cyberrange.instances import (
     LaunchGate,
     ObservedWorkflowStore,
     SqliteInstanceStore,
+    SqlitePlanStore,
 )
 from cyberrange.integrations import (
     IntegrationHealthService,
@@ -785,7 +786,7 @@ def _build_services(
         access=access,
         integrations=integration_health,
         gate=LaunchGate(policy, quotas),
-        plans=InMemoryPlanStore(),
+        plans=track(SqlitePlanStore(root / "instance-plans.db")) if sqlite else InMemoryPlanStore(),
         clock=clock,
         ids=ids,
         audit=audit,

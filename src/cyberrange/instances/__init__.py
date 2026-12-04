@@ -32,6 +32,7 @@ from cyberrange.instances.models import (
     WorkflowRef,
 )
 from cyberrange.instances.observer import EventRecorder, ObservedWorkflowStore
+from cyberrange.instances.plans import SqlitePlanStore
 from cyberrange.instances.service import (
     AccessDetails,
     AddressDetail,
@@ -49,7 +50,7 @@ from cyberrange.instances.service import (
     SweepReport,
 )
 from cyberrange.instances.store import InMemoryInstanceStore, InstanceStore, SqliteInstanceStore
-from cyberrange.instances.sweeper import ExpirySweeper
+from cyberrange.instances.sweeper import ExpirySweeper, SweeperThread
 
 __all__ = [
     "APPROVAL_ACTOR",
@@ -90,8 +91,10 @@ __all__ = [
     "Provisioner",
     "RunGuard",
     "SqliteInstanceStore",
+    "SqlitePlanStore",
     "StepLine",
     "SweepReport",
+    "SweeperThread",
     "WorkflowRef",
     "preflight",
 ]
