@@ -1392,7 +1392,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | merged |
 | T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | merged |
 | T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | merged |
-| T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | in_progress |
+| T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | merged |
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | in_progress |
 | T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | merged |
 | T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | pending |
@@ -1610,7 +1610,7 @@ Acceptance:
 ## T47 — Scenario service
 
 **From:** H-T26. **Plan:** §4.1.
-**Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`; widened by the orchestrator: `src/cyberrange/api/routes/topologies.py` (legacy topology and revision routes resolve a revision to its scenario and apply scenario rights; orphaned lineages visible to administrators only), the validation budget in `src/cyberrange/topology/` so every validating path is guarded, `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, `docs/openapi.json`. Scenario approval needs `topology.approve` only (no author/approver separation in revision 2); two-person control would be a later policy task
+**Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`; widened by the orchestrator: `src/cyberrange/api/routes/topologies.py` (legacy topology and revision routes resolve a revision to its scenario and apply scenario rights; orphaned lineages visible to administrators only), the validation budget in `src/cyberrange/topology/` so every validating path is guarded, `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, `docs/openapi.json`. Scenario approval needs `topology.approve` only (no author/approver separation in revision 2); two-person control would be a later policy task; also the revision lookups in `src/cyberrange/api/routes/reservations.py` and `src/cyberrange/api/routes/poc.py` (scenario use right, identical 404 before any status check)
 
 **Carried from T44 review:** accepted schema patterns with three overlapping quantifiers still cost about 1.5 s per match on a 256-character value. Add a total validation budget per scenario, or tighten `pattern_is_safe` to two quantifiers or 128 characters, and test that a scenario with many such fields validates within the budget.
 **Depends:** T44 T45
@@ -1672,6 +1672,8 @@ Acceptance:
 
 **From:** H-T31.
 **Owns:** `src/cyberrange/integrations/`, `tests/integrations/`, `src/cyberrange/api/routers/integrations.py`, `tests/api/integrations/`
+
+**Carried from T46 review (finding 8):** the secret reference to store key mapping lets a final segment `v<n>` alias a credential version (`secret://tenants/acme/vc1/v2` at version 1 and `secret://tenants/acme/vc1` at version 2 share a key). It stays inside one namespace. Refuse a final segment matching `v[0-9]+` in `connections/secrets.py`, or use a version separator that cannot occur in a segment, with a test.
 **Depends:** T46
 
 Scope: integration = connection + adapter; the platform's own parts (database, blob store, workflow engine, secret store) count too. Scheduled probes driven by the injected `Clock` and a scheduler (no real timers in tests). Per integration: status, last check, latency, reason code, sanitised detail, consecutive failures, next check, history trimmed by retention. Damped status changes. Checks beyond reachability: credential validity, API version in range, certificate expiring soon, licence or capacity signals. One event per status change. A pre-flight gate (for T53) refusing a launch onto an integration that is down or in maintenance, warning on degraded. "Check now" and maintenance mode.
