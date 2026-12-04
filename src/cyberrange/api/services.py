@@ -395,7 +395,6 @@ def _build_services(
         audit=audit,
     )
     components = ComponentCatalog.load_default()
-    templates = TemplateCatalog.load_default(components)
     definition_store: DefinitionStore
     if sqlite:
         definition_store = track(
@@ -413,6 +412,11 @@ def _build_services(
         rules=(EngineRules(),),  # T52: engine rule set (no command-running constructs)
     )
     install_starters(definitions)
+    # Evaluation templates plus the starter scenarios (T51), whose nodes pin the starters
+    # above; pins are checked per tenant through the registry.
+    templates = TemplateCatalog.load_default(
+        components, starters=True, definitions=definitions.lookup
+    )
     revisions = RevisionService(
         store=track(SqliteRevisionStore(root / "revisions.db"))
         if sqlite

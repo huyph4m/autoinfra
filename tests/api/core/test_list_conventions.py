@@ -157,6 +157,7 @@ OWN_SUITE = {
     "/rbac/assignments",  # tests/api/rbac (run through check_contract there)
     "/scenarios",
     "/scenarios/{scenario_id}/revisions",  # tests/api/scenarios (check_contract there)
+    "/templates",  # tests/api/templates (T51: contract run with data)
 }
 
 
