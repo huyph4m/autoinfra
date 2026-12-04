@@ -23,6 +23,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from cyberrange.adapters.connection import ConnectionRef
 from cyberrange.adapters.errors import ReceiptError
 from cyberrange.domain import (
     AdapterFamily,
@@ -170,6 +171,10 @@ class WorkloadContext(DomainModel):
     expires_at: UtcDatetime
     credentials: FrozenMap[Name, CredentialRef] = Field(default_factory=dict)
     """Credential name -> ``secret://`` reference, resolved at the site agent only."""
+    connections: FrozenMap[Name, ConnectionRef] = Field(default_factory=dict)
+    """Connection type -> reference (ID, type, secret version) of the saved connection the
+    adapter reaches its external system through (task T46). Never an endpoint or credential:
+    the platform resolves the reference when the adapter needs it."""
     range_id: RangeId | None = None
     run_id: RunId | None = None
     attributes: Parameters = Field(default_factory=dict)

@@ -37,6 +37,8 @@ def test_every_action_maps_to_exactly_one_permission() -> None:
         "role.view",
         "role.manage",
         "role.assign",
+        "connection.use",
+        "connection.manage",
     }
     assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
@@ -115,11 +117,19 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
     assert holders[DEFINITION_MANAGE] == {PlatformRole.PLATFORM_ADMIN, PlatformRole.SCENARIO_AUTHOR}
     assert holders[DEFINITION_APPROVE] == {PlatformRole.PLATFORM_ADMIN}
     assert {
-        Role.TEMPLATE_OWNER: {DEFINITION_MANAGE},
+        Role.TEMPLATE_OWNER: {DEFINITION_MANAGE, "connection.use"},
         Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
-        Role.TENANT_ADMIN: {"user.manage", "role.view", "role.assign"},
+        Role.TRAINER: {"connection.use"},
+        Role.RANGE_OPERATOR: {"connection.use"},
+        Role.TENANT_ADMIN: {
+            "user.manage",
+            "role.view",
+            "role.assign",
+            "connection.use",
+            "connection.manage",
+        },
     } == RANGE_ROLE_PERMISSIONS
-    assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE}
+    assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE, "connection.use"}
     assert range_role_permissions(["security_approver", "trainee"]) == {DEFINITION_APPROVE}
     assert range_role_permissions(["trainee", "viewer", "acme.custom", "bogus"]) == frozenset()
     for role in ("viewer", "knowledge_curator"):

@@ -84,6 +84,10 @@ ROLE_MANAGE = "role.manage"
 """Create, change and delete custom roles (T48); only from permissions the caller holds."""
 ROLE_ASSIGN = "role.assign"
 """Assign and revoke roles (T48); only roles whose permissions the caller holds."""
+CONNECTION_USE = "connection.use"
+"""Select a saved connection for a launch; reads only its name and type (T46)."""
+CONNECTION_MANAGE = "connection.manage"
+"""Create, change, test, rotate, disable and delete saved connections (T46)."""
 
 
 def _service_spec(
@@ -176,6 +180,16 @@ _SPECS: tuple[PermissionSpec, ...] = (
         ROLE_ASSIGN,
         "Assign and revoke roles (only roles whose permissions the caller holds).",
     ),
+    _service_spec(
+        "connection",
+        CONNECTION_USE,
+        "Select a saved connection for a launch (reads only its name and type).",
+    ),
+    _service_spec(
+        "connection",
+        CONNECTION_MANAGE,
+        "Create, change, test, rotate, disable and delete saved connections.",
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -231,6 +245,7 @@ def _perms(*actions: Action) -> frozenset[str]:
 _VIEWER = _perms(Action.CATALOG_VIEW, Action.TOPOLOGY_VIEW, Action.TESTCASE_VIEW)
 
 _DEFINITION_MANAGE = frozenset({DEFINITION_MANAGE})
+_CONNECTION_USE = frozenset({CONNECTION_USE})
 
 PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyType(
     {
@@ -239,7 +254,8 @@ PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyT
         # Authors topologies and test cases; submitting is not approving.
         PlatformRole.SCENARIO_AUTHOR: _VIEWER
         | _perms(Action.TOPOLOGY_EDIT, Action.TOPOLOGY_SUBMIT, Action.TESTCASE_AUTHOR)
-        | _DEFINITION_MANAGE,
+        | _DEFINITION_MANAGE
+        | _CONNECTION_USE,
         # Curates test-case and catalog knowledge.
         PlatformRole.KNOWLEDGE_CURATOR: _VIEWER | _perms(Action.TESTCASE_AUTHOR),
         # Administers the platform: everything except approver-grade permissions and the
@@ -260,10 +276,16 @@ topology and POC approvals stay with the range approver roles."""
 
 RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
     {
-        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE,
+        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
-        # A tenant administrator administers its own tenant's users and role assignments.
-        Role.TENANT_ADMIN: frozenset({USER_MANAGE, ROLE_VIEW, ROLE_ASSIGN}),
+        # The roles that launch ranges select connections for a launch (T46).
+        Role.TRAINER: _CONNECTION_USE,
+        Role.RANGE_OPERATOR: _CONNECTION_USE,
+        # A tenant administrator administers its own tenant's users, role assignments and
+        # connections.
+        Role.TENANT_ADMIN: frozenset(
+            {USER_MANAGE, ROLE_VIEW, ROLE_ASSIGN, CONNECTION_USE, CONNECTION_MANAGE}
+        ),
     }
 )
 """Catalog permissions that range roles hold in addition to what the bundle rules grant them.

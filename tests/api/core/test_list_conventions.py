@@ -150,6 +150,7 @@ POC_LISTS: tuple[tuple[str, Who, bool], ...] = (
 OWN_SUITE = {
     "/users",
     "/users/{user_id}/sessions",  # tests/api/identity (session identity)
+    "/connections",  # tests/api/connections (T46: contract run with data and per-role views)
     "/rbac/roles",
     "/rbac/roles/{role_id}/versions",
     "/rbac/assignments",  # tests/api/rbac (run through check_contract there)

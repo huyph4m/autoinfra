@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .conftest import AUTHOR, World, window
+from .conftest import ADMIN, AUTHOR, World, window
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,8 @@ class Route:
         path = self.path
         for key, value in ids.items():
             path = path.replace(key, value)
+        if "{connection}" in path:
+            path = path.replace("{connection}", _connection_id(w))
         for key, value in _RBAC_IDS.items():  # objects that never exist: 404s, never data
             path = path.replace(key, value)
         if "{definition}" in path:
@@ -74,6 +76,19 @@ def _definition_id(w: World) -> str:
         assert response.status_code == 201, response.text
         w.ids["definition"] = response.json()["id"]
     return w.ids["definition"]
+
+
+def _connection_id(w: World) -> str:
+    """The ID of a saved tenant-a connection (created once through the API)."""
+    if "connection" not in w.ids:
+        response = w.api.post(
+            "/connections",
+            ADMIN,
+            {"name": "table-connection", "connection_type": "simulated"},
+        )
+        assert response.status_code == 201, response.text
+        w.ids["connection"] = response.json()["id"]
+    return w.ids["connection"]
 
 
 def _doc(w: World) -> dict[str, Any]:
@@ -187,6 +202,25 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/definitions/{definition}/submit"),
     Route("POST", "/definitions/{definition}/approve"),
     Route("POST", "/definitions/{definition}/deprecate", lambda w: {}),
+    # connections (T46): use (or manage) to enter; changing needs manage; a use-only caller
+    # selects and sees name and type only
+    Route("GET", "/connection-types", resource=False),
+    Route("GET", "/connections", resource=False, filtered_list=True),
+    Route(
+        "POST",
+        "/connections",
+        lambda w: {"name": "swept", "connection_type": "simulated"},
+        resource=False,
+    ),
+    Route("GET", "/connections/{connection}"),
+    Route("PATCH", "/connections/{connection}", lambda w: {"description": "x"}),
+    Route("DELETE", "/connections/{connection}"),
+    Route("POST", "/connections/{connection}/disable"),
+    Route("POST", "/connections/{connection}/enable"),
+    Route("POST", "/connections/{connection}/test"),
+    Route("POST", "/connections/{connection}/rotate"),
+    Route("POST", "/connections/{connection}/select"),
+    Route("GET", "/connections/{connection}/usage"),
     # roles and assignments (T48): role.view reads, role.manage changes custom roles,
     # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
     # the same 404. The caller's own /auth/me/effective-permissions is a session route.

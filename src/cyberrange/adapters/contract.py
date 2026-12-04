@@ -68,6 +68,12 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from cyberrange.adapters.connection import (
+    DEFAULT_PROBE_TIMEOUT_SECONDS,
+    ProbeReason,
+    ProbeResult,
+    ProbeTarget,
+)
 from cyberrange.adapters.errors import (
     AdapterError,
     AdapterFailedError,
@@ -122,6 +128,7 @@ from cyberrange.domain import (
     find_forbidden_content,
     looks_like_secret_value,
 )
+from cyberrange.domain import HealthStatus as ProbeStatus
 
 _MISSING: Any = object()
 
@@ -458,6 +465,44 @@ class Adapter:
 
     # -- overridable defaults -------------------------------------------------------
 
+    def probe(
+        self,
+        target: ProbeTarget | None = None,
+        *,
+        timeout_seconds: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
+    ) -> ProbeResult:
+        """Side-effect-free health probe: status, latency and a stable reason code.
+
+        The default derives the answer from :meth:`check_health` (no external endpoint). An
+        adapter that reaches an external system overrides it, honouring ``target`` (its
+        connection) and ``timeout_seconds``; it must not create, change or delete anything,
+        emit audit events, or put an endpoint, credential or exception text in the result.
+        The platform also bounds the call with its own deadline."""
+        started = self.clock.now()
+        if target is not None:
+            requirement = self.manifest.connection
+            if requirement is None or requirement.connection_type != target.connection_type:
+                return self._probe_result(
+                    ProbeStatus.DOWN, ProbeReason.CONNECTION_TYPE_MISMATCH, started
+                )
+        try:
+            checks = tuple(self.check_health())
+        except Exception:  # a failing check is "down"; its message is never surfaced
+            return self._probe_result(ProbeStatus.DOWN, ProbeReason.PROBE_ERROR, started)
+        worst = max(checks, key=lambda c: c.status.rank).status if checks else None
+        if worst is HealthStatus.HEALTHY:
+            return self._probe_result(ProbeStatus.HEALTHY, ProbeReason.OK, started)
+        if worst is HealthStatus.DEGRADED:
+            return self._probe_result(ProbeStatus.DEGRADED, ProbeReason.DEGRADED, started)
+        return self._probe_result(ProbeStatus.DOWN, ProbeReason.UNHEALTHY, started)
+
+    def _probe_result(
+        self, status: ProbeStatus, reason: ProbeReason, started: datetime
+    ) -> ProbeResult:
+        now = self.clock.now()
+        latency = max(0, int((now - started).total_seconds() * 1000))
+        return ProbeResult(status=status, reason=reason.value, latency_ms=latency, observed_at=now)
+
     def health(self) -> HealthReport:
         return HealthReport.from_checks(
             adapter=self.name, checks=tuple(self.check_health()), observed_at=self.clock.now()
@@ -573,6 +618,21 @@ class Adapter:
                 code=ErrorCode.CONTEXT_SCOPE_DENIED,
                 details={"adapter": self.name, "family": self.family.value},
             )
+        requirement = self.manifest.connection
+        if requirement is not None and requirement.required:
+            ref = context.connections.get(requirement.connection_type)
+            if ref is None:
+                raise AdapterRejectedError(
+                    "workload context lacks the connection reference the adapter needs",
+                    code=ErrorCode.CONNECTION_REF_MISSING,
+                    details={"connection_type": requirement.connection_type},
+                )
+            if ref.connection_type != requirement.connection_type:
+                raise AdapterRejectedError(
+                    "the connection reference is of another connection type",
+                    code=ErrorCode.CONNECTION_TYPE_MISMATCH,
+                    details={"connection_type": requirement.connection_type},
+                )
         missing = sorted(set(self.manifest.policy.secret_references) - set(context.credentials))
         if missing:
             raise AdapterRejectedError(

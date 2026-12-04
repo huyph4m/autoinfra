@@ -24,6 +24,7 @@ from typing import Annotated
 from pydantic import Field, NonNegativeInt, PositiveInt, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
+from cyberrange.adapters.connection import ConnectionRequirement
 from cyberrange.adapters.errors import CONTRACT_ERROR_CODES
 from cyberrange.adapters.model import CodeName, LifecyclePhase, OperationName, Parameters
 from cyberrange.adapters.operations import OPERATIONS, UNIVERSAL_OPERATIONS
@@ -259,6 +260,9 @@ class CapabilityManifest(DomainModel):
     inputs: InputSchema = InputSchema()
     policy: PolicyProfile
     runtime: RuntimeProfile
+    connection: ConnectionRequirement | None = None
+    """The kind of saved connection the adapter reaches its external system through, with the
+    non-secret settings its endpoint needs (task T46); ``None``: no external connection."""
     metadata: Parameters = Field(default_factory=dict)
     approval: ManifestApproval = ManifestApproval()
     checksum: ContentHash | None = None
@@ -301,7 +305,10 @@ class CapabilityManifest(DomainModel):
 
     def content_hash(self) -> str:
         """Digest of the capability content: what approvals and signatures bind to."""
-        return canonical_hash(self, exclude=("checksum", "approval", "signature"))
+        exclude = ["checksum", "approval", "signature"]
+        if self.connection is None:  # keeps digests sealed before T46 verifying
+            exclude.append("connection")
+        return canonical_hash(self, exclude=tuple(exclude))
 
     def sealed(self) -> CapabilityManifest:
         """A copy whose ``checksum`` is the current content hash."""
