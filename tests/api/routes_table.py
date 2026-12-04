@@ -19,6 +19,9 @@ class Route:
     """True when the path names a tenant-owned resource (must be 404 across tenants)."""
     filtered_list: bool = False
     """A list route: it answers 200 with only what the caller may see."""
+    view_gated: bool = False
+    """A per-instance route: a same-tenant caller who may not view the object gets the
+    missing-object 404 (invariant 16), not a 403."""
 
     def target(self, w: World) -> str:
         ids = {
@@ -46,6 +49,9 @@ class Route:
             path = path.replace("{definition}", _definition_id(w))
         if "{scenario}" in path:
             path = path.replace("{scenario}", _scenario_id(w))
+        if "{instance}" in path:
+            path = path.replace("{instance}", _instance_id(w))
+        path = path.replace("{node}", "dut")
         return path
 
 
@@ -102,6 +108,25 @@ def _scenario_id(w: World) -> str:
         assert response.status_code == 201, response.text
         w.ids["scenario"] = response.json()["id"]
     return w.ids["scenario"]
+
+
+def _instance_id(w: World) -> str:
+    """The ID of a launched tenant-a instance owned by AUTHOR (the launch is asynchronous; the
+    sweeps only read it or are refused before anything runs)."""
+    if "instance" not in w.ids:
+        scenario = w.api.post(
+            "/scenarios", AUTHOR, {"title": "Instance sweep", "topology": w.document}
+        )
+        assert scenario.status_code == 201, scenario.text
+        sid = scenario.json()["id"]
+        assert w.api.post(f"/scenarios/{sid}/submit", AUTHOR, {}).status_code == 200
+        assert w.api.post(f"/scenarios/{sid}/approve", AUTHOR, {}).status_code == 200
+        launched = w.api.post(
+            "/instances", AUTHOR, {"scenario_id": sid, "window": window(w.env, days=5)}
+        )
+        assert launched.status_code == 202, launched.text
+        w.ids["instance"] = launched.json()["instance"]["id"]
+    return w.ids["instance"]
 
 
 def _doc(w: World) -> dict[str, Any]:
@@ -272,6 +297,42 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/integrations/{integration}/history"),
     Route("POST", "/integrations/{integration}/check"),
     Route("PUT", "/integrations/{integration}/maintenance", lambda w: {"enabled": False}),
+    # instances (T53): launch needs reservation.create; everything on an instance is checked
+    # against its reservation after the lookup, so a foreign or missing instance is one 404.
+    # A same-tenant caller who may not view an instance gets that same 404, never a 403
+    # (invariant 16): the per-instance routes are `view_gated`, and the 403 sweep expects 404.
+    Route("GET", "/instances", resource=False, filtered_list=True),
+    Route(
+        "POST",
+        "/instances",
+        lambda w: {"scenario_id": _scenario_id(w), "window": window(w.env, days=6)},
+        resource=False,
+    ),
+    Route("GET", "/instances/{instance}", view_gated=True),
+    Route("GET", "/instances/{instance}/status", view_gated=True),
+    Route("GET", "/instances/{instance}/events", view_gated=True),
+    Route("GET", "/instances/{instance}/stream", view_gated=True),
+    Route("GET", "/instances/{instance}/executions", view_gated=True),
+    Route("GET", "/instances/{instance}/access", view_gated=True),
+    Route("POST", "/instances/{instance}/access/{grant}/revoke", lambda w: {}, view_gated=True),
+    Route("POST", "/instances/{instance}/suspend", view_gated=True),
+    Route("POST", "/instances/{instance}/resume", view_gated=True),
+    Route("POST", "/instances/{instance}/reset", view_gated=True),
+    Route("POST", "/instances/{instance}/nodes/{node}/redeploy", view_gated=True),
+    Route(
+        "POST",
+        "/instances/{instance}/extend",
+        lambda w: {"new_end": "2027-01-01T00:00:00Z"},
+        view_gated=True,
+    ),
+    Route("POST", "/instances/{instance}/teardown", lambda w: {}, view_gated=True),
+    Route(
+        "POST",
+        "/instances/{instance}/force-cleanup",
+        lambda w: {"reason": "stuck", "confirm": _instance_id(w)},
+        view_gated=True,
+    ),
+    Route("PUT", "/instances/{instance}/sharing", lambda w: {"users": []}, view_gated=True),
     # roles and assignments (T48): role.view reads, role.manage changes custom roles,
     # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
     # the same 404. The caller's own /auth/me/effective-permissions is a session route.

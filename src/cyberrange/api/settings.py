@@ -139,6 +139,11 @@ class Settings(BaseModel):
     T50). Off by default, so tests and existing apps start no thread; deployments turn it on."""
     health_period_seconds: float = Field(default=5.0, gt=0, le=3600)
     """How often the scheduler looks for due checks (each integration has its own interval)."""
+    instance_sweeper: bool = False
+    """Run the instance expiry sweeper on a daemon thread for the life of the app (task T53).
+    Off by default, so tests and existing apps start no thread; deployments turn it on."""
+    instance_sweeper_period_seconds: float = Field(default=30.0, gt=0, le=3600)
+    """How often the sweeper looks for instances to warn or expire."""
     audit_page_max: int = Field(default=500, ge=1, le=5000)
 
     @model_validator(mode="after")
@@ -155,7 +160,9 @@ class Settings(BaseModel):
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Self:
         """Read ``CYBERRANGE_STORAGE``, ``_DATA_DIR``, ``_INVENTORY_FILE``, ``_JOB_EXECUTOR``,
         ``_MAX_REQUEST_BYTES``, ``_HEALTH_SCHEDULER`` (``true``/``false``),
-        ``_HEALTH_PERIOD_SECONDS``, ``CYBERRANGE_BOOTSTRAP_ADMIN_{LOGIN,DISPLAY_NAME,TENANT,
+        ``_HEALTH_PERIOD_SECONDS``, ``_INSTANCE_SWEEPER``,
+        ``_INSTANCE_SWEEPER_PERIOD_SECONDS``,
+        ``CYBERRANGE_BOOTSTRAP_ADMIN_{LOGIN,DISPLAY_NAME,TENANT,
         PASSWORD_REF}``, ``CYBERRANGE_BOOTSTRAP_ASSIGNMENTS`` (comma-separated
         ``login:role:tenant``) and ``CYBERRANGE_ESXI_REAL_SITES`` (comma-separated site names that
         opt in to the real vCenter client; each gets ``client=pyvmomi``,
@@ -173,6 +180,8 @@ class Settings(BaseModel):
             ("max_request_bytes", "CYBERRANGE_MAX_REQUEST_BYTES"),
             ("health_scheduler", "CYBERRANGE_HEALTH_SCHEDULER"),
             ("health_period_seconds", "CYBERRANGE_HEALTH_PERIOD_SECONDS"),
+            ("instance_sweeper", "CYBERRANGE_INSTANCE_SWEEPER"),
+            ("instance_sweeper_period_seconds", "CYBERRANGE_INSTANCE_SWEEPER_PERIOD_SECONDS"),
         ):
             if name in env and env[name] != "":
                 values[field] = env[name]

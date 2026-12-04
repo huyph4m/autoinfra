@@ -31,6 +31,7 @@ from cyberrange.api.schemas import Problem
 from cyberrange.api.services import Services, build_services
 from cyberrange.api.settings import Settings
 from cyberrange.domain import Clock, IdFactory
+from cyberrange.instances import SweeperThread
 from cyberrange.integrations import HealthScheduler, SchedulerThread
 from cyberrange.web import mount_designer
 
@@ -101,9 +102,19 @@ def create_app(
             )
             app.state.health_thread = runner
             runner.start()
+        sweeper = None
+        if settings.instance_sweeper:
+            sweeper = SweeperThread(
+                services.instance_sweeper,
+                period_seconds=settings.instance_sweeper_period_seconds,
+            )
+            app.state.instance_sweeper_thread = sweeper
+            sweeper.start()
         try:
             yield
         finally:
+            if sweeper is not None:
+                sweeper.stop()
             if runner is not None:
                 runner.stop()
             services.close()

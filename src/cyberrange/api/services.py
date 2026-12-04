@@ -95,6 +95,7 @@ from cyberrange.domain import (
     QuotaRequest,
     RandomIdFactory,
     Role,
+    RunState,
     SystemClock,
 )
 from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
@@ -105,6 +106,18 @@ from cyberrange.identity import (
     InMemoryUserStore,
     SqliteSessionStore,
     SqliteUserStore,
+)
+from cyberrange.instances import (
+    EventRecorder,
+    ExpirySweeper,
+    InMemoryInstanceStore,
+    InMemoryPlanStore,
+    InstanceService,
+    InstanceStore,
+    LaunchGate,
+    ObservedWorkflowStore,
+    SqliteInstanceStore,
+    SqlitePlanStore,
 )
 from cyberrange.integrations import (
     IntegrationHealthService,
@@ -229,6 +242,10 @@ class Services:
     catalog with the role source as the custom-role resolver; probing through the mock."""
     integration_health: IntegrationHealthService
     """Health of integrations (task T50); checks run when a scheduler ticks or on demand."""
+    instances: InstanceService
+    """Instances of scenarios (task T53): launch, day-two operations, status and expiry."""
+    instance_sweeper: ExpirySweeper
+    """One expiry pass per ``tick``; a deployment runs ``serve`` on a thread."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -237,6 +254,38 @@ class Services:
         for closer in reversed(self._closers):
             closer()
         self._closers.clear()
+
+
+class _LateInstances:
+    """The scenario service is built before the instance service (which needs it): this is
+    the ``InstanceLookup`` it holds until :meth:`bind`. Unbound, no scenario has instances."""
+
+    def __init__(self) -> None:
+        self._service: InstanceService | None = None
+
+    def bind(self, service: InstanceService) -> None:
+        self._service = service
+
+    def unarchived(self, scenario_id: str, *, tenant: str) -> Any:
+        if self._service is None:
+            return ()
+        return self._service.unarchived(scenario_id, tenant=tenant)
+
+
+class _ControllerRuns:
+    """``RunGuard`` over the run controller: runs of a reservation that are not closed."""
+
+    def __init__(self, controller: RunController) -> None:
+        self._controller = controller
+
+    def open_runs(self, tenant: str, reservation_id: str) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                r.id
+                for r in self._controller.list_runs(tenant)
+                if r.reservation_id == reservation_id and r.state is not RunState.CLOSED
+            )
+        )
 
 
 def _bootstrap_approve(clock: Clock, ids: IdFactory) -> Callable[[CapabilityManifest], Any]:
@@ -433,6 +482,7 @@ def _build_services(
         ids=ids,
         audit=audit,
     )
+    late_instances = _LateInstances()
     scenarios = ScenarioService(
         store=track(SqliteScenarioStore(root / "scenarios.db"))
         if sqlite
@@ -443,6 +493,7 @@ def _build_services(
         audit=audit,
         definitions=definitions.lookup,
         templates=templates,
+        instances=late_instances,
     )
 
     inventory = _inventory(settings)
@@ -545,7 +596,8 @@ def _build_services(
         route_matrices=CharterRouteMatrixSource(charters),
         definitions=definitions.lookup,
     )
-    workflow_store = (
+    # Every step and range transition is reported to the instance change stream (T53).
+    workflow_store = ObservedWorkflowStore(
         track(SqliteWorkflowStore(root / "workflow.db")) if sqlite else InMemoryWorkflowStore()
     )
     engine = WorkflowEngine(
@@ -724,6 +776,31 @@ def _build_services(
     )
     closers.append(integration_health.store.close)
 
+    instance_store: InstanceStore = (
+        track(SqliteInstanceStore(root / "instances.db")) if sqlite else InMemoryInstanceStore()
+    )
+    workflow_store.observe(EventRecorder(instance_store, clock))
+    instances = InstanceService(
+        store=instance_store,
+        scenarios=scenarios,
+        revisions=revisions,
+        compiler=compiler,
+        reservations=reservations,
+        allocations=allocations,
+        lifecycle=lifecycle,
+        workflow=workflow_store,
+        access=access,
+        integrations=integration_health,
+        gate=LaunchGate(policy, quotas),
+        plans=track(SqlitePlanStore(root / "instance-plans.db")) if sqlite else InMemoryPlanStore(),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        runs=_ControllerRuns(controller),
+    )
+    late_instances.bind(instances)
+    connections.usage.register(instances.connection_usages)  # type: ignore[attr-defined]
+
     return Services(
         settings=settings,
         clock=clock,
@@ -767,5 +844,7 @@ def _build_services(
         role_source=role_source,
         connections=connections,
         integration_health=integration_health,
+        instances=instances,
+        instance_sweeper=ExpirySweeper(instances),
         _closers=closers,
     )

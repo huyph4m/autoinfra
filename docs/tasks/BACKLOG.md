@@ -1399,7 +1399,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T50 | Integration health | H-T31 | M2 | T46 | TR-10 | merged |
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | merged |
 | T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | merged |
-| T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | in_progress |
+| T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | merged |
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | pending |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | in_progress |
@@ -1859,6 +1859,8 @@ Acceptance:
 6. The summary is answered within a fixed budget of store calls, asserted by counting them, whatever the number of instances.
 7. Recent activity never shows an audit event the viewer may not read.
 
+
+**Carried from T53 review:** cap the per-instance event log (bounded retention with a test), and audit a same-tenant caller who gets the missing-instance 404 because they may not view it, as a denied read, without changing the response. Treat `src/cyberrange/instances/` and `tests/instances/` as within Owns for these fixes.
 ---
 
 ## T60 — Scenario and instance screens
