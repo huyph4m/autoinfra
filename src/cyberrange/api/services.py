@@ -57,7 +57,7 @@ from cyberrange.adapters import (
 )
 from cyberrange.adapters.backend import SiteRoutedBackend
 from cyberrange.api.jobs import InlineExecutor, JobRunner
-from cyberrange.api.roles import PlatformAdminRoleSource, RoleSource
+from cyberrange.api.roles import RoleSource
 from cyberrange.api.secrets import env_secret_resolver
 from cyberrange.api.settings import EsxiSiteSettings, Settings
 from cyberrange.api.sites import (
@@ -79,6 +79,7 @@ from cyberrange.catalog import (
     DefinitionRegistry,
     DefinitionStore,
     InMemoryDefinitionStore,
+    RolePermissions,
     SqliteDefinitionStore,
     TemplateCatalog,
     install_starters,
@@ -87,6 +88,7 @@ from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
+    DomainValidationError,
     IdFactory,
     IdPrefix,
     QuotaRequest,
@@ -128,7 +130,15 @@ from cyberrange.policy import (
     ApprovalService,
     InMemoryApprovalStore,
     PolicyEngine,
+    RoleResolver,
     SqliteApprovalStore,
+)
+from cyberrange.rbac import (
+    InMemoryRbacStore,
+    RbacRoleSource,
+    RbacService,
+    SqliteRbacStore,
+    apply_bootstrap_assignments,
 )
 from cyberrange.runs import (
     HmacSigner,
@@ -353,7 +363,14 @@ def _build_services(
     audit: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
     )
-    policy = PolicyEngine.default()
+    # Roles come from stored assignments (task T48) unless a test supplies its own source;
+    # a source that also resolves custom roles (``resolve``) feeds the policy engine too.
+    role_source = role_source or RbacRoleSource(
+        track(SqliteRbacStore(root / "rbac.db")) if sqlite else InMemoryRbacStore()
+    )
+    policy = PolicyEngine.default(
+        roles=role_source if isinstance(role_source, RoleResolver) else None
+    )
     approvals = ApprovalService(
         policy.bundle,
         track(SqliteApprovalStore(root / "approvals.db")) if sqlite else InMemoryApprovalStore(),
@@ -370,7 +387,14 @@ def _build_services(
         )
     else:
         definition_store = InMemoryDefinitionStore()
-    definitions = DefinitionRegistry(store=definition_store, clock=clock, ids=ids, audit=audit)
+    # A custom role holding ``definition.manage`` works in the registry as in the engine (T48).
+    definitions = DefinitionRegistry(
+        store=definition_store,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
+    )
     install_starters(definitions)
     revisions = RevisionService(
         store=track(SqliteRevisionStore(root / "revisions.db"))
@@ -607,8 +631,9 @@ def _build_services(
     jobs = JobRunner(store=api_store, clock=clock, ids=ids, executor=executor)
     jobs.recover_interrupted()
 
+    user_store = track(SqliteUserStore(root / "users.db")) if sqlite else InMemoryUserStore()
     identity = IdentityService(
-        users=track(SqliteUserStore(root / "users.db")) if sqlite else InMemoryUserStore(),
+        users=user_store,
         sessions=track(SqliteSessionStore(root / "sessions.db"))
         if sqlite
         else InMemorySessionStore(),
@@ -625,6 +650,25 @@ def _build_services(
             tenant=boot.tenant,
             password_ref=boot.password_ref,
             resolver=env_secret_resolver(environ),
+        )
+    if settings.bootstrap_assignments:
+        # configured initial assignments (task T48, decision D17); a bad entry stops start-up
+        if not isinstance(role_source, RbacRoleSource):
+            raise DomainValidationError(
+                "bootstrap_assignments need the assignment-backed role source",
+                code="invalid_settings",
+            )
+        apply_bootstrap_assignments(
+            RbacService(
+                source=role_source,
+                identity=identity,
+                bundle=policy.bundle,
+                clock=clock,
+                ids=ids,
+                audit=audit,
+            ),
+            [(a.user, a.role, a.tenant) for a in settings.bootstrap_assignments],
+            user_store.find_by_login,
         )
 
     return Services(
@@ -666,6 +710,6 @@ def _build_services(
         poc_closeout=poc_closeout,
         poc_bakeoff=poc_bakeoff,
         identity=identity,
-        role_source=role_source or PlatformAdminRoleSource(),
+        role_source=role_source,
         _closers=closers,
     )
