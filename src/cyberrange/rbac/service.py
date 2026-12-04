@@ -337,6 +337,10 @@ class RbacService:
                 shared = self._store.latest_role(PLATFORM_KEY, role)
                 if shared is not None and not shared.deleted:
                     raise ConflictError("the role already exists", code="role_exists")
+            else:  # a platform-wide role may not be shadowed by a tenant's role of that name
+                taken = any(r.id == role and not r.deleted for r in self._store.latest_roles())
+                if taken:
+                    raise ConflictError("the role already exists", code="role_exists")
             record = RoleRecord(
                 id=role,
                 tenant=target,
@@ -419,6 +423,7 @@ class RbacService:
             version=record.version,
             hash_before=current.content_hash,
             hash_after=record.content_hash,
+            assignees=sum(1 for a in self._store.assignments() if a.active and a.role == role),
             permissions_added=added,
             permissions_removed=sorted(set(current.permissions) - set(new_permissions)),
         )

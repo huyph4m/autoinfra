@@ -56,7 +56,7 @@ from cyberrange.domain import (
 from cyberrange.identity import Session, User, UserStatus
 from cyberrange.policy import NoCustomRoles, RoleResolver
 from cyberrange.policy.catalog import USER_MANAGE
-from cyberrange.rbac import principal_holds, requires_permission
+from cyberrange.rbac import held_permissions, principal_holds, requires_permission, unheld
 
 router = APIRouter(tags=["identity"])
 
@@ -312,18 +312,23 @@ class AdminScope:
     scope: str | None
     """The tenant the call is confined to; ``None`` is platform scope."""
     platform_admin: bool
+    held: frozenset[str] = frozenset()
+    """Permissions the caller holds in its tenant (the ceiling for what it may take over)."""
+
+
+def _resolver(services: Any) -> RoleResolver:
+    source = services.role_source
+    return source if isinstance(source, RoleResolver) else NoCustomRoles()
 
 
 def _holds_user_manage(g: Any) -> bool:
     """Whether the caller holds the ``user.manage`` catalog permission (task T48): through a
     platform role, a custom role or ``tenant_admin``."""
-    source = g.s.role_source
-    resolver = source if isinstance(source, RoleResolver) else NoCustomRoles()
     return principal_holds(
         g.principal.roles,
         USER_MANAGE,
         tenant=g.principal.tenant,
-        resolver=resolver,
+        resolver=_resolver(g.s),
         bundle=g.s.policy.bundle,
     )
 
@@ -352,6 +357,12 @@ def user_admin(
         actor=g.principal.id,
         scope=g.principal.tenant if scope == "tenant" else None,
         platform_admin=is_platform,
+        held=held_permissions(
+            g.principal.roles,
+            tenant=g.principal.tenant,
+            resolver=_resolver(g.s),
+            bundle=g.s.policy.bundle,
+        ),
     )
 
 
@@ -365,9 +376,23 @@ def _user_id(raw: str) -> str:
     return raw
 
 
-def _visible(admin: AdminScope, services: ServicesDep, raw: str) -> User:
+def _above_caller(admin: AdminScope, services: Any, user: User) -> bool:
+    """Whether ``user`` holds a permission (in any of its tenants) that the caller does not:
+    taking over such an account (credentials, sessions, status) would escalate (invariant 15).
+    A user is compared on what its roles grant, platform-administrator flag included."""
+    resolver = _resolver(services)
+    bundle = services.policy.bundle
+    held: set[str] = set()
+    for tenant in user.tenants:
+        roles = services.role_source.roles_for(user, tenant)
+        held |= held_permissions(roles, tenant=tenant, resolver=resolver, bundle=bundle)
+    return bool(unheld(held, admin.held))
+
+
+def _visible(admin: AdminScope, services: ServicesDep, raw: str, *, takeover: bool = False) -> User:
     """The user, or the standard 404 (also for a platform administrator seen by a tenant-only
-    caller, so their existence is not revealed)."""
+    caller, so their existence is not revealed). With ``takeover`` (any action that changes
+    or takes over the account) a user holding more than the caller is a 403."""
     user_id = _user_id(raw)
     try:
         user = services.identity.get_user(actor=admin.actor, scope=admin.scope, user_id=user_id)
@@ -377,6 +402,11 @@ def _visible(admin: AdminScope, services: ServicesDep, raw: str) -> User:
         raise
     if user.platform_admin and not admin.platform_admin:
         raise not_found("user", user_id)
+    if takeover and user.id != admin.actor and _above_caller(admin, services, user):
+        raise PolicyDeniedError(  # no detail: the user is already readable by this caller
+            "not permitted: the user holds permissions the caller does not",
+            code="user_exceeds_caller",
+        )
     return user
 
 
@@ -482,7 +512,7 @@ def get_user(user_id: str, admin: AdminDep, services: ServicesDep) -> UserView:
 def update_user(
     user_id: str, body: UpdateUserRequest, admin: AdminDep, services: ServicesDep
 ) -> UserView:
-    user = _visible(admin, services, user_id)
+    user = _visible(admin, services, user_id, takeover=True)
     platform_fields = body.tenants is not None or body.platform_admin is not None
     if platform_fields and (admin.scope is not None or not admin.platform_admin):
         raise PolicyDeniedError(
@@ -514,7 +544,7 @@ def update_user(
     summary="Disable a user and end its sessions (the last platform administrator is refused)",
 )
 def disable_user(user_id: str, admin: AdminDep, services: ServicesDep) -> UserView:
-    user = _visible(admin, services, user_id)
+    user = _visible(admin, services, user_id, takeover=True)
     return _view_for(
         admin,
         services.identity.disable_user(actor=admin.actor, scope=admin.scope, user_id=user.id),
@@ -523,7 +553,7 @@ def disable_user(user_id: str, admin: AdminDep, services: ServicesDep) -> UserVi
 
 @router.post("/users/{user_id}/enable", response_model=UserView, summary="Enable a user")
 def enable_user(user_id: str, admin: AdminDep, services: ServicesDep) -> UserView:
-    user = _visible(admin, services, user_id)
+    user = _visible(admin, services, user_id, takeover=True)
     return _view_for(
         admin,
         services.identity.enable_user(actor=admin.actor, scope=admin.scope, user_id=user.id),
@@ -543,7 +573,7 @@ def reset_credentials(
     g: GateDep,
     key: IdempotencyKeyDep,
 ):
-    user = _visible(admin, services, user_id)
+    user = _visible(admin, services, user_id, takeover=True)
 
     def work() -> IssuedTokenView:
         issued = services.identity.reset_credentials(
@@ -586,7 +616,7 @@ def list_user_sessions(
     summary="Revoke every session of a user",
 )
 def revoke_user_sessions(user_id: str, admin: AdminDep, services: ServicesDep) -> RevokedView:
-    user = _visible(admin, services, user_id)
+    user = _visible(admin, services, user_id, takeover=True)
     count = services.identity.revoke_user_sessions(
         actor=admin.actor, scope=admin.scope, user_id=user.id
     )
@@ -599,7 +629,7 @@ def revoke_user_sessions(user_id: str, admin: AdminDep, services: ServicesDep) -
 def revoke_session(
     user_id: str, session_id: str, admin: AdminDep, services: ServicesDep
 ) -> Response:
-    user = _visible(admin, services, user_id)
+    user = _visible(admin, services, user_id, takeover=True)
     owned = {
         s.id
         for s in services.identity.list_sessions(

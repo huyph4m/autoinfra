@@ -191,6 +191,12 @@ def test_cross_tenant_administration_needs_platform_scope(
         params={"scope": "platform"},
     )
     assert shared.status_code == 201 and shared.json()["tenant"] is None
+    # and a platform-wide role may not take the name of an existing tenant role
+    rapp.make_role(root, "acme.local", VIEW)
+    clash = rapp.post(
+        "/rbac/roles", root, {"id": "acme.local", "permissions": VIEW}, params={"scope": "platform"}
+    )
+    assert clash.status_code == 409 and clash.json()["code"] == "role_exists"
 
 
 def test_platform_scope_reads_see_every_tenant(rapp: RbacApp, root: Person, gadmin: Person) -> None:

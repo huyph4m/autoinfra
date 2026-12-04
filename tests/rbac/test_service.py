@@ -451,6 +451,9 @@ def test_every_change_is_audited_with_actor_target_and_role_hashes(
     assert create.details["hash_after"] == created.content_hash
     assert update.details["hash_before"] == created.content_hash
     assert update.details["hash_after"] == updated.content_hash != created.content_hash
+    assert update.details["assignees"] == 0 and list(update.details["permissions_added"]) == [
+        "topology.view"
+    ]
     grant = events["rbac.assignment_create"]
     assert grant.subject_id == assignment.id and grant.details["user_id"] == user.id
     assert grant.details["role_hash"] == updated.content_hash
@@ -503,6 +506,12 @@ def test_tenant_roles_of_two_tenants_may_share_a_name_and_never_cross(
     assert world.source.resolve("ops.lead", tenant=TENANT).permissions == ("catalog.view",)  # type: ignore[union-attr]
     assert world.source.resolve("ops.lead", tenant=OTHER).permissions == ("topology.view",)  # type: ignore[union-attr]
     assert world.service.get_role(admin, "ops.lead").tenant == TENANT
+    # a platform-wide role may not be shadowed by a tenant's role of that name either
+    with pytest.raises(ConflictError) as clash:
+        world.service.create_role(
+            admin, role="ops.lead", description="", permissions=["catalog.view"], platform=True
+        )
+    assert clash.value.code == "role_exists"
     # a tenant role may not shadow a platform-wide one
     world.service.create_role(
         admin, role="shared.role", description="", permissions=["catalog.view"], platform=True
@@ -512,3 +521,47 @@ def test_tenant_roles_of_two_tenants_may_share_a_name_and_never_cross(
             admin, role="shared.role", description="", permissions=["catalog.view"]
         )
     assert info.value.code == "role_exists"
+
+
+def test_a_self_assigned_custom_role_with_range_access_permissions_grants_nothing_outside_a_window(
+    world: World, admin: Principal
+) -> None:
+    from datetime import timedelta
+
+    from cyberrange.domain import DEFAULT_EPOCH, Reservation, TimeWindow
+    from cyberrange.policy import Action, Effect, ResourceContext
+
+    dee = delegate(world, admin)
+    access = ["range.connect", "range.reset", "run.create", "run.start", "access.request"]
+    world.service.create_role(dee, role="acme.access", description="", permissions=access)
+    world.service.assign(dee, user_id=dee.id, role="acme.access", scope=AssignmentScope.TENANT)
+    holder = world.principal(world.people["dee"])
+    assert "acme.access" in holder.roles
+    at = world.clock.now()
+    past = Reservation.parse(
+        {
+            "id": "res_1",
+            "tenant": TENANT,
+            "owner": "someone-else",
+            "window": TimeWindow(
+                start=DEFAULT_EPOCH - timedelta(hours=9), end=DEFAULT_EPOCH - timedelta(hours=1)
+            ),
+            "correlation_id": "cor_1",
+            "created_at": DEFAULT_EPOCH,
+        }
+    )
+    none = ResourceContext(tenant=TENANT, resource_type="range", resource_id="rng_1")
+    expired = ResourceContext(
+        tenant=TENANT, resource_type="range", resource_id="rng_1", reservation=past
+    )
+    actions = (
+        Action.RANGE_CONNECT,
+        Action.RANGE_RESET,
+        Action.RUN_CREATE,
+        Action.RUN_START,
+        Action.ACCESS_REQUEST,
+    )
+    for action in actions:
+        for resource in (none, expired):
+            decision = world.engine.authorize(holder, action, resource, at=at)
+            assert decision.effect is Effect.DENY, (action, resource.reservation)
