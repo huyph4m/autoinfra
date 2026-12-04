@@ -16,23 +16,22 @@ is the same 404 as a missing one. Test-connection goes through the adapter contr
 probe (the in-memory mock for the ``simulated`` type; no real system is reached by default)
 under a deadline, and answers a status, a latency and a stable reason code.
 
-The service is ``app.state.connection_service`` when a deployment or test sets one; otherwise
-it is composed on first use from the application's clock, IDs and audit trail (sqlite under the
-data directory when the API uses sqlite storage).
+The service is ``Services.connections`` (composed in ``build_services``: sqlite under the data
+directory with sqlite storage, rights from the permission catalog with the role source as the
+custom-role resolver, secrets from the operator environment); a deployment or test may set
+``app.state.connection_service``.
 """
 
 from __future__ import annotations
 
-import threading
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import Field
 
 from cyberrange.api import schemas as m
-from cyberrange.api.context import GateDep, IdempotencyKeyDep, run_idempotent
+from cyberrange.api.context import Gate, GateDep, IdempotencyKeyDep, authorizes, run_idempotent
 from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, paginate
 from cyberrange.connections import (
     Connection,
@@ -40,45 +39,52 @@ from cyberrange.connections import (
     ConnectionService,
     ConnectionStatus,
     ConnectionUsage,
-    build_connection_service,
 )
 from cyberrange.domain import HealthStatus
+from cyberrange.policy.catalog import CONNECTION_MANAGE, CONNECTION_USE
+from cyberrange.rbac import requires_permission
 
 router = APIRouter(tags=["connections"])
 
-_BUILD_LOCK = threading.Lock()
-
 
 def get_connection_service(request: Request) -> ConnectionService:
+    """The one service of the application (``Services.connections``); a deployment or test may
+    set ``app.state.connection_service``."""
     state = request.app.state
-    existing = getattr(state, "connection_service", None)
-    if existing is not None:
-        assert isinstance(existing, ConnectionService)
-        return existing
-    with _BUILD_LOCK:
-        existing = getattr(state, "connection_service", None)
-        if existing is None:
-            services = state.services
-            settings = services.settings
-            data_dir = (
-                Path(settings.data_dir)
-                if settings.storage == "sqlite" and settings.data_dir is not None
-                else None
-            )
-            existing = build_connection_service(
-                clock=services.clock,
-                ids=services.ids,
-                audit=services.audit,
-                data_dir=data_dir,
-                environ=getattr(state, "connection_environ", None),
-            )
-            services._closers.append(existing.store.close)
-            state.connection_service = existing
-    assert isinstance(existing, ConnectionService)
-    return existing
+    service = getattr(state, "connection_service", None) or state.services.connections
+    assert isinstance(service, ConnectionService)
+    return service
 
 
 ConnectionsDep = Annotated[ConnectionService, Depends(get_connection_service)]
+
+
+@authorizes
+def use_gate(g: GateDep, service: ConnectionsDep) -> Gate:
+    """The caller holds ``connection.use`` (or manage); refused and audited otherwise."""
+    service.require_use(g.principal)
+    return g
+
+
+@authorizes
+def manage_gate(g: GateDep, service: ConnectionsDep) -> Gate:
+    """The caller holds ``connection.manage``; refused and audited otherwise."""
+    service.require_manage(g.principal)
+    return g
+
+
+@authorizes
+def list_gate(g: GateDep) -> Gate:
+    """No refusal: a caller without rights lists nothing (the service filters)."""
+    return g
+
+
+requires_permission(use_gate, CONNECTION_USE)
+requires_permission(manage_gate, CONNECTION_MANAGE)
+requires_permission(list_gate, CONNECTION_USE)
+UseDep = Annotated[Gate, Depends(use_gate)]
+ManageDep = Annotated[Gate, Depends(manage_gate)]
+ListDep = Annotated[Gate, Depends(list_gate)]
 
 
 # ----------------------------------------------------------------------------- schemas
@@ -281,7 +287,7 @@ def _usage_item(u: ConnectionUsage) -> UsageItem:
     response_model=ConnectionTypeList,
     summary="The kinds of connection and the non-secret settings each needs",
 )
-def list_connection_types(g: GateDep, service: ConnectionsDep) -> ConnectionTypeList:
+def list_connection_types(g: UseDep, service: ConnectionsDep) -> ConnectionTypeList:
     service.require_use(g.principal)
     return ConnectionTypeList(
         types=[
@@ -315,7 +321,7 @@ def list_connection_types(g: GateDep, service: ConnectionsDep) -> ConnectionType
     summary="Connections the caller's tenant may see (name and type only without manage rights)",
 )
 def list_connections(
-    g: GateDep,
+    g: ListDep,
     service: ConnectionsDep,
     query: ListQueryDep,
     connection_type: Annotated[str | None, Query(max_length=40)] = None,
@@ -343,7 +349,7 @@ def list_connections(
 def create_connection(
     body: CreateConnectionRequest,
     request: Request,
-    g: GateDep,
+    g: ManageDep,
     service: ConnectionsDep,
     key: IdempotencyKeyDep,
 ) -> Any:
@@ -376,7 +382,7 @@ def create_connection(
 
 
 @router.get("/connections/{connection_id}", response_model=ConnectionView, summary="One connection")
-def get_connection(connection_id: str, g: GateDep, service: ConnectionsDep) -> ConnectionView:
+def get_connection(connection_id: str, g: UseDep, service: ConnectionsDep) -> ConnectionView:
     connection, may_manage = service.get(g.principal, connection_id)
     return _view(connection, may_manage)
 
@@ -387,7 +393,7 @@ def get_connection(connection_id: str, g: GateDep, service: ConnectionsDep) -> C
     summary="Change a connection (never its credential: rotate it)",
 )
 def update_connection(
-    connection_id: str, body: UpdateConnectionRequest, g: GateDep, service: ConnectionsDep
+    connection_id: str, body: UpdateConnectionRequest, g: ManageDep, service: ConnectionsDep
 ) -> ConnectionView:
     updated = service.update(
         g.principal,
@@ -411,7 +417,7 @@ def update_connection(
     summary="Disable: new launches fail closed, existing instances can still be torn down",
 )
 def disable_connection(
-    connection_id: str, g: GateDep, service: ConnectionsDep, body: StatusRequest | None = None
+    connection_id: str, g: ManageDep, service: ConnectionsDep, body: StatusRequest | None = None
 ) -> ConnectionView:
     revision = None if body is None else body.revision
     return _view(
@@ -426,7 +432,7 @@ def disable_connection(
     "/connections/{connection_id}/enable", response_model=ConnectionView, summary="Enable again"
 )
 def enable_connection(
-    connection_id: str, g: GateDep, service: ConnectionsDep, body: StatusRequest | None = None
+    connection_id: str, g: ManageDep, service: ConnectionsDep, body: StatusRequest | None = None
 ) -> ConnectionView:
     revision = None if body is None else body.revision
     return _view(
@@ -444,7 +450,7 @@ def enable_connection(
 )
 def test_connection(
     connection_id: str,
-    g: GateDep,
+    g: ManageDep,
     service: ConnectionsDep,
     body: TestConnectionRequest | None = None,
 ) -> ProbeView:
@@ -467,7 +473,7 @@ def test_connection(
     summary="Move to the next secret version (the new version must already be provisioned)",
 )
 def rotate_connection(
-    connection_id: str, g: GateDep, service: ConnectionsDep, body: RotateRequest | None = None
+    connection_id: str, g: ManageDep, service: ConnectionsDep, body: RotateRequest | None = None
 ) -> ConnectionView:
     rotated = service.rotate(
         g.principal,
@@ -484,7 +490,7 @@ def rotate_connection(
     summary="Select the connection for a launch (use rights; fails if disabled)",
 )
 def select_connection(
-    connection_id: str, g: GateDep, service: ConnectionsDep
+    connection_id: str, g: UseDep, service: ConnectionsDep
 ) -> LaunchReferenceView:
     connection = service.select_for_launch(g.principal, connection_id)
     ref = connection.reference()
@@ -501,7 +507,7 @@ def select_connection(
     response_model=UsageView,
     summary="What refers to the connection (scenarios, instances, definitions)",
 )
-def connection_usage(connection_id: str, g: GateDep, service: ConnectionsDep) -> UsageView:
+def connection_usage(connection_id: str, g: ManageDep, service: ConnectionsDep) -> UsageView:
     used = service.usage_of(g.principal, connection_id)
     return UsageView(used_by=[_usage_item(u) for u in used], count=len(used))
 
@@ -511,6 +517,6 @@ def connection_usage(connection_id: str, g: GateDep, service: ConnectionsDep) ->
     status_code=204,
     summary="Delete (refused with the list of users while the connection is referenced)",
 )
-def delete_connection(connection_id: str, g: GateDep, service: ConnectionsDep) -> Response:
+def delete_connection(connection_id: str, g: ManageDep, service: ConnectionsDep) -> Response:
     service.delete(g.principal, connection_id)
     return Response(status_code=204)

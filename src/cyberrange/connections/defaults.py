@@ -16,6 +16,7 @@ from cyberrange.adapters import Adapter
 from cyberrange.adapters.mock import MockProvider, build_mock_adapters
 from cyberrange.connections.secrets import ChainSecretStore, EnvSecretStore, FileSecretStore
 from cyberrange.connections.service import (
+    CatalogConnectionPermissions,
     CompositeUsageIndex,
     ConnectionPermissions,
     ConnectionService,
@@ -27,6 +28,7 @@ from cyberrange.connections.store import (
 )
 from cyberrange.connections.types import ConnectionTypeRegistry
 from cyberrange.domain import AuditSink, Clock, IdFactory
+from cyberrange.policy import RoleResolver
 
 SECRET_DIR_VARIABLE = "CR_SECRET_DIR"
 """Optional: a directory of mounted secret files, consulted after the environment."""
@@ -57,6 +59,7 @@ def build_connection_service(
     data_dir: Path | None = None,
     environ: Mapping[str, str] | None = None,
     permissions: ConnectionPermissions | None = None,
+    resolver: RoleResolver | None = None,
     store: ConnectionStore | None = None,
 ) -> ConnectionService:
     """sqlite under ``data_dir`` when given, else in memory."""
@@ -73,7 +76,7 @@ def build_connection_service(
         clock=clock,
         ids=ids,
         audit=audit,
-        permissions=permissions,
+        permissions=permissions or CatalogConnectionPermissions(resolver),
         usage=CompositeUsageIndex(),
         adapters=simulated_adapters(clock, ids, audit),
     )

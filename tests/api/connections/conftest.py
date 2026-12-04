@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from cyberrange.connections import EnvSecretStore
+
 from ..core.harness import (  # noqa: F401  (fixtures)
     OTHER_TENANT,
     TENANT,
@@ -59,7 +61,7 @@ class Cast:
 @pytest.fixture
 def cast(sapp: SessionApp, root: Person) -> Cast:  # noqa: F811
     env = {VAR: MARKER, VAR_V2: MARKER_V2}
-    sapp.client.app.state.connection_environ = env  # type: ignore[attr-defined]
+    sapp.services.connections.secrets = EnvSecretStore(env)  # the operator's environment
     return Cast(
         app=sapp,
         root=root,

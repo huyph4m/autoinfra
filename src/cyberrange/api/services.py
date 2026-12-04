@@ -85,6 +85,7 @@ from cyberrange.catalog import (
     install_starters,
 )
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
+from cyberrange.connections import ConnectionService, build_connection_service
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
@@ -213,6 +214,9 @@ class Services:
     """Local users and sessions (task T40); the identity provider of every request."""
     role_source: RoleSource
     """Where a signed-in user's roles come from (default: the platform-administrator flag)."""
+    connections: ConnectionService
+    """Saved connections to external systems (task T46); rights through the permission
+    catalog with the role source as the custom-role resolver; probing through the mock."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -671,6 +675,16 @@ def _build_services(
             user_store.find_by_login,
         )
 
+    connections = build_connection_service(
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        data_dir=root if sqlite else None,
+        environ=environ,
+        resolver=role_source if isinstance(role_source, RoleResolver) else None,
+    )
+    closers.append(connections.store.close)
+
     return Services(
         settings=settings,
         clock=clock,
@@ -711,5 +725,6 @@ def _build_services(
         poc_bakeoff=poc_bakeoff,
         identity=identity,
         role_source=role_source,
+        connections=connections,
         _closers=closers,
     )

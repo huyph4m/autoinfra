@@ -36,11 +36,11 @@ from cyberrange.connections.secrets import (
 from cyberrange.connections.service import (
     CONNECTION_MANAGE,
     CONNECTION_USE,
+    CatalogConnectionPermissions,
     CompositeUsageIndex,
     ConnectionPermissions,
     ConnectionService,
     ConnectionUsage,
-    RoleConnectionPermissions,
     UsageIndex,
 )
 from cyberrange.connections.store import (
@@ -53,6 +53,7 @@ from cyberrange.connections.types import ConnectionTypeRegistry
 __all__ = [
     "CONNECTION_MANAGE",
     "CONNECTION_USE",
+    "CatalogConnectionPermissions",
     "ChainSecretStore",
     "CompositeUsageIndex",
     "Connection",
@@ -71,7 +72,6 @@ __all__ = [
     "FileSecretStore",
     "InMemoryConnectionStore",
     "InMemorySecretStore",
-    "RoleConnectionPermissions",
     "SecretStore",
     "SecretUnresolvedError",
     "SqliteConnectionStore",

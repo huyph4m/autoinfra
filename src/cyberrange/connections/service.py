@@ -64,12 +64,11 @@ from cyberrange.domain import (
     NotFoundError,
     PlatformRole,
     Principal,
-    Role,
     SecretRef,
 )
+from cyberrange.policy import NoCustomRoles, RoleResolver, role_permissions
+from cyberrange.policy.catalog import CONNECTION_MANAGE, CONNECTION_USE, range_role_permissions
 
-CONNECTION_USE = "connection.use"
-CONNECTION_MANAGE = "connection.manage"
 MAX_SHARED_TENANTS = 100
 
 
@@ -78,27 +77,20 @@ class ConnectionPermissions(Protocol):
     def holds(self, principal: Principal, permission: str) -> bool: ...
 
 
-class RoleConnectionPermissions:
-    """Until the permission catalog carries ``connection.use`` / ``connection.manage`` (T48),
-    the built-in roles decide: administrators manage; the roles that launch ranges use."""
+class CatalogConnectionPermissions:
+    """``connection.use`` / ``connection.manage`` as catalog permissions (T48): held through a
+    platform role, a custom role the ``resolver`` knows (the app's role source), or a range
+    role's service-enforced grants (``tenant_admin`` manages; the roles that launch ranges
+    use). An unknown role holds nothing."""
 
-    MANAGE = frozenset({PlatformRole.PLATFORM_ADMIN.value, Role.TENANT_ADMIN.value})
-    USE = MANAGE | frozenset(
-        {
-            PlatformRole.SCENARIO_AUTHOR.value,
-            Role.TEMPLATE_OWNER.value,
-            Role.RANGE_OPERATOR.value,
-            Role.TRAINER.value,
-        }
-    )
+    def __init__(self, resolver: RoleResolver | None = None) -> None:
+        self._resolver: RoleResolver = resolver or NoCustomRoles()
 
     def holds(self, principal: Principal, permission: str) -> bool:
-        roles = set(principal.roles)
-        if permission == CONNECTION_MANAGE:
-            return bool(roles & self.MANAGE)
-        if permission == CONNECTION_USE:
-            return bool(roles & self.USE)
-        return False
+        if permission in range_role_permissions(principal.roles):
+            return True
+        held = role_permissions(principal.roles, tenant=principal.tenant, resolver=self._resolver)
+        return any(permission in perms for perms in held.values())
 
 
 @dataclass(frozen=True)
@@ -131,6 +123,7 @@ class CompositeUsageIndex:
         return tuple(sorted(found, key=lambda u: (u.kind, u.name, u.id)))
 
 
+_DENIED_MANAGE = {"permission": CONNECTION_MANAGE, "rule_ids": [f"permission.{CONNECTION_MANAGE}"]}
 _CONNECTION_ID = re.compile(r"^con_[A-Za-z0-9]{1,64}$")
 
 
@@ -158,7 +151,7 @@ class ConnectionService:
         self.clock = clock
         self.ids = ids
         self.audit = audit
-        self.permissions: ConnectionPermissions = permissions or RoleConnectionPermissions()
+        self.permissions: ConnectionPermissions = permissions or CatalogConnectionPermissions()
         self.usage: UsageIndex = usage or CompositeUsageIndex()
         self.adapters: Mapping[str, Adapter] = adapters if adapters is not None else {}
 
@@ -174,6 +167,10 @@ class ConnectionService:
         """Refuse (audited) a caller who may neither use nor manage connections."""
         self._require(principal, CONNECTION_USE, "view")
 
+    def require_manage(self, principal: Principal) -> None:
+        """Refuse (audited) a caller without ``connection.manage``."""
+        self._require(principal, CONNECTION_MANAGE, "manage")
+
     def _is_platform_admin(self, principal: Principal) -> bool:
         return PlatformRole.PLATFORM_ADMIN.value in principal.roles
 
@@ -187,7 +184,7 @@ class ConnectionService:
             self._emit(principal, f"connection.{action}", "-", AuditOutcome.DENIED, None)
             raise ConnectionPermissionError(
                 f"the {permission} permission is required",
-                details={"permission": permission, "rule_ids": [permission]},
+                details={"permission": permission, "rule_ids": [f"permission.{permission}"]},
             )
 
     def _visible(self, principal: Principal, connection_id: str) -> Connection:
@@ -212,7 +209,10 @@ class ConnectionService:
             self._emit(principal, f"connection.{action}", connection.id, AuditOutcome.DENIED, None)
             raise ConnectionPermissionError(
                 "platform connections are managed by platform administrators",
-                details={"permission": CONNECTION_MANAGE, "rule_ids": [CONNECTION_MANAGE]},
+                details={
+                    "permission": CONNECTION_MANAGE,
+                    "rule_ids": [f"permission.{CONNECTION_MANAGE}"],
+                },
             )
         return connection
 
@@ -291,7 +291,10 @@ class ConnectionService:
                 self._emit(principal, "connection.create", "-", AuditOutcome.DENIED, None)
                 raise ConnectionPermissionError(
                     "platform connections are managed by platform administrators",
-                    details={"permission": CONNECTION_MANAGE, "rule_ids": [CONNECTION_MANAGE]},
+                    details={
+                        "permission": CONNECTION_MANAGE,
+                        "rule_ids": [f"permission.{CONNECTION_MANAGE}"],
+                    },
                 )
             return None
         return principal.tenant

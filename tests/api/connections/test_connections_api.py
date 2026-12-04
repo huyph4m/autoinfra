@@ -185,7 +185,7 @@ def _register_usage(cast: Cast, *items: Any) -> None:
     from cyberrange.api.routers.connections import get_connection_service  # noqa: F401
     from cyberrange.connections import CompositeUsageIndex
 
-    service = cast.app.client.app.state.connection_service
+    service = cast.app.services.connections
     assert isinstance(service.usage, CompositeUsageIndex)
     service.usage.register(lambda _cid: items)
 
@@ -231,7 +231,7 @@ def test_a_disabled_connection_fails_launch_selection_closed_with_a_reason(cast:
     assert cast.app.post(f"/connections/{cid}/enable", cast.admin).json()["status"] == "enabled"
     assert cast.app.post(f"/connections/{cid}/select", cast.user).status_code == 200
     # existing operations can still resolve it for teardown (service level)
-    service = cast.app.client.app.state.connection_service
+    service = cast.app.services.connections
     ref = service.get(_principal(cast, cast.user), cid)[0].reference()
     cast.app.post(f"/connections/{cid}/disable", cast.admin)
     assert (
@@ -316,7 +316,7 @@ def test_rotation_requires_the_new_version_and_moves_new_launches_to_it(cast: Ca
     second = cast.app.post(f"/connections/{cid}/select", cast.user).json()
     assert second["secret_version"] == 2
     # the operation that started with version 1 still resolves version 1
-    service = cast.app.client.app.state.connection_service
+    service = cast.app.services.connections
     from cyberrange.adapters import ConnectionRef
 
     running = service.target_for(
