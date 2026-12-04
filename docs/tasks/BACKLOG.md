@@ -1393,7 +1393,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | merged |
 | T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | merged |
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | in_progress |
-| T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | pending |
+| T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | in_progress |
 | T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | merged |
 | T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | pending |
 | T50 | Integration health | H-T31 | M2 | T46 | TR-10 | pending |
