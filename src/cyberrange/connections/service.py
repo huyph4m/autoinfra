@@ -718,6 +718,49 @@ class ConnectionService:
         )
         return result
 
+    def _stored(self, connection_id: str) -> Connection:
+        if not _CONNECTION_ID.match(connection_id):
+            raise _not_found()
+        try:
+            return self.store.get(connection_id)
+        except NotFoundError:
+            raise _not_found() from None
+
+    def _recheck_references(self, connection: Connection) -> None:
+        """Re-apply the namespace rule to every stored reference before one is resolved."""
+        refs = [c.ref for c in connection.credentials]
+        if connection.ca_ref is not None:
+            refs.append(connection.ca_ref)
+        for ref in refs:
+            self._check_namespace(connection.scope, connection.tenant, ref)
+
+    def probe_as_system(
+        self, connection_id: str, *, timeout_seconds: float | None = None
+    ) -> ProbeResult:
+        """Probe a stored connection with no principal (the health scheduler's entry point).
+
+        Keeps every guard of :meth:`test`: references are re-checked against the connection's
+        namespace, the secret version must exist, the adapter runs under the deadline and the
+        process-wide probe cap, and the answer is the sanitised :class:`ProbeResult` (a stable
+        reason; never an exception text or a value). A reference or version that fails its
+        check is ``down`` / ``credential_unresolved``. Nothing is stored and nothing audited
+        here: the caller records the outcome. An unknown ID is the one ``not found``."""
+        connection = self._stored(connection_id)
+        try:
+            self._recheck_references(connection)
+            return self._probe(connection, timeout_seconds)
+        except (SecretUnresolvedError, ConflictError):
+            return failure(self.clock, ProbeReason.CREDENTIAL_UNRESOLVED)
+
+    def target_as_system(self, connection_id: str) -> ProbeTarget:
+        """The resolved target of a stored connection at its current secret version, for
+        system callers that need more than reachability (the health checks beyond it). The
+        credential is only a callable resolved when the adapter asks; the same guards as
+        :meth:`probe_as_system` apply, and they raise instead of answering."""
+        connection = self._stored(connection_id)
+        self._recheck_references(connection)
+        return self._target(connection, connection.secret_version)
+
     def _probe(self, connection: Connection, timeout_seconds: float | None) -> ProbeResult:
         if connection.status is ConnectionStatus.DISABLED:
             return failure(self.clock, ProbeReason.DISABLED)

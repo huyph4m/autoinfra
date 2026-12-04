@@ -59,6 +59,7 @@ def _unresolved(ref: SecretRef, version: int, tried: list[str], why: str) -> Sec
 
 _SEGMENT = re.compile(r"[a-z0-9]+")
 _ENCODED_TENANT = re.compile(r"h(?:[0-9a-f]{2})+")
+_VERSION_SEGMENT = re.compile(r"v[0-9]+")
 TENANT_NAMESPACE = "tenants"
 
 
@@ -80,9 +81,15 @@ def reference_segments(ref: SecretRef) -> tuple[str, ...] | None:
     Accepted means every segment is non-empty ``[a-z0-9]+`` (so ``.``, ``..``, empty
     segments, hyphens, underscores and dots are all refused). With that charset the store
     key (:func:`secret_variable`: upper-cased, separators collapsed to ``_``) has exactly one
-    separator kind and maps back to one path, so no two accepted references share a key."""
+    separator kind and maps back to one path, so no two accepted references share a key.
+
+    A *final* segment of the form ``v<n>`` is refused as well: the store key of version ``n``
+    of ``.../name`` is ``..._NAME_V<n>_PASSWORD``, which is also the key of version 1 of
+    ``.../name/v<n>``, so such a reference could alias another credential version."""
     segments = tuple(str(ref).removeprefix("secret://").split("/"))
-    if all(_SEGMENT.fullmatch(seg) for seg in segments):
+    if all(_SEGMENT.fullmatch(seg) for seg in segments) and not _VERSION_SEGMENT.fullmatch(
+        segments[-1]
+    ):
         return segments
     return None
 
