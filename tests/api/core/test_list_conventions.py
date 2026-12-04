@@ -147,7 +147,13 @@ POC_LISTS: tuple[tuple[str, Who, bool], ...] = (
     ("/poc/reservations/{reservation}/vendor-members", OPERATOR, True),
     ("/poc/reservations/{reservation}/vendor-access", OPERATOR, True),
 )
-OWN_SUITE = {"/users", "/users/{user_id}/sessions"}  # tests/api/identity (session identity)
+OWN_SUITE = {
+    "/users",
+    "/users/{user_id}/sessions",  # tests/api/identity (session identity)
+    "/rbac/roles",
+    "/rbac/roles/{role_id}/versions",
+    "/rbac/assignments",  # tests/api/rbac (run through check_contract there)
+}
 
 
 @pytest.mark.parametrize("template,who,searchable", WORLD_LISTS, ids=[t[0] for t in WORLD_LISTS])

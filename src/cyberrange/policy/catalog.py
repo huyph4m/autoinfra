@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
-from typing import Protocol, Self
+from typing import Protocol, Self, runtime_checkable
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -76,6 +76,14 @@ DEFINITION_MANAGE = "definition.manage"
 """Register, submit, deprecate, export and import node definitions; see their ``iac/``."""
 DEFINITION_APPROVE = "definition.approve"
 """Approve a node definition version (approver-grade; by someone other than its author)."""
+USER_MANAGE = "user.manage"
+"""Invite, edit, disable and enable users, reset credentials and end sessions (T40, T48)."""
+ROLE_VIEW = "role.view"
+"""View custom roles, role assignments and effective permissions (T48)."""
+ROLE_MANAGE = "role.manage"
+"""Create, change and delete custom roles (T48); only from permissions the caller holds."""
+ROLE_ASSIGN = "role.assign"
+"""Assign and revoke roles (T48); only roles whose permissions the caller holds."""
 
 
 def _service_spec(
@@ -147,6 +155,26 @@ _SPECS: tuple[PermissionSpec, ...] = (
         DEFINITION_APPROVE,
         "Approve a node definition version (never its own author).",
         restricted=True,
+    ),
+    _service_spec(
+        "administration",
+        USER_MANAGE,
+        "Invite, edit, disable and enable users, reset credentials and end sessions.",
+    ),
+    _service_spec(
+        "administration",
+        ROLE_VIEW,
+        "View custom roles, role assignments and effective permissions.",
+    ),
+    _service_spec(
+        "administration",
+        ROLE_MANAGE,
+        "Create, change and delete custom roles (only from permissions the caller holds).",
+    ),
+    _service_spec(
+        "administration",
+        ROLE_ASSIGN,
+        "Assign and revoke roles (only roles whose permissions the caller holds).",
     ),
 )
 
@@ -234,11 +262,13 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
     {
         Role.TEMPLATE_OWNER: _DEFINITION_MANAGE,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
+        # A tenant administrator administers its own tenant's users and role assignments.
+        Role.TENANT_ADMIN: frozenset({USER_MANAGE, ROLE_VIEW, ROLE_ASSIGN}),
     }
 )
 """Catalog permissions that range roles hold in addition to what the bundle rules grant them.
-Limited to the service-enforced node definition permissions: range roles otherwise act only
-through bundle rules, so :func:`role_permissions` still omits them."""
+Limited to service-enforced permissions (node definitions, tenant administration): range
+roles otherwise act only through bundle rules, so :func:`role_permissions` still omits them."""
 
 
 def range_role_permissions(roles: Iterable[str]) -> frozenset[str]:
@@ -291,6 +321,7 @@ class RoleDefinition(DomainModel):
         return self
 
 
+@runtime_checkable
 class RoleResolver(Protocol):
     """Supplies custom role definitions (T48 stores them). Built-ins never reach it."""
 

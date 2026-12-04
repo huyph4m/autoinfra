@@ -30,7 +30,15 @@ RULE = "authorization:\n  - id: authz.extra\n    permissions: [catalog.view]\n  
 def test_every_action_maps_to_exactly_one_permission() -> None:
     mapped = [permission_for(a) for a in Action]
     assert len(set(mapped)) == len(mapped)
-    assert set(mapped) | {DEFINITION_MANAGE, DEFINITION_APPROVE} == set(PERMISSION_CATALOG)
+    service_enforced = {
+        DEFINITION_MANAGE,
+        DEFINITION_APPROVE,
+        "user.manage",
+        "role.view",
+        "role.manage",
+        "role.assign",
+    }
+    assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
         assert actions_for(permission_for(action)) == (action,)
 
@@ -109,6 +117,7 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
     assert {
         Role.TEMPLATE_OWNER: {DEFINITION_MANAGE},
         Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
+        Role.TENANT_ADMIN: {"user.manage", "role.view", "role.assign"},
     } == RANGE_ROLE_PERMISSIONS
     assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE}
     assert range_role_permissions(["security_approver", "trainee"]) == {DEFINITION_APPROVE}
