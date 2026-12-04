@@ -22,6 +22,7 @@ reference and the variable or file *names* tried, never a value.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -54,6 +55,36 @@ def _unresolved(ref: SecretRef, version: int, tried: list[str], why: str) -> Sec
         code="secret_unresolved",
         details={"ref": str(ref), "version": version, "tried": sorted(tried), "reason": why},
     )
+
+
+_SEGMENT = re.compile(r"[a-z0-9]+")
+_ENCODED_TENANT = re.compile(r"h(?:[0-9a-f]{2})+")
+TENANT_NAMESPACE = "tenants"
+
+
+def tenant_segment(tenant: str) -> str:
+    """The one path segment naming ``tenant`` in a ``secret://tenants/<segment>/...`` reference.
+
+    Injective: a tenant ID made only of ``[a-z0-9]`` (and not shaped like an encoding) is its
+    own segment; any other tenant ID is ``h`` plus the hex of its UTF-8 bytes. Plain segments
+    never start ``h`` + even-length hex, so the two forms cannot meet, and ``acme``,
+    ``acme-x`` and ``acme_x`` get three unrelated segments."""
+    if _SEGMENT.fullmatch(tenant) and not _ENCODED_TENANT.fullmatch(tenant):
+        return tenant
+    return "h" + tenant.encode("utf-8").hex()
+
+
+def reference_segments(ref: SecretRef) -> tuple[str, ...] | None:
+    """The path segments of an *accepted* connection reference, or ``None``.
+
+    Accepted means every segment is non-empty ``[a-z0-9]+`` (so ``.``, ``..``, empty
+    segments, hyphens, underscores and dots are all refused). With that charset the store
+    key (:func:`secret_variable`: upper-cased, separators collapsed to ``_``) has exactly one
+    separator kind and maps back to one path, so no two accepted references share a key."""
+    segments = tuple(str(ref).removeprefix("secret://").split("/"))
+    if all(_SEGMENT.fullmatch(seg) for seg in segments):
+        return segments
+    return None
 
 
 def unresolved_reference(

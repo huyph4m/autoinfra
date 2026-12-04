@@ -9,8 +9,22 @@ import pytest
 
 from cyberrange.adapters import ConnectionRef, ProbeResult, ProbeTarget
 from cyberrange.adapters.mock import MockComputeAdapter
-from cyberrange.connections import ConnectionPermissionError, SecretUnresolvedError, probe
-from cyberrange.domain import ConflictError, FixedClock, HealthStatus, NotFoundError
+from cyberrange.connections import (
+    ConnectionPermissionError,
+    ConnectionScope,
+    SecretUnresolvedError,
+    probe,
+)
+from cyberrange.connections.secrets import reference_segments, secret_variable, tenant_segment
+from cyberrange.domain import (
+    ConflictError,
+    DomainValidationError,
+    FixedClock,
+    HealthStatus,
+    NotFoundError,
+    Principal,
+    Role,
+)
 
 from .conftest import ADMIN, ADMIN_B, MARKER, OTHER, REF, ROOT, TENANT, VIEWER, Harness
 
@@ -52,7 +66,7 @@ PLATFORM_REF = "secret://platform/vcenter"
 
 def _missing_error(h: Harness) -> dict[str, Any]:
     with pytest.raises(SecretUnresolvedError) as missing:
-        h.service.rotate(ADMIN, h.vcenter(), new_ref="secret://tenants/acme/never-provisioned")
+        h.service.rotate(ADMIN, h.vcenter(), new_ref="secret://tenants/acme/neverprovisioned")
     return missing.value.to_dict()
 
 
@@ -182,3 +196,139 @@ def test_no_existence_oracle_for_a_caller_without_rights(h: Harness) -> None:
         assert existing.value.to_dict() == missing.value.to_dict()
     with pytest.raises(NotFoundError):  # a caller with rights still gets the plain 404
         h.service.get(ADMIN_B, cid)
+
+
+# ------------------------------------------------- round 2 (finding 7): injective keys
+
+_PLATFORM = ConnectionScope.PLATFORM
+
+
+def _same_as_missing(err: SecretUnresolvedError, h: Harness) -> None:
+    with pytest.raises(SecretUnresolvedError) as missing:
+        h.service.rotate(ADMIN, h.vcenter(name="probe-missing"), new_ref="secret://tenants/acme/zz")
+    assert err.to_dict()["code"] == missing.value.to_dict()["code"] == "secret_unresolved"
+    assert err.details["reason"] == missing.value.details["reason"]
+    assert set(err.details) == set(missing.value.details)
+
+
+def _tenant(name: str) -> Principal:
+    return Principal(id=f"admin-{name}", tenant=name, roles=(Role.TENANT_ADMIN.value,))
+
+
+# the reviewer's three reproductions (tenant acme against a victim acme-x / globex)
+BYPASSES = [
+    ("acme", "secret://tenants/acme/../x/y"),
+    ("acme", "secret://tenants/acme//x/y"),
+    ("acme", "secret://tenants/acme/./y"),
+    ("acme", "secret://tenants/acme-x/y"),
+    ("acme", "secret://tenants/acme_x/y"),
+    ("acme", "secret://tenants/acme/vc-1"),
+]
+
+
+@pytest.mark.parametrize(("tenant", "ref"), BYPASSES)
+def test_bypass_references_are_refused_on_every_reference_field(
+    h: Harness, tenant: str, ref: str
+) -> None:
+    admin = _tenant(tenant)
+    own = h.vcenter(admin, credential="secret://tenants/acme/own", name="own")
+    with pytest.raises(SecretUnresolvedError) as on_create:
+        h.vcenter(admin, credential=ref, name="c1")
+    _same_as_missing(on_create.value, h)
+    with pytest.raises(SecretUnresolvedError):
+        h.vcenter(admin, ca_ref=ref, name="c2")
+    with pytest.raises(SecretUnresolvedError):
+        h.service.update(admin, own, ca_ref=ref)
+    with pytest.raises(SecretUnresolvedError):
+        h.service.rotate(admin, own, new_ref=ref)
+
+
+def test_acme_slash_x_slash_y_no_longer_aliases_acme_dash_x(h: Harness) -> None:
+    """The reviewer's reproduction: ``tenants/acme/x/y`` used to share a variable with
+    ``tenants/acme-x/y``. It is still acme's own (deeper) name, but acme-x's keys are under its
+    hex segment, so the two are different variables."""
+    from cyberrange.domain import SecretRef
+
+    mine = secret_variable(SecretRef.parse({"ref": "secret://tenants/acme/x/y"}))
+    theirs = secret_variable(
+        SecretRef.parse({"ref": f"secret://tenants/{tenant_segment('acme-x')}/y"})
+    )
+    assert mine != theirs
+    h.vcenter(_tenant("acme"), credential="secret://tenants/acme/x/y", name="deep")
+
+
+def test_a_hyphenated_tenant_cannot_read_a_prefix_tenants_keys(h: Harness) -> None:
+    # tenant "acme-x" owns the variable of "tenants/acme-x/y"; "acme" cannot name it, and
+    # "acme-x" itself uses the hex segment, so its keys never meet "acme"'s.
+    assert tenant_segment("acme") == "acme"
+    segs = {tenant_segment(t) for t in ("acme", "acme-x", "acme_x", "acme.x")}
+    assert len(segs) == 4
+    victim = _tenant("acme-x")
+    ref = f"secret://tenants/{tenant_segment('acme-x')}/y"
+    h.secrets.put(ref, MARKER)
+    h.vcenter(victim, credential=ref, name="v")
+    with pytest.raises(SecretUnresolvedError):
+        h.vcenter(_tenant("acme"), credential=ref, name="thief")
+    with pytest.raises(SecretUnresolvedError):
+        h.vcenter(_tenant("acme_x"), credential=ref, name="thief2")
+    with pytest.raises(SecretUnresolvedError):  # the raw ID is not an accepted segment
+        h.vcenter(victim, credential="secret://tenants/acme-x/y", name="raw")
+
+
+PLATFORM_BYPASSES = [
+    "secret://tenants.acme-x/y",
+    "secret://tenants-acme/y",
+    "secret://tenants/acme/y",
+    "secret://tenants//acme/y",
+    "secret://tenants/../acme/y",
+    "secret://TENANTS/acme/y",
+    "secret://platform/../tenants/acme/y",
+]
+
+
+@pytest.mark.parametrize("ref", PLATFORM_BYPASSES)
+def test_platform_connections_refuse_anything_keyed_into_the_tenant_namespace(
+    h: Harness, ref: str
+) -> None:
+    for call in (
+        lambda: h.vcenter(ROOT, scope=_PLATFORM, credential=ref, name="p"),
+        lambda: h.vcenter(ROOT, scope=_PLATFORM, ca_ref=ref, credential=PLATFORM_REF, name="q"),
+    ):
+        with pytest.raises((SecretUnresolvedError, DomainValidationError)):
+            call()
+
+
+def test_no_two_accepted_references_of_different_tenants_share_a_store_key() -> None:
+    import itertools
+    import random
+
+    from cyberrange.domain import SecretRef
+
+    rng = random.Random(46)
+    alphabet = "ab1-_.x/"
+    tenants = {"acme", "acme-x", "acme_x", "acme.x", "acmex", "a", "h616263", "abc", "ACME", "x/y"}
+    tenants |= {"".join(rng.choice("ab-_.1") for _ in range(rng.randint(1, 6))) for _ in range(60)}
+    names = {"".join(rng.choice(alphabet) for _ in range(rng.randint(1, 7))) for _ in range(80)}
+    names |= {"x/y", "x//y", "../x", "y", "x", "x-y", "x_y"}
+    owners: dict[str, set[str]] = {}
+    paths: dict[str, set[str]] = {}
+    accepted = 0
+    for tenant, name in itertools.product(sorted(tenants), sorted(names)):
+        text = f"secret://tenants/{tenant_segment(tenant)}/{name}"
+        try:
+            ref = SecretRef.parse({"ref": text})
+        except DomainValidationError:
+            continue
+        segments = reference_segments(ref)
+        if segments is None or len(segments) < 3:
+            continue
+        # accepted by the tenant check for this tenant
+        if segments[:2] != ("tenants", tenant_segment(tenant)):
+            continue
+        accepted += 1
+        key = secret_variable(ref)
+        owners.setdefault(key, set()).add(tenant)
+        paths.setdefault(key, set()).add(text)
+    assert accepted > 200
+    assert all(len(t) == 1 for t in owners.values())  # one tenant per key
+    assert all(len(p) == 1 for p in paths.values())  # one reference per key (injective)

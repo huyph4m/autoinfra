@@ -13,13 +13,20 @@ Visibility and rights (invariants 13, 15, 16)
       (handed to an adapter as a callable) and the rotation check; it is never stored,
       returned, logged or put in an audit event or error.
 
-Secret reference namespaces (finding 4)
-    A tenant connection may only reference ``secret://tenants/<its tenant>/...``; a platform
-    connection may only reference references outside ``secret://tenants/``. A foreign
-    reference is refused with exactly the error a missing reference gives
-    (``secret_unresolved``), so the service is no oracle for whether another tenant's
-    reference exists, and one tenant's credential can never be sent to an endpoint another
-    tenant chose.
+Secret reference namespaces (review findings 4 and 7)
+    The store maps a reference to a variable / file name lossily (upper-case, every run of
+    non-alphanumerics becomes ``_``), so namespaces are enforced on an injective subset: a
+    connection reference is ``secret://`` plus ``/``-separated segments, each non-empty
+    ``[a-z0-9]+`` (no ``.``, ``..``, empty, hyphen or underscore segments). Such a reference
+    and its store key determine each other.
+    A tenant connection may only reference ``secret://tenants/<tenant segment>/<name>...``
+    where the segment is :func:`~cyberrange.connections.secrets.tenant_segment` of its tenant
+    (the ID itself when it is ``[a-z0-9]+``, else ``h`` + the hex of its UTF-8 bytes, so
+    ``acme``, ``acme-x`` and ``acme_x`` are unrelated namespaces); a platform connection may
+    only reference anything whose first segment is not ``tenants`` (and whose store key does
+    not start ``CR_SECRET_TENANTS_``). Anything else is refused with exactly the error a
+    missing reference gives (``secret_unresolved``): no resolve oracle, and one tenant's
+    credential can never be sent to an endpoint another tenant chose.
 
 Disabled connections fail closed for **new** launches (:meth:`select_for_launch`,
 :meth:`target_for` with ``new_launch=True``) with a clear reason, while
@@ -58,7 +65,14 @@ from cyberrange.connections.models import (
     CredentialVersion,
 )
 from cyberrange.connections.probe import failure, run_probe
-from cyberrange.connections.secrets import SecretStore, unresolved_reference
+from cyberrange.connections.secrets import (
+    TENANT_NAMESPACE,
+    SecretStore,
+    reference_segments,
+    secret_variable,
+    tenant_segment,
+    unresolved_reference,
+)
 from cyberrange.connections.store import ConnectionStore
 from cyberrange.connections.types import ConnectionTypeRegistry
 from cyberrange.domain import (
@@ -214,13 +228,23 @@ class ConnectionService:
         raise _not_found()
 
     def _check_namespace(self, scope: ConnectionScope, tenant: str | None, ref: SecretRef) -> None:
-        """Refuse a reference outside the connection's namespace like a missing one."""
-        text = str(ref)
-        in_tenants = text.startswith("secret://tenants/")
-        if scope is ConnectionScope.TENANT:
-            allowed = text.startswith(f"secret://tenants/{tenant}/")
+        """Refuse a reference outside the connection's namespace like a missing one.
+
+        Checked on the segments of the reference (charset ``[a-z0-9]+`` only, so the store
+        key is injective) and, for platform connections, also on the store key itself."""
+        segments = reference_segments(ref)
+        if segments is None:
+            allowed = False
+        elif scope is ConnectionScope.TENANT:
+            allowed = (
+                tenant is not None
+                and len(segments) >= 3
+                and segments[:2] == (TENANT_NAMESPACE, tenant_segment(tenant))
+            )
         else:
-            allowed = not in_tenants
+            allowed = segments[0] != TENANT_NAMESPACE and not secret_variable(ref).startswith(
+                f"CR_SECRET_{TENANT_NAMESPACE.upper()}_"
+            )
         if not allowed:
             # Same answer as a missing reference from the configured store: ask it about a
             # reference nobody provisioned and reuse its reason text.

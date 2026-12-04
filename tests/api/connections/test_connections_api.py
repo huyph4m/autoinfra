@@ -334,14 +334,14 @@ def test_rotation_requires_the_new_version_and_moves_new_launches_to_it(cast: Ca
 
 def test_rotation_may_move_to_a_new_reference(cast: Cast) -> None:
     cid = cast.make()
-    cast.env["CR_SECRET_TENANTS_ACME_VCENTER_NEXT_V2_PASSWORD"] = "other-MARKER"
+    cast.env["CR_SECRET_TENANTS_ACME_VCENTERNEXT_V2_PASSWORD"] = "other-MARKER"
     moved = cast.app.post(
         f"/connections/{cid}/rotate",
         cast.admin,
-        {"credential_ref": "secret://tenants/acme/vcenter-next"},
+        {"credential_ref": "secret://tenants/acme/vcenternext"},
     )
     assert moved.status_code == 200
-    assert moved.json()["credential_ref"] == "secret://tenants/acme/vcenter-next"
+    assert moved.json()["credential_ref"] == "secret://tenants/acme/vcenternext"
     bad = cast.app.post(f"/connections/{cid}/rotate", cast.admin, {"credential_ref": "plain"})
     assert bad.status_code == 422
 

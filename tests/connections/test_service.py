@@ -443,9 +443,9 @@ def test_rotation_to_a_new_reference_and_an_unprovisioned_version_is_refused(h: 
         h.service.rotate(ADMIN, cid)  # nobody provisioned version 2
     assert caught.value.details["ref"] == REF and MARKER not in str(caught.value.to_dict())
     assert h.service.get(ADMIN, cid)[0].secret_version == 1  # unchanged
-    h.secrets.put("secret://tenants/acme/vc1-new", "n", 2)
-    moved = h.service.rotate(ADMIN, cid, new_ref="secret://tenants/acme/vc1-new")
-    assert str(moved.credential) == "secret://tenants/acme/vc1-new"
+    h.secrets.put("secret://tenants/acme/vc1new", "n", 2)
+    moved = h.service.rotate(ADMIN, cid, new_ref="secret://tenants/acme/vc1new")
+    assert str(moved.credential) == "secret://tenants/acme/vc1new"
     assert str(moved.credential_for(1)) == REF  # history is kept for running operations
 
 
