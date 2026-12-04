@@ -1402,7 +1402,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | in_progress |
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | pending |
-| T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | pending |
+| T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | in_progress |
 | T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | pending |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | pending |
@@ -1790,7 +1790,7 @@ Acceptance:
 ## T56 — VPN sessions and live WireGuard gateway adapter
 
 **From:** H-T43, H-T08 adjustment (criterion 8). Decision D16.
-**Owns:** `src/cyberrange/access/` (session listing and revocation only), `tests/access/`, `src/cyberrange/access_gateway/`, `tests/access_gateway/`, `docs/runbooks/vpn.md`
+**Owns:** `src/cyberrange/access/` (session listing and revocation only), `tests/access/`, `src/cyberrange/access_gateway/`, `tests/access_gateway/`, `docs/runbooks/vpn.md`; widened by the orchestrator: `src/cyberrange/api/routers/vpn.py`, `tests/api/vpn/`, `src/cyberrange/api/services.py` wiring, `src/cyberrange/policy/catalog.py` and `tests/policy/` (`vpn.session.view`, `vpn.session.revoke`), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
 **Depends:** T46
 
 Scope: sessions listed across a tenant's instances (user, instance, connected-since, last-seen) and revocable singly by an authorised administrator. An access adapter behind the T08 interface applying grants on a real WireGuard gateway configured as a connection (T46): add and remove peers with exactly the grant's routes, read live session state (last handshake, bytes, remote endpoint), emergency disconnect. The platform reaches the gateway through a small agent's management API on the gateway (proposed; confirm in the runbook). A simulated gateway with the same protocol serves the default gates.
