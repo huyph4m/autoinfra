@@ -42,7 +42,13 @@ class ScenarioStore(Protocol):
         ...
 
     def delete(self, scenario_id: str) -> None:
-        """Remove the scenario record (revisions and audit trail are not this store's)."""
+        """Remove the scenario record (revisions and audit trail are not this store's) and
+        remember its topology as retired, in one step."""
+        ...
+
+    def retired(self, topology_id: str) -> bool:
+        """True when the topology belonged to a scenario that was deleted (its approved
+        revisions survive but nobody owns them any more)."""
         ...
 
     def list(self, *, tenant: str) -> tuple[Scenario, ...]:
@@ -86,6 +92,7 @@ class InMemoryScenarioStore:
 
     def __init__(self) -> None:
         self._items: dict[str, Scenario] = {}
+        self._retired: set[str] = set()
         self._lock = threading.RLock()
 
     def add(self, scenario: Scenario) -> None:
@@ -113,8 +120,12 @@ class InMemoryScenarioStore:
 
     def delete(self, scenario_id: str) -> None:
         with self._lock:
-            self.get(scenario_id)
+            self._retired.add(self.get(scenario_id).topology_id)
             del self._items[scenario_id]
+
+    def retired(self, topology_id: str) -> bool:
+        with self._lock:
+            return topology_id in self._retired
 
     def list(self, *, tenant: str) -> tuple[Scenario, ...]:
         with self._lock:
@@ -135,6 +146,7 @@ CREATE TABLE IF NOT EXISTS scenarios (
     document TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS scenarios_tenant ON scenarios (tenant, created_at, id);
+CREATE TABLE IF NOT EXISTS scenario_retired (topology_id TEXT PRIMARY KEY);
 """
 _COLUMNS = "id, tenant, owner, status, topology_id, version, layout_version, document"
 
@@ -245,12 +257,25 @@ class SqliteScenarioStore:
         with self._lock:
             self._begin()
             try:
-                self.get(scenario_id)
+                topology_id = self.get(scenario_id).topology_id
                 self._db.execute("DELETE FROM scenarios WHERE id = ?", (scenario_id,))
+                self._db.execute(
+                    "INSERT OR IGNORE INTO scenario_retired (topology_id) VALUES (?)",
+                    (topology_id,),
+                )
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise
             self._db.execute("COMMIT")
+
+    def retired(self, topology_id: str) -> bool:
+        with self._lock:
+            return (
+                self._db.execute(
+                    "SELECT 1 FROM scenario_retired WHERE topology_id = ?", (topology_id,)
+                ).fetchone()
+                is not None
+            )
 
     def list(self, *, tenant: str) -> tuple[Scenario, ...]:
         with self._lock:

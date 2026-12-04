@@ -131,7 +131,10 @@ def test_a_private_scenario_is_invisible_to_everyone_but_its_owner_and_administr
 def test_a_users_audience_reaches_only_the_named_users(world: World) -> None:
     scenario = world.create()
     shared = world.service.set_sharing(
-        ALICE, scenario.id, Sharing(audience=Audience.USERS, right=Right.EDIT, users=("bob",))
+        ALICE,
+        scenario.id,
+        Sharing(audience=Audience.USERS, right=Right.EDIT, users=("bob",)),
+        members=Members("bob"),
     )
     assert shared.sharing.users == ("bob",)
     saved = world.service.save_draft(
@@ -248,3 +251,26 @@ def test_an_administrator_can_transfer_an_orphaned_scenario(world: World) -> Non
     world.service.set_sharing(ALICE, scenario.id, Sharing(audience=Audience.PRIVATE))
     moved = world.service.transfer_owner(ADMIN, scenario.id, "carol", members=Members("carol"))
     assert moved.owner == "carol"
+
+
+def test_a_users_audience_names_only_tenant_members_with_one_identical_error(
+    world: World,
+) -> None:
+    scenario = world.create()
+    members = Members("bob")
+    errors = []
+    for users in (("ghost",), ("bob", "ghost"), ("zed-of-globex",)):
+        with pytest.raises(DomainValidationError) as exc:
+            world.service.set_sharing(
+                ALICE,
+                scenario.id,
+                Sharing(audience=Audience.USERS, right=Right.VIEW, users=users),
+                members=members,
+            )
+        errors.append((exc.value.code, exc.value.message, exc.value.details))
+    assert len(set(map(str, errors))) == 1 and errors[0][0] == "sharing_user_not_member"
+    with pytest.raises(DomainValidationError):  # no directory: fail closed
+        world.service.set_sharing(
+            ALICE, scenario.id, Sharing(audience=Audience.USERS, users=("bob",))
+        )
+    assert world.service.get(ALICE, scenario.id).scenario.sharing.audience is Audience.TENANT

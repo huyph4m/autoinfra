@@ -29,6 +29,7 @@ from cyberrange.scenarios import (
     SqliteScenarioStore,
 )
 from cyberrange.topology import (
+    VALIDATION_BUDGET,
     InMemoryRevisionStore,
     RevisionService,
     RevisionStore,
@@ -176,6 +177,7 @@ def build(
         InMemoryScenarioStore() if kind == "memory" else SqliteScenarioStore(tmp_path / "scn.db")
     )
     lookup = definitions or StaticDefinitionLookup([DEFINITION])
+    budget = service_kwargs.get("validation_budget", VALIDATION_BUDGET)
     revisions = RevisionService(
         store=revision_store,
         approvals=StaticApprovalLookup(),
@@ -183,6 +185,7 @@ def build(
         ids=ids,
         audit=audit,
         definitions=lookup,
+        validation_budget=budget,
     )
     instances = FakeInstances()
     service = ScenarioService(

@@ -662,7 +662,8 @@ def transfer_scenario(scenario_id: str, body: TransferRequest, g: GateDep) -> Sc
 def share_scenario(scenario_id: str, body: SharingRequest, g: GateDep) -> ScenarioView:
     sid = _sid(scenario_id)
     _require(g, Action.TOPOLOGY_EDIT, sid)
-    return _view(g, _service(g).set_sharing(_caller(g), sid, body.model()))
+    members = _IdentityMembers(g.s.identity, g.principal.id)
+    return _view(g, _service(g).set_sharing(_caller(g), sid, body.model(), members=members))
 
 
 @router.post(

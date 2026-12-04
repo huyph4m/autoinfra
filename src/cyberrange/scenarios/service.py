@@ -31,7 +31,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -186,6 +186,26 @@ class ScenarioService:
         if sharing.audience is Audience.USERS and caller.id in sharing.users:
             return sharing.right
         return None
+
+    def topology_access(
+        self, caller: Caller, topology_ids: Iterable[str]
+    ) -> dict[str, Right | bool | None]:
+        """The caller's access to each lineage as the legacy topology routes see it:
+        ``True`` when it belongs to no scenario (legacy behaviour), a ``Right`` when a live
+        scenario owns it and the caller may view it, ``None`` when the caller must see nothing
+        (a scenario they may not view; an orphaned lineage of a deleted scenario is visible to
+        administrators only)."""
+        owners = {s.topology_id: s for s in self._store.list(tenant=caller.tenant)}
+        found: dict[str, Right | bool | None] = {}
+        for topology_id in topology_ids:
+            scenario = owners.get(topology_id)
+            if scenario is not None:
+                found[topology_id] = self.right(caller, scenario)
+            elif self._store.retired(topology_id):
+                found[topology_id] = Right.EDIT if caller.administrator else None
+            else:
+                found[topology_id] = True
+        return found
 
     @staticmethod
     def can_manage(caller: Caller, scenario: Scenario) -> bool:
@@ -1265,13 +1285,25 @@ class ScenarioService:
         scenario_id: str,
         sharing: Sharing,
         *,
+        members: MemberDirectory | None = None,
         correlation_id: str | None = None,
     ) -> Scenario:
-        """Change who may view, use or edit (owner or administrator)."""
+        """Change who may view, use or edit (owner or administrator). Every named user must
+        be an active member of the scenario's tenant; an unknown user and a user of another
+        tenant are refused with the same error. Naming users without a member directory is
+        refused (fail closed)."""
         cid = self._correlation(correlation_id)
         with self._lock, self._attempt("scenario.share", caller, scenario_id, cid):
             scenario = self._load(caller, scenario_id, Right.EDIT, manage=True)
             self._active(scenario)
+            if sharing.users and (
+                members is None
+                or not all(members.is_member(u, scenario.tenant) for u in sharing.users)
+            ):
+                raise DomainValidationError(
+                    "every named user must be an active member of the scenario's tenant",
+                    code="sharing_user_not_member",
+                )
             updated = self._bump(scenario, sharing=sharing)
             self._save(scenario, updated)
             self._emit(

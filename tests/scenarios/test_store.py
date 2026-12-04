@@ -172,3 +172,21 @@ def test_inconsistent_records_are_refused(change: dict[str, Any]) -> None:
 
     with pytest.raises(DomainValidationError):
         make(**change)
+
+
+def test_delete_retires_the_topology_and_topology_access_follows(world) -> None:
+    from cyberrange.scenarios import Right
+
+    from .conftest import ADMIN, ALICE, BOB
+
+    scenario = world.create()
+    tid = scenario.topology_id
+    assert not world.store.retired(tid)
+    assert world.service.topology_access(BOB, [tid, "top_none"]) == {
+        tid: Right.VIEW,
+        "top_none": True,
+    }
+    world.service.delete(ALICE, scenario.id)
+    assert world.store.retired(tid)
+    assert world.service.topology_access(BOB, [tid]) == {tid: None}
+    assert world.service.topology_access(ADMIN, [tid]) == {tid: Right.EDIT}

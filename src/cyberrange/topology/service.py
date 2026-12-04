@@ -26,6 +26,7 @@ from cyberrange.domain import (
     load_yaml,
 )
 from cyberrange.topology.approvals import ApprovalSource
+from cyberrange.topology.budget import VALIDATION_BUDGET
 from cyberrange.topology.definitions import DefinitionSource
 from cyberrange.topology.diagnostics import ValidationReport
 from cyberrange.topology.diff import TopologyDiff, diff_topologies
@@ -55,8 +56,10 @@ class RevisionService:
         audit: AuditSink,
         min_prefixlen: Mapping[int, int] | None = None,
         definitions: DefinitionSource | None = None,
+        validation_budget: int = VALIDATION_BUDGET,
     ) -> None:
         self._definitions = definitions
+        self._budget = validation_budget
         self._min_prefixlen = check_min_prefixlen(min_prefixlen)
         self._store = store
         self._approvals = approvals
@@ -113,6 +116,7 @@ class RevisionService:
             self._approvals,
             min_prefixlen=self._min_prefixlen,
             definitions=self._definitions,
+            validation_budget=self._budget,
         )
 
     def validate_data(self, data: Mapping[str, Any] | str) -> ValidationReport:
@@ -123,6 +127,7 @@ class RevisionService:
             self._approvals,
             min_prefixlen=self._min_prefixlen,
             definitions=self._definitions,
+            validation_budget=self._budget,
         )
 
     # ------------------------------------------------------------------- submit

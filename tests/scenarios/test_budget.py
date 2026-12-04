@@ -261,3 +261,44 @@ def test_the_slow_case_is_really_slow() -> None:
     started = time.monotonic()
     assert re.search(SLOW, "a" * 256) is None
     assert time.monotonic() - started > 0.02
+
+
+@pytest.mark.parametrize(
+    "operation", ["validate", "validate_data", "submit", "update_draft", "approve"]
+)
+def test_the_revision_service_guards_every_validating_path(tmp_path, operation: str) -> None:
+    """The guard lives in the shared validation entry point, so the plain revision service
+    (the legacy /topologies and /revisions routes) refuses an over-budget topology on its own,
+    quickly and without changing the stored draft."""
+    from cyberrange.topology import RevisionService, StaticApprovalLookup
+
+    definition = pattern_definition()
+    lookup = StaticDefinitionLookup([definition])
+    roomy = build(tmp_path, "memory", definitions=lookup, validation_budget=10**30)
+    nodes = [slow_node(definition, f"n{i}", "a" * 255 + "1") for i in range(12)]  # fast to match
+    scenario = roomy.create(document=document(*nodes))
+    draft_id = scenario.draft_revision_id
+    strict = RevisionService(
+        store=roomy.revision_store,
+        approvals=StaticApprovalLookup(),
+        clock=roomy.clock,
+        ids=roomy.ids,
+        audit=roomy.audit,
+        definitions=lookup,
+    )
+    doc = document(*nodes)
+    topo = Topology.parse({**doc, "tenant": "acme"})
+    calls = {
+        "validate": lambda: strict.validate(topo),
+        "validate_data": lambda: strict.validate_data({**doc, "tenant": "acme"}),
+        "submit": lambda: strict.submit(topo, actor="alice"),
+        "update_draft": lambda: strict.update_draft(draft_id, topo, actor="alice"),
+        "approve": lambda: strict.approve(draft_id, actor="alice"),
+    }
+    started = time.monotonic()
+    with pytest.raises(ValidationBudgetError) as exc:
+        calls[operation]()
+    assert time.monotonic() - started < 2.0
+    assert exc.value.code == "validation_budget_exceeded"
+    assert strict.get(draft_id).is_draft
+    assert len(roomy.revision_store.list()) == 1  # nothing was added

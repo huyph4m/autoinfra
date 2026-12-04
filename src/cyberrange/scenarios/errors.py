@@ -8,6 +8,7 @@ parameter or secret values, and an object the caller may not see is always
 from __future__ import annotations
 
 from cyberrange.domain import ConflictError, DomainValidationError, NotFoundError
+from cyberrange.topology.budget import ValidationBudgetError  # noqa: F401  (re-export)
 
 
 class ScenarioNotFoundError(NotFoundError):
@@ -44,9 +45,3 @@ class ScenarioTooLargeError(DomainValidationError):
     """A document exceeds a size or count limit (checked before it is parsed or stored)."""
 
     default_code = "scenario_too_large"
-
-
-class ValidationBudgetError(DomainValidationError):
-    """The scenario would cost more to validate than the per-scenario budget allows."""
-
-    default_code = "validation_budget_exceeded"
