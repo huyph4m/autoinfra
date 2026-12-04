@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .conftest import World, window
+from .conftest import ADMIN, AUTHOR, World, window
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,72 @@ class Route:
         path = self.path
         for key, value in ids.items():
             path = path.replace(key, value)
+        if "{integration}" in path:
+            path = path.replace("{integration}", _connection_id(w))
+        if "{connection}" in path:
+            path = path.replace("{connection}", _connection_id(w))
+        for key, value in _RBAC_IDS.items():  # objects that never exist: 404s, never data
+            path = path.replace(key, value)
+        if "{definition}" in path:
+            path = path.replace("{definition}", _definition_id(w))
+        if "{scenario}" in path:
+            path = path.replace("{scenario}", _scenario_id(w))
         return path
+
+
+_RBAC_IDS = {
+    "{rbac_role}": "acme.sample_role",
+    "{rbac_assignment}": "rol_000999",
+    "{rbac_user}": "usr_000999",
+}
+
+_DEFINITION_MANIFEST = {
+    "id": "acme-sensor",
+    "version": "1.0.0",
+    "display_name": "Acme sensor",
+    "category": "security",
+    "kind": "sensor",
+    "ports": [{"id": "mgmt", "type": "management"}],
+    "engine": {"name": "simulated", "entry_point": "iac/main.sim.yaml"},
+}
+
+
+def _definition_body(w: World) -> dict[str, Any]:
+    return {
+        "manifest": _DEFINITION_MANIFEST,
+        "files": {"iac/main.sim.yaml": "engine: simulated\n"},
+    }
+
+
+def _definition_id(w: World) -> str:
+    """The ID of a registered tenant-a draft (registering is idempotent by package digest)."""
+    if "definition" not in w.ids:
+        response = w.api.post("/definitions", AUTHOR, _definition_body(w))
+        assert response.status_code == 201, response.text
+        w.ids["definition"] = response.json()["id"]
+    return w.ids["definition"]
+
+
+def _connection_id(w: World) -> str:
+    """The ID of a saved tenant-a connection (created once through the API)."""
+    if "connection" not in w.ids:
+        response = w.api.post(
+            "/connections",
+            ADMIN,
+            {"name": "table-connection", "connection_type": "simulated"},
+        )
+        assert response.status_code == 201, response.text
+        w.ids["connection"] = response.json()["id"]
+    return w.ids["connection"]
+
+
+def _scenario_id(w: World) -> str:
+    """The ID of a blank tenant-a scenario owned by AUTHOR."""
+    if "scenario" not in w.ids:
+        response = w.api.post("/scenarios", AUTHOR, {"title": "Sweep scenario"})
+        assert response.status_code == 201, response.text
+        w.ids["scenario"] = response.json()["id"]
+    return w.ids["scenario"]
 
 
 def _doc(w: World) -> dict[str, Any]:
@@ -44,11 +109,42 @@ def _doc(w: World) -> dict[str, Any]:
 
 
 ROUTES: tuple[Route, ...] = (
+    # scenarios
+    Route("GET", "/scenarios", resource=False),
+    Route("POST", "/scenarios", lambda w: {"title": "Table scenario"}, resource=False),
+    Route("POST", "/scenarios/import", lambda w: {"package": "kind: x\n"}, resource=False),
+    Route("GET", "/scenarios/{scenario}"),
+    Route("PATCH", "/scenarios/{scenario}", lambda w: {"title": "Renamed"}),
+    Route("DELETE", "/scenarios/{scenario}"),
+    Route(
+        "PUT",
+        "/scenarios/{scenario}/draft",
+        lambda w: {"topology": w.document, "expected_version": 1},
+    ),
+    Route("PUT", "/scenarios/{scenario}/layout", lambda w: {"layout": {}}),
+    Route("GET", "/scenarios/{scenario}/diagnostics"),
+    Route("GET", "/scenarios/{scenario}/revisions"),
+    Route("GET", "/scenarios/{scenario}/diff"),
+    Route("GET", "/scenarios/{scenario}/export"),
+    Route("POST", "/scenarios/{scenario}/submit", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/withdraw"),
+    Route("POST", "/scenarios/{scenario}/approve", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/reject", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/duplicate", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/transfer", lambda w: {"new_owner": "someone"}),
+    Route("PUT", "/scenarios/{scenario}/sharing", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/archive"),
+    Route("POST", "/scenarios/{scenario}/restore"),
     # governance and catalog
     Route("GET", "/policy", resource=False),
     Route("GET", "/audit", resource=False),
     Route("GET", "/catalog/components", resource=False),
     Route("GET", "/catalog/components/{component}", resource=False),
+    # scenario templates (T51)
+    Route("GET", "/templates", resource=False),
+    Route("GET", "/templates/inline-dut", resource=False),
+    Route("POST", "/templates/inline-dut/preview", lambda w: {}, resource=False),
+    Route("POST", "/templates/inline-dut/scenarios", lambda w: {}, resource=False),
     Route("GET", "/catalog/templates", resource=False),
     Route("GET", "/catalog/templates/inline-dut", resource=False),
     Route("POST", "/catalog/templates/inline-dut/instantiate", lambda w: {}, resource=False),
@@ -137,6 +233,70 @@ ROUTES: tuple[Route, ...] = (
         "/reservations/{sandbox}/quarantine/lift",
         lambda w: {"reason": "test"},
     ),
+    # node definitions: catalog.view (or a definition permission) to enter; registering,
+    # submitting, deprecating and exporting need definition.manage, approving definition.approve
+    Route("GET", "/definitions", resource=False),
+    Route("GET", "/definitions/palette", resource=False),
+    Route("POST", "/definitions", _definition_body, resource=False),
+    Route("POST", "/definitions/import", lambda w: {}, resource=False),
+    Route("GET", "/definitions/{definition}"),
+    Route("GET", "/definitions/{definition}/icon"),
+    Route("GET", "/definitions/{definition}/readme"),
+    Route("GET", "/definitions/{definition}/export"),
+    Route("POST", "/definitions/{definition}/submit"),
+    Route("POST", "/definitions/{definition}/approve"),
+    Route("POST", "/definitions/{definition}/deprecate", lambda w: {}),
+    # connections (T46): use (or manage) to enter; changing needs manage; a use-only caller
+    # selects and sees name and type only
+    Route("GET", "/connection-types", resource=False),
+    Route("GET", "/connections", resource=False, filtered_list=True),
+    Route(
+        "POST",
+        "/connections",
+        lambda w: {"name": "swept", "connection_type": "simulated"},
+        resource=False,
+    ),
+    Route("GET", "/connections/{connection}"),
+    Route("PATCH", "/connections/{connection}", lambda w: {"description": "x"}),
+    Route("DELETE", "/connections/{connection}"),
+    Route("POST", "/connections/{connection}/disable"),
+    Route("POST", "/connections/{connection}/enable"),
+    Route("POST", "/connections/{connection}/test"),
+    Route("POST", "/connections/{connection}/rotate"),
+    Route("POST", "/connections/{connection}/select"),
+    Route("GET", "/connections/{connection}/usage"),
+    # integration health (T50): view (or manage) to read; check now and maintenance need manage.
+    # An integration of a connection is addressed by the connection's ID.
+    Route("GET", "/integrations", resource=False, filtered_list=True),
+    Route("GET", "/integrations/{integration}"),
+    Route("GET", "/integrations/{integration}/history"),
+    Route("POST", "/integrations/{integration}/check"),
+    Route("PUT", "/integrations/{integration}/maintenance", lambda w: {"enabled": False}),
+    # roles and assignments (T48): role.view reads, role.manage changes custom roles,
+    # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
+    # the same 404. The caller's own /auth/me/effective-permissions is a session route.
+    Route("GET", "/rbac/permissions", resource=False),
+    Route("GET", "/rbac/roles", resource=False),
+    Route(
+        "POST",
+        "/rbac/roles",
+        lambda w: {"id": "acme.sample_role", "permissions": ["catalog.view"]},
+        resource=False,
+    ),
+    Route("GET", "/rbac/roles/{rbac_role}"),
+    Route("PUT", "/rbac/roles/{rbac_role}", lambda w: {"description": "x"}, resource=False),
+    Route("DELETE", "/rbac/roles/{rbac_role}", resource=False),
+    Route("GET", "/rbac/roles/{rbac_role}/versions"),
+    Route("GET", "/rbac/assignments", resource=False),
+    Route(
+        "POST",
+        "/rbac/assignments",
+        lambda w: {"user_id": "usr_000999", "role": "viewer"},
+        resource=False,
+    ),
+    Route("GET", "/rbac/assignments/{rbac_assignment}"),
+    Route("DELETE", "/rbac/assignments/{rbac_assignment}"),
+    Route("GET", "/rbac/users/{rbac_user}/effective-permissions"),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})

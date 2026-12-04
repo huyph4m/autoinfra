@@ -51,7 +51,7 @@ Notes for consumers (T13, T16):
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,8 +66,14 @@ from cyberrange.compiler.access_wiring import (
     RouteMatrixSource,
     resolve_route_matrix,
 )
+from cyberrange.compiler.definitions import ResolvedDefinition, resolve_definitions
 from cyberrange.compiler.errors import CompilationError
-from cyberrange.compiler.model import ConnectivityMatrix, ExecutionPlan, TeardownPlan
+from cyberrange.compiler.model import (
+    ConnectivityMatrix,
+    ExecutionPlan,
+    ExpectedNodeResult,
+    TeardownPlan,
+)
 from cyberrange.compiler.realize import (
     TUNNEL_LINK_TYPES,
     device_kind,
@@ -82,6 +88,7 @@ from cyberrange.domain import (
     AuditSink,
     Clock,
     CyberRangeError,
+    ExpiryPolicy,
     IdFactory,
     IdPrefix,
     RevisionRef,
@@ -99,7 +106,12 @@ from cyberrange.inventory import (
     SiteAvailability,
 )
 from cyberrange.inventory.accounting import availability as _site_availability
-from cyberrange.topology import TopologyRevision
+from cyberrange.topology import DefinitionSource, TopologyRevision
+
+DEFAULT_EXPIRY_POLICY = ExpiryPolicy(grace_seconds=0, warn_before_seconds=900, max_extensions=3)
+"""Expiry policy of a compiled reservation when neither the request nor the site names one:
+three extensions, no grace period. (``ExpiryPolicy()`` allows none, so an instance could
+never be extended; T42 found that gap.)"""
 
 _COMPUTE_NETWORK = frozenset({AdapterFamily.COMPUTE, AdapterFamily.NETWORK})
 
@@ -121,6 +133,17 @@ class CompileResult:
         return self.plan.connectivity
 
 
+def _expected_results(
+    resolved: Mapping[str, ResolvedDefinition],
+) -> tuple[ExpectedNodeResult, ...]:
+    return tuple(
+        ExpectedNodeResult(
+            node=r.node, definition=r.pin, engine=r.engine, outputs=tuple(sorted(r.outputs))
+        )
+        for _, r in sorted(resolved.items())
+    )
+
+
 class TopologyCompiler:
     """Compile approved topology revisions into execution plans."""
 
@@ -136,7 +159,13 @@ class TopologyCompiler:
         audit: AuditSink,
         route_matrices: RouteMatrixSource | None = None,
         access_policy: AccessPolicy | None = None,
+        definitions: DefinitionSource | None = None,
+        default_expiry: ExpiryPolicy = DEFAULT_EXPIRY_POLICY,
+        site_expiry: Mapping[str, ExpiryPolicy] | None = None,
     ) -> None:
+        self._definitions = definitions
+        self._default_expiry = default_expiry
+        self._site_expiry = dict(site_expiry or {})
         self._route_matrices: RouteMatrixSource = (
             route_matrices if route_matrices is not None else MissingRouteMatrixSource()
         )
@@ -162,6 +191,8 @@ class TopologyCompiler:
         project: str | None = None,
         idempotency_key: str | None = None,
         access_grants: Sequence[AccessGrantSpec] = (),
+        expiry: ExpiryPolicy | None = None,
+        connection: str | None = None,
     ) -> CompileResult:
         """Compile ``revision`` into an execution plan, reserving and allocating resources.
 
@@ -170,6 +201,15 @@ class TopologyCompiler:
         quota, and are the only identities the API issues remote access to besides the
         reservation owner. Each must name nodes of the revision, and a principal may appear
         once per kind (no shared accounts); anything else is rejected before any side effect.
+
+        ``expiry`` is the reservation's expiry policy (extension allowance, grace); without it
+        the site's entry in ``site_expiry`` or ``default_expiry`` applies, so extending an
+        instance is not refused with ``extension_limit`` by default. ``connection`` is the
+        connection reference handed to definition-backed nodes as compiler context.
+
+        Nodes that pin a node definition are re-resolved first (T44): unknown, unapproved,
+        deprecated, digest-mismatched or out-of-schema definitions are refused before any
+        side effect, and each such node's step names the definition and its engine.
 
         Raises :class:`CompilationError` (no side effects) for an unapproved or invalid
         revision, an unsupported element, or when no site qualifies; on a resource failure
@@ -183,6 +223,11 @@ class TopologyCompiler:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise
         topology = revision.topology
+        try:
+            resolved = resolve_definitions(topology, self._definitions, revision_id=revision.id)
+        except CompilationError as exc:
+            self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
+            raise
         try:
             grants = self._require_valid_grants(revision, access_grants)
         except CompilationError as exc:
@@ -231,7 +276,16 @@ class TopologyCompiler:
             raise
 
         request = self._reservation_request(
-            revision, site, topology, window, actor, owner, project, key, grants
+            revision,
+            site,
+            topology,
+            window,
+            actor,
+            owner,
+            project,
+            key,
+            grants,
+            expiry or self._site_expiry.get(site.name, self._default_expiry),
         )
         reserve_result = self._reservations.reserve(request, actor=actor)
         reservation = reserve_result.record
@@ -269,6 +323,8 @@ class TopologyCompiler:
                 revision_hash=revision.content_hash,
                 reservation_id=reservation_id,
                 matrices=matrices,
+                definitions=resolved,
+                connection=connection,
             )
             plan = ExecutionPlan(
                 id=self._ids.new_id(IdPrefix.EXECUTION_PLAN),
@@ -284,6 +340,7 @@ class TopologyCompiler:
                 teardown=teardown,
                 connectivity=connectivity,
                 compiled_at=self._clock.now(),
+                expected_results=_expected_results(resolved),
             )
         except Exception as exc:
             # Anything after the reservation is made - a domain error, a planner bug, or a
@@ -549,6 +606,7 @@ class TopologyCompiler:
         project: str | None,
         idempotency_key: str | None,
         grants: tuple[AccessGrantSpec, ...] = (),
+        expiry: ExpiryPolicy = DEFAULT_EXPIRY_POLICY,
     ) -> ReservationRequest:
         claims: list[ResourceClaim] = []
         for node in topology.nodes:
@@ -572,6 +630,7 @@ class TopologyCompiler:
             compute=placement_mod.total_compute(topology, site),
             resources=tuple(claims),
             access_grants=grants,
+            expiry=expiry,
             topology_revision_id=revision.id,
             idempotency_key=idempotency_key,
             correlation_id=None,

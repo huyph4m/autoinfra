@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cyberrange.adapters.connection_types import SIMULATED
 from cyberrange.adapters.manifest import CapabilityManifest
 from cyberrange.adapters.mock.network import ACL_DEFAULT_ALLOW_FORBIDDEN, DEFAULT_ROUTE_FORBIDDEN
 from cyberrange.adapters.mock.physical import CABLING_MISMATCH
@@ -117,6 +118,7 @@ def mock_manifest(family: AdapterFamily, *, version: str = MOCK_VERSION) -> Capa
         "operations": list(operations_for(family, include_universal=True)),
         "capabilities": spec["capabilities"],
         "tool": spec["tool"],
+        "connection": SIMULATED.to_data(),
         "policy": {
             "safety_class": "standard_training",
             "safety_limits": {"max_duration_seconds": 86400},

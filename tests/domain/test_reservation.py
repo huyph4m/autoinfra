@@ -209,4 +209,4 @@ def test_principal_roles_normalised_and_required() -> None:
     with pytest.raises(DomainValidationError):
         Principal.parse({"id": "bob", "tenant": "tenant-a", "roles": []})
     with pytest.raises(DomainValidationError):
-        Principal.parse({"id": "bob", "tenant": "tenant-a", "roles": ["superuser"]})
+        Principal.parse({"id": "bob", "tenant": "tenant-a", "roles": ["Super User"]})

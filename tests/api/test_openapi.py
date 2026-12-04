@@ -47,8 +47,12 @@ def test_the_document_describes_the_contract() -> None:
     assert document["info"]["title"] == "Cyber Range Platform API"
     assert all(path.startswith("/api/v1/") for path in document["paths"])
     schemes = document["components"]["securitySchemes"]
-    assert "NON-PRODUCTION" in schemes["TestHeaders"]["description"]
+    assert set(schemes) == {"BearerToken", "SessionCookie"}  # no header identity (T45)
+    assert "TestHeaders" not in json.dumps(document)
+    assert schemes["SessionCookie"]["in"] == "cookie"
     assert document["paths"]["/api/v1/health"]["get"]["security"] == []
+    for public in ("sign-in", "accept-invitation", "complete-reset"):
+        assert document["paths"][f"/api/v1/auth/{public}"]["post"]["security"] == []
     # idempotency is documented on mutating routes, and long operations answer 202
     create = document["paths"]["/api/v1/reservations"]["post"]
     assert any(p["name"] == "Idempotency-Key" for p in create["parameters"])

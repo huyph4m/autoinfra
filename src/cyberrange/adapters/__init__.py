@@ -82,6 +82,16 @@ Conformance (``conformance``)
     key (lost receipt cache, retry after timeout) and must not duplicate or re-apply.
     ``testing`` has ready-made mock subjects and builders.
 
+Connections and the health probe (T46)
+    A manifest may declare ``connection`` (a ``ConnectionRequirement``: type, non-secret
+    settings schema, whether a credential is needed, whether the connection is required). The
+    adapter never receives an endpoint or credential in a request: ``WorkloadContext
+    .connections`` carries a ``ConnectionRef`` (ID, type, secret version) per type and the
+    platform resolves it to a ``ProbeTarget`` when the adapter needs it. Every adapter has a
+    side-effect-free ``probe(target=None, timeout_seconds=...)`` answering a ``ProbeResult``
+    (status, latency, stable reason from ``PROBE_REASONS``); the default derives it from
+    ``check_health``. Conformance checks ``probe`` and ``connection_reference``.
+
 Timeouts and cleanup keys
     ``timeout_seconds`` is carried to handlers but enforced by the adapter (mapped to its
     provider wait) and by the workflow engine's step deadline, not by the base class.
@@ -89,6 +99,19 @@ Timeouts and cleanup keys
     pass.
 """
 
+from cyberrange.adapters.connection import (
+    DEFAULT_PROBE_TIMEOUT_SECONDS,
+    MAX_PROBE_TIMEOUT_SECONDS,
+    PROBE_REASONS,
+    ConnectionRef,
+    ConnectionRequirement,
+    ProbeReason,
+    ProbeResult,
+    ProbeTarget,
+    SettingKind,
+    SettingSpec,
+)
+from cyberrange.adapters.connection_types import BUILTIN_CONNECTION_TYPES
 from cyberrange.adapters.contract import (
     FAMILY_INTERFACES,
     AccessAdapter,
@@ -162,11 +185,15 @@ from cyberrange.adapters.registry import AdapterRegistry, ManifestVerifier, Regi
 from cyberrange.adapters.store import InMemoryReceiptStore, ReceiptStore, SqliteReceiptStore
 
 __all__ = [
+    "BUILTIN_CONNECTION_TYPES",
     "CONTRACT_ERROR_CODES",
+    "DEFAULT_PROBE_TIMEOUT_SECONDS",
     "FAMILY_INTERFACES",
     "MANIFEST_APPROVER_ROLES",
     "MAX_CONTEXT_TTL",
+    "MAX_PROBE_TIMEOUT_SECONDS",
     "OPERATIONS",
+    "PROBE_REASONS",
     "UNIVERSAL_OPERATIONS",
     "AccessAdapter",
     "Adapter",
@@ -181,6 +208,8 @@ __all__ = [
     "CapabilityManifest",
     "CleanupMethod",
     "ComputeAdapter",
+    "ConnectionRef",
+    "ConnectionRequirement",
     "Effect",
     "EgressMode",
     "EgressRestrictions",
@@ -205,6 +234,9 @@ __all__ = [
     "ParameterSpec",
     "PhysicalLabAdapter",
     "PolicyProfile",
+    "ProbeReason",
+    "ProbeResult",
+    "ProbeTarget",
     "ProgressReport",
     "ProviderResource",
     "ProviderResourceKind",
@@ -215,6 +247,8 @@ __all__ = [
     "ResourceRef",
     "RetryPolicy",
     "RuntimeProfile",
+    "SettingKind",
+    "SettingSpec",
     "SqliteReceiptStore",
     "StopSemantics",
     "TelemetryAdapter",

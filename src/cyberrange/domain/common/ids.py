@@ -55,6 +55,15 @@ class IdPrefix(StrEnum):
     POC = "poc"
     TEARDOWN_RECORD = "tdr"
     OPERATION = "op"
+    SCENARIO = "scn"
+    INSTANCE = "ins"
+    NODE_DEFINITION = "ndf"
+    CONNECTION = "con"
+    LIBRARY_ENTRY = "lib"
+    ASSET = "ast"
+    USER = "usr"
+    SESSION = "ssn"
+    ROLE = "rol"
 
 
 _PREFIX_RE = re.compile(r"^[a-z]{2,6}$")
@@ -111,6 +120,15 @@ RangeId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.RANGE))]
 CorrelationId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.CORRELATION))]
 AuditEventId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.AUDIT_EVENT))]
 ApprovalId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.APPROVAL))]
+ScenarioId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.SCENARIO))]
+InstanceId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.INSTANCE))]
+NodeDefinitionId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.NODE_DEFINITION))]
+ConnectionId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.CONNECTION))]
+LibraryEntryId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.LIBRARY_ENTRY))]
+AssetId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.ASSET))]
+UserId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.USER))]
+SessionId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.SESSION))]
+RoleId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.ROLE))]
 
 
 @runtime_checkable

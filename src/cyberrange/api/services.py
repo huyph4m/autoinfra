@@ -35,7 +35,7 @@ Time and IDs are injected (``clock``, ``ids``): production uses ``SystemClock`` 
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,6 +57,8 @@ from cyberrange.adapters import (
 )
 from cyberrange.adapters.backend import SiteRoutedBackend
 from cyberrange.api.jobs import InlineExecutor, JobRunner
+from cyberrange.api.roles import RoleSource
+from cyberrange.api.secrets import env_secret_resolver
 from cyberrange.api.settings import EsxiSiteSettings, Settings
 from cyberrange.api.sites import (
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
@@ -71,11 +73,23 @@ from cyberrange.api.sites import (
 )
 from cyberrange.api.store import ApiStore, InMemoryApiStore, SqliteApiStore
 from cyberrange.audit import AuditStore, InMemoryAuditStore, SqliteAuditStore
-from cyberrange.catalog import ComponentCatalog, TemplateCatalog
+from cyberrange.catalog import (
+    ChainedApprovalLookup,
+    ComponentCatalog,
+    DefinitionRegistry,
+    DefinitionStore,
+    InMemoryDefinitionStore,
+    RolePermissions,
+    SqliteDefinitionStore,
+    TemplateCatalog,
+    install_starters,
+)
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
+from cyberrange.connections import ConnectionService, build_connection_service
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
+    DomainValidationError,
     IdFactory,
     IdPrefix,
     QuotaRequest,
@@ -84,6 +98,19 @@ from cyberrange.domain import (
     SystemClock,
 )
 from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
+from cyberrange.iac import EngineRules
+from cyberrange.identity import (
+    IdentityService,
+    InMemorySessionStore,
+    InMemoryUserStore,
+    SqliteSessionStore,
+    SqliteUserStore,
+)
+from cyberrange.integrations import (
+    IntegrationHealthService,
+    build_integration_health,
+    platform_checks,
+)
 from cyberrange.inventory import (
     AllocationService,
     InMemoryInventoryStore,
@@ -110,7 +137,15 @@ from cyberrange.policy import (
     ApprovalService,
     InMemoryApprovalStore,
     PolicyEngine,
+    RoleResolver,
     SqliteApprovalStore,
+)
+from cyberrange.rbac import (
+    InMemoryRbacStore,
+    RbacRoleSource,
+    RbacService,
+    SqliteRbacStore,
+    apply_bootstrap_assignments,
 )
 from cyberrange.runs import (
     HmacSigner,
@@ -124,6 +159,7 @@ from cyberrange.runs import (
     SqliteRunStore,
     TickHook,
 )
+from cyberrange.scenarios import InMemoryScenarioStore, ScenarioService, SqliteScenarioStore
 from cyberrange.testcases import StimulusResolver, TestCaseCatalog, load_default_catalog
 from cyberrange.topology import InMemoryRevisionStore, RevisionService, SqliteRevisionStore
 from cyberrange.workflow import (
@@ -146,8 +182,14 @@ class Services:
     audit: AuditStore
     policy: PolicyEngine
     components: ComponentCatalog
+    definitions: DefinitionRegistry
+    """Node definition registry (T43), with the built-in starters installed. Topology
+    validation, approval and compilation resolve pinned definitions through it (T44)."""
     templates: TemplateCatalog
     revisions: RevisionService
+    scenarios: ScenarioService
+    """Scenarios (T47): named, versioned designs over the revision history; instances of a
+    scenario are not known until the instance service (T53) replaces the stub lookup."""
     inventory: Inventory
     reservations: ReservationService
     allocations: AllocationService
@@ -178,6 +220,15 @@ class Services:
     poc_vendor: VendorAccessService
     poc_closeout: CloseoutService
     poc_bakeoff: BakeOffService
+    identity: IdentityService
+    """Local users and sessions (task T40); the identity provider of every request."""
+    role_source: RoleSource
+    """Where a signed-in user's roles come from (default: the platform-administrator flag)."""
+    connections: ConnectionService
+    """Saved connections to external systems (task T46); rights through the permission
+    catalog with the role source as the custom-role resolver; probing through the mock."""
+    integration_health: IntegrationHealthService
+    """Health of integrations (task T50); checks run when a scheduler ticks or on demand."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -248,13 +299,18 @@ def build_services(
     connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
     probe: RangeProbe | Callable[[RangeProbe], RangeProbe] | None = None,
     artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None = None,
+    role_source: RoleSource | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> Services:
     """Wire the platform. See the module docstring for what is real and what is simulated.
 
     ``probe`` and ``artifacts`` are **test-only** overrides of the run controller's range
     probe and evidence store (T35); production passes neither and gets the defaults. Each is
     either a replacement instance or a callable that receives the default and returns the
-    replacement (so a test can wrap the real store to inject a failure).
+    replacement (so a test can wrap the real store to inject a failure). ``role_source``
+    replaces the default role source (task T48 supplies the assignment-backed one) and
+    ``environ`` the environment the bootstrap administrator's ``secret://`` password
+    reference is resolved from (default: the process environment).
 
     If composition fails part-way (a vCenter that does not answer, a missing VDS, a bad
     store), everything opened so far - already-connected vCenter clients, stores, the scratch
@@ -272,6 +328,8 @@ def build_services(
             connect_timeout_seconds=connect_timeout_seconds,
             probe=probe,
             artifacts=artifacts,
+            role_source=role_source,
+            environ=environ,
             closers=closers,
         )
     except BaseException as exc:
@@ -295,6 +353,8 @@ def _build_services(
     connect_timeout_seconds: float,
     probe: RangeProbe | Callable[[RangeProbe], RangeProbe] | None,
     artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None,
+    role_source: RoleSource | None,
+    environ: Mapping[str, str] | None,
     closers: list[Callable[[], None]],
 ) -> Services:
     settings = settings or Settings()
@@ -319,7 +379,14 @@ def _build_services(
     audit: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
     )
-    policy = PolicyEngine.default()
+    # Roles come from stored assignments (task T48) unless a test supplies its own source;
+    # a source that also resolves custom roles (``resolve``) feeds the policy engine too.
+    role_source = role_source or RbacRoleSource(
+        track(SqliteRbacStore(root / "rbac.db")) if sqlite else InMemoryRbacStore()
+    )
+    policy = PolicyEngine.default(
+        roles=role_source if isinstance(role_source, RoleResolver) else None
+    )
     approvals = ApprovalService(
         policy.bundle,
         track(SqliteApprovalStore(root / "approvals.db")) if sqlite else InMemoryApprovalStore(),
@@ -328,15 +395,54 @@ def _build_services(
         audit=audit,
     )
     components = ComponentCatalog.load_default()
-    templates = TemplateCatalog.load_default(components)
+    definition_store: DefinitionStore
+    if sqlite:
+        definition_store = track(
+            SqliteDefinitionStore(root / "definitions.db", root / "definition-blobs")
+        )
+    else:
+        definition_store = InMemoryDefinitionStore()
+    # A custom role holding ``definition.manage`` works in the registry as in the engine (T48).
+    definitions = DefinitionRegistry(
+        store=definition_store,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
+        rules=(EngineRules(),),  # T52: engine rule set (no command-running constructs)
+    )
+    install_starters(definitions)
+    # Evaluation templates plus the starter scenarios (T51), whose nodes pin the starters
+    # above; pins are checked per tenant through the registry.
+    templates = TemplateCatalog.load_default(
+        components, starters=True, definitions=definitions.lookup
+    )
     revisions = RevisionService(
         store=track(SqliteRevisionStore(root / "revisions.db"))
         if sqlite
         else InMemoryRevisionStore(),
-        approvals=components,
+        # The component catalog answers first; the registry only answers names the catalog
+        # does not know, and only as seen by the topology's own tenant, so a tenant's private
+        # approved definition passes and another tenant's cannot be seen. Pins are resolved
+        # per tenant the same way.
+        approvals=lambda *, tenant: ChainedApprovalLookup(
+            components, definitions.lookup(tenant=tenant)
+        ),
+        definitions=definitions.lookup,
         clock=clock,
         ids=ids,
         audit=audit,
+    )
+    scenarios = ScenarioService(
+        store=track(SqliteScenarioStore(root / "scenarios.db"))
+        if sqlite
+        else InMemoryScenarioStore(),
+        revisions=revisions,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        definitions=definitions.lookup,
+        templates=templates,
     )
 
     inventory = _inventory(settings)
@@ -437,6 +543,7 @@ def _build_services(
         ids=ids,
         audit=audit,
         route_matrices=CharterRouteMatrixSource(charters),
+        definitions=definitions.lookup,
     )
     workflow_store = (
         track(SqliteWorkflowStore(root / "workflow.db")) if sqlite else InMemoryWorkflowStore()
@@ -556,6 +663,67 @@ def _build_services(
     jobs = JobRunner(store=api_store, clock=clock, ids=ids, executor=executor)
     jobs.recover_interrupted()
 
+    user_store = track(SqliteUserStore(root / "users.db")) if sqlite else InMemoryUserStore()
+    identity = IdentityService(
+        users=user_store,
+        sessions=track(SqliteSessionStore(root / "sessions.db"))
+        if sqlite
+        else InMemorySessionStore(),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        config=settings.identity_config,
+    )
+    if settings.bootstrap_admin is not None:
+        boot = settings.bootstrap_admin
+        identity.bootstrap_platform_admin(
+            login=boot.login,
+            display_name=boot.display_name,
+            tenant=boot.tenant,
+            password_ref=boot.password_ref,
+            resolver=env_secret_resolver(environ),
+        )
+    if settings.bootstrap_assignments:
+        # configured initial assignments (task T48, decision D17); a bad entry stops start-up
+        if not isinstance(role_source, RbacRoleSource):
+            raise DomainValidationError(
+                "bootstrap_assignments need the assignment-backed role source",
+                code="invalid_settings",
+            )
+        apply_bootstrap_assignments(
+            RbacService(
+                source=role_source,
+                identity=identity,
+                bundle=policy.bundle,
+                clock=clock,
+                ids=ids,
+                audit=audit,
+            ),
+            [(a.user, a.role, a.tenant) for a in settings.bootstrap_assignments],
+            user_store.find_by_login,
+        )
+
+    connections = build_connection_service(
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        data_dir=root if sqlite else None,
+        environ=environ,
+        resolver=role_source if isinstance(role_source, RoleResolver) else None,
+    )
+    closers.append(connections.store.close)
+    integration_health = build_integration_health(
+        connections=connections,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        data_dir=root if sqlite else None,
+        checks=platform_checks(
+            connections=connections, workflow_store=workflow_store, artifacts=artifacts
+        ),
+    )
+    closers.append(integration_health.store.close)
+
     return Services(
         settings=settings,
         clock=clock,
@@ -563,8 +731,10 @@ def _build_services(
         audit=audit,
         policy=policy,
         components=components,
+        definitions=definitions,
         templates=templates,
         revisions=revisions,
+        scenarios=scenarios,
         inventory=inventory,
         reservations=reservations,
         allocations=allocations,
@@ -593,5 +763,9 @@ def _build_services(
         poc_vendor=poc_vendor,
         poc_closeout=poc_closeout,
         poc_bakeoff=poc_bakeoff,
+        identity=identity,
+        role_source=role_source,
+        connections=connections,
+        integration_health=integration_health,
         _closers=closers,
     )

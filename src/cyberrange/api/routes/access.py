@@ -38,6 +38,7 @@ from cyberrange.access import CredentialRevocationFailed, QuarantineRecord
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import GateDep, IdempotencyKeyDep, not_found, run_idempotent
+from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, paginate
 from cyberrange.api.views import grant_view
 from cyberrange.domain import (
     AccessGrantSpec,
@@ -99,7 +100,7 @@ def _grant_spec(
         raise PolicyDeniedError(
             "the request does not match the grant recorded for the caller",
             code="grant_not_requested",
-            details={"role": recorded.role.value, "targets": list(recorded.targets)},
+            details={"role": str(recorded.role), "targets": list(recorded.targets)},
         )
     return recorded.model_copy(update={"targets": tuple(sorted(set(body.targets)))})
 
@@ -175,12 +176,21 @@ def issue_grant(
     return run_idempotent(g.s, g.principal, request, key, body, 201, work, location=_grant_location)
 
 
+_GRANTS = ListSpec[m.AccessGrantView](
+    sorts=attr_sorts("issued_at", "expires_at", "status", "identity"),
+    default_sort="issued_at",
+    search=lambda v: (v.id, v.identity, v.role, v.protocol),
+)
+
+
 @router.get(
     "/reservations/{reservation_id}/access-grants",
     response_model=m.AccessGrantList,
     summary="Grants of a reservation (own grants; oversight roles see all)",
 )
-def list_grants(reservation_id: str, g: GateDep) -> m.AccessGrantList:
+def list_grants(
+    reservation_id: str, g: GateDep, query: ListQueryDep, status: str | None = None
+) -> m.AccessGrantList:
     record = lookups.reservation(g, reservation_id)
     g.require(
         Action.RANGE_VIEW,
@@ -194,7 +204,10 @@ def list_grants(reservation_id: str, g: GateDep) -> m.AccessGrantList:
         for grant in g.s.access.grants(record.id)
         if oversight or grant.identity == g.principal.id
     ]
-    return m.AccessGrantList(items=items, count=len(items))
+    if status is not None:
+        items = [i for i in items if i.status == status]
+    page = paginate(items, query, _GRANTS)
+    return m.AccessGrantList(items=list(page.items), **page.meta())
 
 
 @router.get(

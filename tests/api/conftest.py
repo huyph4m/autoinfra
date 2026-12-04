@@ -13,7 +13,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cyberrange.api import Services, Settings, create_app
+from cyberrange.api.testing import TestHeaderIdentityProvider
 from cyberrange.domain import DEFAULT_EPOCH, FixedClock, Role, SequentialIdFactory
+from cyberrange.identity import IdentityConfig, ScryptParams
+
+FAST_IDENTITY = IdentityConfig(scrypt=ScryptParams(n=16, r=1, p=1))
+"""Cheap scrypt for suites that build many apps (production cost is the default)."""
 
 TENANT = "tenant-a"
 OTHER_TENANT = "tenant-b"
@@ -127,11 +132,17 @@ def make_env(tmp_path: Any) -> Iterator[MakeEnv]:
         settings = overrides.pop(
             "settings",
             Settings(
-                identity="test_headers",
+                identity_config=FAST_IDENTITY,
                 tenant_quotas={TENANT: BIG_QUOTA, OTHER_TENANT: BIG_QUOTA},
             ),
         )
-        app = create_app(settings, clock=clock, ids=SequentialIdFactory(), **overrides)
+        app = create_app(
+            settings,
+            clock=clock,
+            ids=SequentialIdFactory(),
+            identity_provider=overrides.pop("identity_provider", TestHeaderIdentityProvider()),
+            **overrides,
+        )
         client = TestClient(app, raise_server_exceptions=False)
         services: Services = app.state.services
         made.append((client, services))

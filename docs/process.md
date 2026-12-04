@@ -51,3 +51,41 @@ rather than guessed interfaces.
 
 Small, descriptive, imperative subject prefixed with the task ID, e.g.
 `T04: reject overlapping subnets in topology validation`.
+
+## Continuous integration (revision 2)
+
+`.github/workflows/ci.yml` runs `ruff check`, `ruff format --check`, `python -m pytest`, and
+the front-end lint, type check, unit tests and build on every push and pull request. From
+revision 2 on, a merge needs a green CI run on the task branch as well as the
+orchestrator's own gate run. If the gates cannot run, no task starts.
+
+## Shared surfaces (revision 2)
+
+- **API routes.** After T45, every feature task owns `src/cyberrange/api/routers/<package>.py`
+  and `tests/api/<package>/`; routers are discovered, never registered by editing a shared
+  file. The orchestrator regenerates `docs/openapi.json` at each merge that adds routes.
+- **Screens.** After T49, every screen task owns `frontend/src/features/<area>/` and
+  `frontend/e2e/<area>/` and adds routes and menu entries through the shell's feature
+  registration without editing a shared file.
+- **Kernel.** `src/cyberrange/domain/` changes only through a task written for that purpose
+  (T38, T39, later kernel tasks), dispatched when no other task is in flight — never as a
+  side effect of a feature task.
+- **Dependencies.** Tasks never add dependencies (Python or npm). The orchestrator adds an
+  approved dependency in its own commit before the task that needs it, recording name,
+  version, licence and reason.
+
+## Stop conditions (revision 2)
+
+Besides a failing gate, a change outside "Owns", three rejected review rounds and an
+unlisted dependency, stop the affected task and report to the owner when: a task would touch
+real infrastructure or run a real tool outside the exceptions in `CLAUDE.md`; a worker or
+reviewer proposes weakening a safety invariant to pass a criterion; a secret value is found
+in the repository, its history, a log or a report; a task depends on an unanswered owner
+decision; or an opt-in run would create anything outside the folder, resource pool, network
+range or gateway the owner configured, or reconciliation reports an object the platform did
+not create.
+
+## Report line after each merge
+
+`T<NN> | worker started <date> | sent to review <date> | review rounds <n> | verdict | merged <date> | merge commit <sha> | criteria met <n>/<total>`
+

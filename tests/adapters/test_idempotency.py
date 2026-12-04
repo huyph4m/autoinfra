@@ -36,6 +36,7 @@ FLOWS: dict[AdapterFamily, tuple[AdapterRequest, ...]] = {
         req("compute.workload.power_on", "k6", "web"),
         req("compute.workload.power_cycle", "k7", "web"),
         req("compute.workload.suspend", "k8", "web"),
+        req("compute.workload.resume", "k8r", "web"),
         req("compute.workload.power_off", "k9", "web"),
         req("compute.workload.revert", "k10", "web", snapshot="base"),
         req("compute.snapshot.delete", "k11", "web", snapshot="base"),

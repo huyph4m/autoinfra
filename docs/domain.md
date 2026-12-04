@@ -90,7 +90,15 @@ name exported by the package is missing from the tables below, or vice versa.
   - It is a heuristic. It catches the common shapes; it is not a substitute for keeping
     secrets behind references.
 - **Loaders.** `load_yaml` (safe loader) and `load_json` reject duplicate keys and
-  non-finite numbers.
+  non-finite numbers, and reject a document over `max_bytes` (default
+  `DEFAULT_MAX_DOCUMENT_BYTES` = 1 MiB) before parsing (`document_too_large`). `load_yaml`
+  rejects every anchor and alias (`yaml_alias_forbidden`) from the parser event stream,
+  before any construction, so expansion attacks cost nothing. All platform YAML/JSON
+  from outside goes through these loaders (`tests/domain/test_input_limits.py` enforces it).
+- **Value length.** `check_no_secrets` (used for node config, hints, topology variables,
+  run parameters, audit details) also rejects any string value longer than
+  `MAX_FREEFORM_STRING_LENGTH` (4096 characters) with code `value_too_long`; only the
+  path is reported, never the value.
 
 ## Topology
 
@@ -132,6 +140,70 @@ bandwidth, subnet, VLAN, routes, `inspection_required` and an optional
 - **Serialization**: `to_yaml()` (defaults omitted, `schema_version` always first) and
   `to_json()` round-trip losslessly with an identical hash.
 
+### Structured node settings and node definitions (T39)
+
+- **`Node.config`** is `NodeSettings`: scalars, `SecretRef`s, lists and nested maps (keys are
+  `Name`s; `{"ref": "secret://..."}` always parses as a `SecretRef`). The revision-1
+  screens (`check_no_secrets`: credential-named keys need a reference, command/script-named
+  keys are refused, key-material and over-long strings are refused) apply at **every
+  depth**. Limits, checked iteratively on the raw input before validation (so hostile
+  nesting costs nothing): `MAX_SETTINGS_DEPTH` = 6 container levels (the top map is level
+  1) -> `settings_too_deep`; `MAX_SETTINGS_ENTRIES` = 1000 map entries plus list items at
+  all depths, and `MAX_SETTINGS_BYTES` = 64 KiB of compact JSON -> `settings_too_large`. A map key (at any depth) that is not a `Name` gives the single error `invalid_settings_key`, reporting the path of the containing map.
+  Errors name only the limit, never a value. Values are deeply immutable (`FrozenDict`,
+  tuples). `Topology.variables`, hints and run parameters keep their flat, scalar-or-list
+  shape.
+- **`NodeDefinition`** (frozen) is the manifest of a definition package: `id` (stable slug,
+  e.g. `switch`; registry record IDs `ndf_...` are T43's), `version` (semver), display name,
+  `category`, coarse `kind` (a `NodeType`), declared `ports`, `parameter_schema`, default
+  resources, health checks, an `EngineDescriptor` (engine name, relative `entry_point`,
+  declared `inputs`/`outputs`) and a `status` (`DefinitionStatus`: draft, in_review,
+  approved, deprecated). It has no command or credential fields. `digest` is
+  `compute_hash()` over everything **except** `status`, so approving or deprecating a
+  version never changes the digest that topologies pin; the package digest of T43 (manifest
+  plus files) is a separate value carried in the same `ContentHash` form.
+- **Parameter schema subset** (`check_parameter_schema`; anything else is rejected, fail
+  closed): `type` (string, integer, number, boolean, array, object), `title`,
+  `description`, `default`, `enum`, `const`, `minimum`, `maximum`, `minLength`,
+  `maxLength`, `pattern` (must compile), `format` (ipv4, ipv6, cidr, hostname, uri),
+  `properties`, `required`, `additionalProperties` (boolean only), `items` (one schema),
+  `minItems`, `maxItems`; a `pattern` is at most `MAX_SCHEMA_PATTERN_LENGTH` (200) characters and must compile - whoever *evaluates* schemas must use a safe (linear-time or time-limited) matcher; nesting <= `MAX_SCHEMA_DEPTH` (6), <= `MAX_SCHEMA_PROPERTIES`
+  (100) per object. Codes: `unsupported_schema_keyword`, `unsupported_schema_type`,
+  `unsupported_schema_format`, `invalid_schema`, `schema_too_deep`, `schema_too_large`,
+  plus `value_too_long` / `secret_value_forbidden` for `default`/`enum`/`const` values. A
+  *property named* `admin_password` is fine in a schema (its value is a reference).
+- **`NodeDefinitionPin(id, version, digest)`** is what `Node.definition` holds (optional).
+  `digest` must be `sha256:<64 lowercase hex>`; a malformed digest is rejected.
+  `NodeDefinition.pin()` builds the matching pin. The pin is part of the node's (and the
+  topology's) content hash.
+- **`DefinitionLookup`** (Protocol) `resolve(pin) -> DefinitionResolution`. The result is
+  always explicit: `DefinitionResolutionStatus` is `approved`, `unknown`, `unapproved`
+  (draft or in review), `deprecated` or `digest_mismatch`; `definition` is present unless
+  unknown; only `usable` (approved) may drive a new topology. A `DefinitionResolution` refuses any contradiction (approved status with a non-approved or mismatching definition, unknown with a definition, ...). Nothing is substituted and
+  `None` is never a failure signal. `classify_definition` is the shared decision helper and
+  `StaticDefinitionLookup` an in-memory implementation for tests and built-ins.
+- **Open node vocabulary.** `NodeType` stays a small coarse kind for validation rules; the
+  label users see is the definition's `display_name`/`category`. **Decision:** firewall,
+  WAF and proxy definitions use kind `security_appliance` (role chosen per node:
+  `inline_dut` when under test, otherwise `forwarding`/`application`), and workstation uses
+  `endpoint`; VM and Docker container use `vm` and `container`. No new `NodeType` members
+  were added, so every rule keyed on `NodeType` keeps its meaning and a new kind of node
+  never needs a kernel change.
+
+## Roles as data (T39, decision D10)
+
+`RoleRef` is a constrained string identifier: lowercase, starts with a letter, words of
+`[a-z0-9_]` joined by dots, at most 64 characters (`trainee`, `platform_admin`,
+`acme.soc_lead`). It replaces the closed `Role` enum on `AccessGrantSpec.role`,
+`ApprovalRecord.approver_role` and `Principal.roles`. The built-in identifiers remain
+(`Role` for the plan §8.1/§11 roles, `PlatformRole` for `platform_admin`,
+`scenario_author`, `knowledge_curator`, `viewer`; `BUILTIN_ROLES`, `is_builtin_role`), and a
+reference to a built-in role is normalised to its enum member, so `role == Role.TRAINER`
+and `.value` keep working. The domain only checks the *shape*: an unknown well-formed
+role is valid data that grants nothing until `cyberrange.policy` knows it, and the §11
+approver roles are still decided there. `Permission` is a dotted identifier with the shape
+of audit actions (`definition.approve`); the catalog lives in `cyberrange.policy`.
+
 ## Lifecycles
 
 `RangeState` (plan §4.3) and `RunState` (plan §9), each described by a `LifecycleSpec`
@@ -144,9 +216,16 @@ gaps, reordering, foreign records, timestamps that go backwards, or illegal step
 Primary range transitions: the linear chain Draft → Validating → WaitingForApproval →
 Scheduled → Provisioning → Configuring → ReadinessVerification → Active → Expiring →
 Teardown → Archived, plus Validating/WaitingForApproval → Draft (rework),
-Scheduled → Teardown (cancel), Active → Configuring (reset to checkpoint),
-Active → Teardown (early closeout), Expiring → Active (extension). Primary run
-transitions: the linear chain Draft → … → Closed.
+Scheduled → Teardown (cancel), Active → Configuring (legacy reset to checkpoint, kept for
+the existing workflow; new code uses Resetting), Active → Teardown (early closeout),
+Expiring → Active (extension granted before teardown begins). Decision D14 (T39) adds
+`Suspended` and `Resetting`: Active ⇄ Suspended (addresses and reservation are kept),
+Active → Resetting → ReadinessVerification (reset to checkpoint, then re-verify
+readiness). A Suspended range cannot go straight to Teardown; it resumes first. Degraded
+may return to Suspended or Resetting like any other primary state. Stopped remains the
+emergency stop: from it only Teardown or Invalid are reachable, so there is no path back to
+Active (`test_stopped_has_no_path_back_to_active`). Primary run transitions: the linear
+chain Draft → … → Closed.
 
 Exception states, in both lifecycles:
 
@@ -205,6 +284,15 @@ Exception states, in both lifecycles:
 | `CorrelationId` | Field type: `cor_` ID. |
 | `AuditEventId` | Field type: `evt_` ID. |
 | `ApprovalId` | Field type: `apr_` ID. |
+| `ScenarioId` | Field type: ID with the `scn_` prefix. |
+| `InstanceId` | Field type: ID with the `ins_` prefix. |
+| `NodeDefinitionId` | Field type: ID with the `ndf_` prefix. |
+| `ConnectionId` | Field type: ID with the `con_` prefix. |
+| `LibraryEntryId` | Field type: ID with the `lib_` prefix. |
+| `AssetId` | Field type: ID with the `ast_` prefix. |
+| `UserId` | Field type: ID with the `usr_` prefix. |
+| `SessionId` | Field type: ID with the `ssn_` prefix. |
+| `RoleId` | Field type: ID with the `rol_` prefix. |
 | `prefixed_id` | Build a field type accepting only IDs with a given `IdPrefix`. |
 | `is_entity_id` | True if a string is a well-formed ID (optionally with a prefix). |
 | `id_prefix` | Prefix of a well-formed ID; malformed IDs raise. |
@@ -251,14 +339,17 @@ Exception states, in both lifecycles:
 | `is_secret_key` | True if a key names a credential (`password`, `apiKey`, `wg_psk`, ...). |
 | `is_command_key` | True if a key would carry a command or script. |
 | `is_secret_ref` | True for a `SecretRef` or `secret://` string. |
+| `MAX_FREEFORM_STRING_LENGTH` | Maximum length (4096) of a free-form string value. |
 | `looks_like_secret_value` | Heuristic for PEM blocks and WireGuard-style keys. |
 
 ### Serialization (`common.serialization`)
 
 | Name | Purpose |
 |---|---|
-| `load_yaml` | Safe YAML loading; duplicate keys and syntax errors raise. |
-| `load_json` | JSON loading; duplicate keys, NaN/Infinity and syntax errors raise. |
+| `load_yaml` | Safe YAML loading; size limit, anchors/aliases, duplicate keys and syntax errors raise. |
+| `load_json` | JSON loading; size limit, duplicate keys, NaN/Infinity and syntax errors raise. |
+| `DEFAULT_MAX_DOCUMENT_BYTES` | Default document byte limit (1 MiB). |
+| `check_document_size` | Reject text/bytes over a byte limit before parsing. |
 | `dump_yaml` | Block-style YAML dump preserving key order. |
 | `validation_error_from_pydantic` | Translate `pydantic.ValidationError` without echoing input. |
 
@@ -273,7 +364,7 @@ Exception states, in both lifecycles:
 | `PortType` | data, management, mirror, tunnel, access, telemetry. |
 | `ControlClass` | ids, ips, firewall_ngfw, database_firewall, edr. |
 | `SafetyClass` | standard_training < controlled_validation < live_fire_poc < prohibited; `rank`, `most_restrictive`. |
-| `Role` | trainee, trainer, evaluator, vendor_operator, range_operator, tenant_admin, auditor, plus §11 approvers template_owner, test_owner, security_approver, network_approver. |
+| `Role` | Built-in range roles (still valid `RoleRef` values): trainee, trainer, evaluator, vendor_operator, range_operator, tenant_admin, auditor, plus §11 approvers template_owner, test_owner, security_approver, network_approver. |
 | `EvidenceValidity` | valid, invalid, partial, failed. |
 | `ApprovalStatus` | pending, approved, rejected, expired, revoked. |
 | `AdapterFamily` | compute, network, physical_lab, access, traffic_attack, telemetry. |
@@ -283,12 +374,56 @@ Exception states, in both lifecycles:
 | `VpnProtocol` | wireguard, openvpn. |
 | `TransportProtocol` | tcp, udp, icmp, any. |
 | `PrincipalKind` | user, service. |
+| `Visibility` | private, shared, tenant, platform. |
+| `HealthStatus` | healthy, degraded, down, unknown. |
 
 ### Identity (`identity`)
 
 | Name | Purpose |
 |---|---|
-| `Principal` | Authenticated actor: id, tenant, kind, roles (≥ 1), projects; `has_role`. |
+| `Principal` | Authenticated actor: id, tenant, kind, roles (`RoleRef`, ≥ 1), projects; `has_role`. |
+| `RoleRef` | Field type: role identifier (lowercase dotted/underscore words, ≤ 64); built-ins normalise to their enum member. |
+| `PlatformRole` | Built-in platform roles: platform_admin, scenario_author, knowledge_curator, viewer. |
+| `BUILTIN_ROLES` | Every built-in role identifier (`Role` plus `PlatformRole`). |
+| `is_builtin_role` | True for a built-in role identifier. |
+| `Permission` | Field type: dotted permission identifier with the shape of audit actions. |
+| `ROLE_REF_PATTERN` | Regex behind `RoleRef`. |
+| `ROLE_REF_MAX_LENGTH` | Maximum `RoleRef` length (64). |
+| `PERMISSION_PATTERN` | Regex behind `Permission` (same as `ACTION_PATTERN`). |
+| `PERMISSION_MAX_LENGTH` | Maximum `Permission` length (120). |
+
+### Node definitions and settings (`definition`, `definition_ref`, `settings`)
+
+| Name | Purpose |
+|---|---|
+| `NodeDefinition` | Frozen definition manifest; `digest` (excludes status), `pin()`, `has_port`. |
+| `NodeDefinitionPin` | Reference to one definition version: ID, version, digest (`ContentHash`). |
+| `DefinitionVersion` | Field type: semantic version of a definition. |
+| `DefinitionStatus` | draft, in_review, approved, deprecated. |
+| `DefinitionPort` | A port a definition declares. |
+| `DefaultResources` | Default vCPU, memory and storage of a definition. |
+| `EngineDescriptor` | Engine name, relative entry point, declared inputs and outputs. |
+| `EntryPoint` | Field type: relative path inside a definition package. |
+| `ParameterSchema` | Field type: parameter schema in the documented JSON Schema subset. |
+| `check_parameter_schema` | Raises unless a schema stays inside the subset (structured codes). |
+| `SUPPORTED_SCHEMA_KEYWORDS` | The allowed schema keywords. |
+| `SUPPORTED_SCHEMA_TYPES` | The allowed schema `type` values. |
+| `SUPPORTED_SCHEMA_FORMATS` | The allowed schema `format` values. |
+| `MAX_SCHEMA_DEPTH` | Maximum schema nesting (6). |
+| `MAX_SCHEMA_PATTERN_LENGTH` | Maximum schema `pattern` length (200); evaluators must use a safe matcher. |
+| `resolution_status` | The single status consistent with a pin and a stored definition. |
+| `MAX_SCHEMA_PROPERTIES` | Maximum properties per schema object (100). |
+| `DefinitionLookup` | Protocol: `resolve(pin) -> DefinitionResolution`. |
+| `DefinitionResolution` | Explicit lookup outcome: pin, status, definition (absent if unknown); `usable`. |
+| `DefinitionResolutionStatus` | approved, unknown, unapproved, deprecated, digest_mismatch. |
+| `classify_definition` | Builds the resolution for a pin from what a store holds. |
+| `StaticDefinitionLookup` | In-memory `DefinitionLookup`. |
+| `NodeSettings` | Field type for `Node.config`: nested, immutable, limited, secret/command-screened. |
+| `NodeSetting` | One settings value: scalar, `SecretRef`, list or nested map. |
+| `check_settings_limits` | Depth/size/byte limit check run before validation. |
+| `MAX_SETTINGS_DEPTH` | Maximum settings nesting (6). |
+| `MAX_SETTINGS_ENTRIES` | Maximum settings entries at all depths (1000). |
+| `MAX_SETTINGS_BYTES` | Maximum settings size as compact JSON (64 KiB). |
 
 ### Topology (`topology`)
 
@@ -322,7 +457,7 @@ Exception states, in both lifecycles:
 
 | Name | Purpose |
 |---|---|
-| `Reservation` | Owner, tenant, window, quota, locks, access grants, approval, expiry, correlation ID, idempotency key. |
+| `Reservation` | Owner, tenant, window, quota, locks, access grants, approval, expiry, correlation ID, idempotency key; `extend_to(new_end)` returns a new reservation with a later end and the same IDs. |
 | `TimeWindow` | Half-open UTC `[start, end)`; `overlaps`, `contains`, `covers`, `duration`. |
 | `ResourceLock` | Claim on a DUT/port/licence for a window; `conflicts_with`. |
 | `QuotaRequest` | Requested (or limit) resources; `exceeding`, `plus`. |
@@ -348,7 +483,7 @@ Exception states, in both lifecycles:
 
 | Name | Purpose |
 |---|---|
-| `RangeState` | Range lifecycle states (plan §4.3). |
+| `RangeState` | Range lifecycle states (plan §4.3, plus suspended and resetting from D14). |
 | `RunState` | Run lifecycle states (plan §9). |
 | `LifecycleSpec` | Transition table + exception rules; `targets`, `is_legal`. |
 | `RANGE_LIFECYCLE` | The range `LifecycleSpec`. |

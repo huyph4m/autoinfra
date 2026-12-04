@@ -26,10 +26,12 @@ from cyberrange.adapters import (
     Effect,
     RegisteredAdapter,
 )
+from cyberrange.compiler.definitions import ResolvedDefinition
 from cyberrange.compiler.errors import CompilationError
 from cyberrange.compiler.model import (
     AllowedPath,
     ConnectivityMatrix,
+    DefinitionBinding,
     PlanStage,
     PlanStep,
     ProhibitedPath,
@@ -171,6 +173,7 @@ class _Raw:
     covers_nodes: frozenset[str] = frozenset()
     covers_links: frozenset[str] = frozenset()
     summary: str = ""
+    binding: DefinitionBinding | None = None
 
 
 @dataclass
@@ -183,6 +186,7 @@ class _TRaw:
     params: dict[str, Any] = field(default_factory=dict)
     depends: tuple[str, ...] = ()
     summary: str = ""
+    binding: DefinitionBinding | None = None
 
 
 def _segment_for_link(topology: Topology, link: object, segment_nodes: set[str]) -> str:
@@ -219,7 +223,11 @@ class _Builder:
         bound: Mapping[AdapterFamily, RegisteredAdapter],
         allocations: Sequence[Allocation],
         matrices: Mapping[str, RouteMatrix] | None = None,
+        definitions: Mapping[str, ResolvedDefinition] | None = None,
+        connection: str | None = None,
     ) -> None:
+        self.definitions = definitions or {}
+        self.connection = connection
         self.matrices = matrices
         self.topology = topology
         self.site = site
@@ -270,12 +278,95 @@ class _Builder:
         self._telemetry()
         self._bootstrap()
         self._readiness()
+        self._attach_definitions()
         return self.raws
 
     def build_steps(self) -> list[_Raw]:
         self.emit_raws()
         self._check_coverage()
         return self.raws
+
+    # -- node definitions (T44) -----------------------------------------------------
+
+    def _attach_definitions(self) -> None:
+        """Mark the step that creates each definition-backed node with its binding. A
+        definition node that no creating step realises is refused (fail closed)."""
+        unrealised = []
+        for node_id, resolved in sorted(self.definitions.items()):
+            binding = DefinitionBinding(
+                node=node_id,
+                definition=resolved.pin,
+                engine=resolved.engine,
+                entry_point=resolved.entry_point,
+                parameters=resolved.parameters,
+                context=self._definition_context(node_id),
+                expected_outputs=resolved.outputs,
+            )
+            creators = [
+                r
+                for r in self.raws
+                if r.covers_nodes == frozenset({node_id})
+                and OPERATIONS[r.operation].effect is Effect.CREATE
+            ]
+            if not creators:
+                unrealised.append(node_id)
+            for raw in creators:
+                raw.binding = binding
+        if unrealised:
+            raise CompilationError(
+                "definition-backed nodes that no plan step creates",
+                code="definition_not_realisable",
+                details={"nodes": unrealised},
+            )
+
+    def _definition_context(self, node_id: str) -> dict[str, Any]:
+        """Compiler context for the engine: names, attachments, addresses, placement and the
+        connection reference. Plain data; no credentials."""
+        node = self.topology.node(node_id)
+        attachments: list[dict[str, Any]] = []
+        addresses: list[dict[str, Any]] = []
+        port_segment: dict[str, tuple[str, str]] = {}
+        for link in self.topology.links:
+            for ep in link.endpoints:
+                if ep.node != node_id:
+                    continue
+                if link.type in _SEGMENT_LINK_TYPES:
+                    segment = _segment_for_link(self.topology, link, self.segment_nodes)
+                    port_segment[ep.port] = (link.id, segment)
+                else:
+                    port_segment[ep.port] = (link.id, "")
+        for port in node.ports:
+            entry: dict[str, Any] = {"port": port.id, "type": port.type.value}
+            link_id, segment = port_segment.get(port.id, ("", ""))
+            if link_id:
+                entry["link"] = link_id
+            if segment:
+                entry["segment"] = segment
+                vlan = self.vlan_of.get(segment)
+                if vlan is not None:
+                    entry["vlan"] = vlan
+            attachments.append(entry)
+            if port.address is not None:
+                address: dict[str, Any] = {"port": port.id, "address": str(port.address)}
+                subnet = self.subnet_of.get(segment) if segment else None
+                if subnet is not None:
+                    address["subnet"] = str(subnet)
+                addresses.append(address)
+        context: dict[str, Any] = {
+            "names": {
+                "node": node.id,
+                "label": node.label or node.id,
+                "site": self.site.name,
+            },
+            "attachments": attachments,
+            "addresses": addresses,
+        }
+        hints = self._placement_hints(node_id)
+        if hints:
+            context["placement"] = hints["hints"]
+        if self.connection is not None:
+            context["connection"] = self.connection
+        return context
 
     def _segments(self) -> None:
         family = self._family(AdapterFamily.NETWORK)
@@ -452,6 +543,18 @@ class _Builder:
         component = node.component  # type: ignore[attr-defined]
         if component is not None:
             return component
+        pin = node.definition  # type: ignore[attr-defined]
+        if pin is not None:
+            if self.site.esxi is not None:
+                # No IaC engine realises definitions on a vCenter site yet (T52): refuse
+                # before any side effect rather than clone a template that does not exist.
+                raise CompilationError(
+                    f"node {node.id!r} (definition {pin.id!r}) names no image or component "  # type: ignore[attr-defined]
+                    "and no engine can realise it on a vCenter site",
+                    code="definition_not_realisable",
+                    details={"node": node.id, "site": self.site.name},  # type: ignore[attr-defined]
+                )
+            return f"definition/{pin.id}/{pin.version}"
         raise CompilationError(
             f"compute node {node.id!r} has no image or component to realise",  # type: ignore[attr-defined]
             code="revision_invalid",
@@ -851,6 +954,7 @@ def _make_step(
         retry_max_attempts=retry.max_attempts,
         retry_backoff_seconds=retry.backoff_seconds,
         summary=raw.summary,
+        realisation=raw.binding,
     )
 
 
@@ -881,6 +985,21 @@ def _make_teardown(
         retry_max_attempts=retry.max_attempts,
         retry_backoff_seconds=retry.backoff_seconds,
         summary=raw.summary,
+        realisation=raw.binding,
+    )
+
+
+def _removal_binding(binding: DefinitionBinding | None) -> DefinitionBinding | None:
+    """The binding for the step that removes a node: same pin and engine, no parameters, so
+    the node goes through the engine that created it (T44)."""
+    if binding is None:
+        return None
+    return DefinitionBinding(
+        node=binding.node,
+        definition=binding.definition,
+        engine=binding.engine,
+        entry_point=binding.entry_point,
+        expected_outputs=(),
     )
 
 
@@ -987,6 +1106,7 @@ def _teardown_raws(
                 target=raw.target,
                 depends=depends,
                 summary=f"{comp} {raw.target}",
+                binding=_removal_binding(raw.binding),
             )
         )
     # Access is revoked before any workload or network goes (plan §4.3 step 6; invariant 7):
@@ -1022,11 +1142,22 @@ def build_program(
     revision_hash: str,
     reservation_id: str,
     matrices: Mapping[str, RouteMatrix] | None = None,
+    definitions: Mapping[str, ResolvedDefinition] | None = None,
+    connection: str | None = None,
 ) -> tuple[tuple[PlanStep, ...], TeardownPlan, ConnectivityMatrix, tuple[AdapterPin, ...]]:
     """Build the sorted plan steps, the teardown plan, the connectivity matrix and the
     pins of every adapter the plan binds. ``matrices`` maps each site-to-site link ID to its
     validated route matrix (a link without one fails closed)."""
-    builder = _Builder(topology, site, placement, bound, allocations, matrices or {})
+    builder = _Builder(
+        topology,
+        site,
+        placement,
+        bound,
+        allocations,
+        matrices or {},
+        definitions=definitions,
+        connection=connection,
+    )
     raws = builder.build_steps()
     unbound = sorted({r.family.value for r in raws if r.family not in bound})
     if unbound:

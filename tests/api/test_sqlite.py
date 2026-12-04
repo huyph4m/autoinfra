@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from cyberrange.api import Settings, create_app
 from cyberrange.api.store import JobRecord, JobStatus
+from cyberrange.api.testing import TestHeaderIdentityProvider
 from cyberrange.domain import DEFAULT_EPOCH, FixedClock
 
 from .conftest import (
@@ -26,12 +27,13 @@ from .conftest import (
 def boot(tmp_path: Path) -> tuple[Api, TestClient, FixedClock]:
     clock = FixedClock(DEFAULT_EPOCH)
     settings = Settings(
-        identity="test_headers",
         storage="sqlite",
         data_dir=tmp_path / "state",
         tenant_quotas={TENANT: BIG_QUOTA},
     )
-    app = create_app(settings, clock=clock)  # random IDs, as in production
+    app = create_app(
+        settings, clock=clock, identity_provider=TestHeaderIdentityProvider()
+    )  # random IDs, as in production
     client = TestClient(app, raise_server_exceptions=False)
     return Api(client, app.state.services), client, clock
 

@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from cyberrange.api import create_app
 from cyberrange.api.settings import Settings
+from cyberrange.api.testing import TestHeaderIdentityProvider
 from cyberrange.domain import Topology
 
 HEADERS = {
@@ -29,7 +30,9 @@ HEADERS = {
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    app = create_app(Settings(identity="test_headers", job_executor="inline"))
+    app = create_app(
+        Settings(job_executor="inline"), identity_provider=TestHeaderIdentityProvider()
+    )
     with TestClient(app, headers=HEADERS) as c:
         yield c
 
@@ -120,7 +123,9 @@ def test_validate_reports_diagnostics_the_designer_badges(client: TestClient) ->
 
 
 def test_unauthenticated_requests_are_refused_so_the_designer_asks_for_an_identity() -> None:
-    app = create_app(Settings(identity="test_headers", job_executor="inline"))
+    app = create_app(
+        Settings(job_executor="inline"), identity_provider=TestHeaderIdentityProvider()
+    )
     with TestClient(app) as bare:
         response = bare.get("/api/v1/catalog/components")
     assert response.status_code == 401

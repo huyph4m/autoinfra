@@ -16,6 +16,7 @@ from cyberrange.access import grantable_nodes
 from cyberrange.api import lookups
 from cyberrange.api import schemas as m
 from cyberrange.api.context import Gate, GateDep, IdempotencyKeyDep, run_idempotent
+from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, paginate
 from cyberrange.api.views import plan_summary, reservation_view
 from cyberrange.domain import (
     AccessGrantSpec,
@@ -29,6 +30,7 @@ from cyberrange.domain import (
 )
 from cyberrange.inventory import ReservationState
 from cyberrange.policy import Action
+from cyberrange.scenarios import Right
 
 router = APIRouter(tags=["reservations"])
 
@@ -95,7 +97,7 @@ def _grantee_specs(body: m.ReservationCreateRequest, topology: Any) -> tuple[Acc
 def create_reservation(
     body: m.ReservationCreateRequest, request: Request, g: GateDep, key: IdempotencyKeyDep
 ):
-    revision = lookups.revision(g, body.revision_id)
+    revision = lookups.scenario_revision(g, body.revision_id, Right.USE)
     g.require(
         Action.RESERVATION_CREATE,
         resource_type="reservation",
@@ -122,8 +124,17 @@ def create_reservation(
     return run_idempotent(g.s, g.principal, request, key, body, 201, work, location=_location)
 
 
+_RESERVATIONS = ListSpec[m.ReservationView](
+    sorts=attr_sorts("created_at", "state", "owner", "project", "site"),
+    default_sort="created_at",
+    search=lambda v: (v.id, v.owner, v.project, v.site),
+)
+
+
 @router.get("/reservations", response_model=m.ReservationList)
-def list_reservations(g: GateDep) -> m.ReservationList:
+def list_reservations(
+    g: GateDep, query: ListQueryDep, state: str | None = None
+) -> m.ReservationList:
     items = []
     for record in g.s.reservations.list(tenant=g.principal.tenant):
         if g.allowed(
@@ -134,7 +145,10 @@ def list_reservations(g: GateDep) -> m.ReservationList:
             project=record.reservation.project,
         ):
             items.append(reservation_view(record))
-    return m.ReservationList(items=items, count=len(items))
+    if state is not None:
+        items = [i for i in items if i.state == state]
+    page = paginate(items, query, _RESERVATIONS)
+    return m.ReservationList(items=list(page.items), **page.meta())
 
 
 @router.get("/reservations/{reservation_id}", response_model=m.ReservationView)

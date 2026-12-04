@@ -28,7 +28,14 @@ import heapq
 from enum import StrEnum
 from typing import Annotated, Any, ClassVar
 
-from pydantic import Field, NonNegativeInt, PositiveInt, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    StringConstraints,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from cyberrange.adapters import AdapterRequest, Effect, LifecyclePhase, is_operation
@@ -36,13 +43,22 @@ from cyberrange.domain import (
     AdapterPin,
     CorrelationId,
     DomainModel,
+    EntryPoint,
+    FrozenMap,
+    JsonData,
     Name,
+    NodeDefinitionPin,
     ReservationId,
     RevisionRef,
     UtcDatetime,
+    check_no_secrets,
     prefixed_id,
 )
 from cyberrange.domain import IdPrefix as _IdPrefix
+
+ScreenedMap = Annotated[FrozenMap[str, JsonData], AfterValidator(check_no_secrets)]
+"""Immutable JSON-like map screened for secrets and commands (credentials only as
+``secret://`` strings)."""
 
 PlanId = prefixed_id(_IdPrefix.EXECUTION_PLAN)
 PlanStepId = prefixed_id(_IdPrefix.PLAN_STEP)
@@ -95,6 +111,38 @@ class TeardownStage(StrEnum):
         return list(type(self)).index(self)
 
 
+class DefinitionBinding(DomainModel):
+    """What a plan step realises for a node that pins a node definition (T44).
+
+    ``definition`` is the exact pin (ID, version, digest) the plan was compiled against and
+    ``engine``/``entry_point`` the IaC engine descriptor copied from that definition, so a
+    plan compiled earlier is unaffected by a later definition version. For a provisioning
+    step ``parameters`` are the validated parameter values (schema defaults filled in;
+    credentials only as ``secret://`` references) and ``context`` the compiler context
+    (``names``, ``attachments``, ``addresses``, ``placement``, ``connection``).
+    ``expected_outputs`` are the output names the definition declares (management address,
+    console reference, credential references). A teardown step carries the same pin and
+    engine - the node is removed by the engine that created it - and no parameters.
+    """
+
+    node: Name
+    definition: NodeDefinitionPin
+    engine: Name
+    entry_point: EntryPoint
+    parameters: ScreenedMap = Field(default_factory=dict)
+    context: ScreenedMap = Field(default_factory=dict)
+    expected_outputs: tuple[Name, ...] = ()
+
+
+class ExpectedNodeResult(DomainModel):
+    """The outputs the plan expects from realising one definition-backed node."""
+
+    node: Name
+    definition: NodeDefinitionPin
+    engine: Name
+    outputs: tuple[Name, ...] = ()
+
+
 class PlanStep(DomainModel):
     """One normalized adapter command in the execution plan.
 
@@ -119,6 +167,8 @@ class PlanStep(DomainModel):
     retry_max_attempts: PositiveInt = 1
     retry_backoff_seconds: NonNegativeInt = 0
     summary: Reason = ""
+    realisation: DefinitionBinding | None = None
+    """Set for the step that creates (or, in teardown, removes) a definition-backed node."""
 
     @model_validator(mode="after")
     def _check(self) -> PlanStep:
@@ -352,6 +402,8 @@ class ExecutionPlan(DomainModel):
     teardown: TeardownPlan
     connectivity: ConnectivityMatrix
     compiled_at: UtcDatetime
+    expected_results: tuple[ExpectedNodeResult, ...] = ()
+    """Declared outputs of every definition-backed node, sorted by node (T44)."""
 
     @model_validator(mode="after")
     def _check(self) -> ExecutionPlan:

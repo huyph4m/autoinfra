@@ -1,0 +1,57 @@
+# Web application behind a WAF and a proxy: client workstation -> proxy -> WAF -> application
+# container, each hop its own segment, so every request crosses both controls. Built only
+# from the starter definitions workstation, proxy, waf and docker-container.
+schema_version: 1
+id: web-app-waf-proxy
+version: 1
+display_name: Web application behind a WAF and a proxy
+category: starter
+icon: shield-inline
+description: >-
+  A client workstation reaches a containerised web application only through a reverse proxy
+  and a web application firewall, on three separate segments.
+safety_class: standard_training
+variables:
+  waf_mode:
+    {type: enum, allowed: [detect, block], default: detect,
+     description: Whether the WAF only logs or also blocks}
+  app_image:
+    {type: enum, allowed: [nginx, httpd], default: nginx,
+     description: Container image of the web application}
+  app_port:
+    {type: integer, min: 1, max: 65535, default: 8080, unit: port,
+     description: Port the application listens on (the WAF upstream port)}
+topology:
+  name: Web application behind a WAF and a proxy
+  description: Client, proxy, WAF and application on three segments.
+  nodes:
+    - id: client
+      definition: workstation
+      role: endpoint
+      range_owned: true
+      config: {hostname: client-ws}
+      ports: [{id: eth0, type: data, address: 10.71.1.10/24}]
+    - id: proxy
+      definition: proxy
+      role: forwarding
+      config: {hostname: edge-proxy, mode: reverse}
+      ports:
+        - {id: client, type: data, address: 10.71.1.1/24}
+        - {id: upstream, type: data, address: 10.71.2.1/24}
+    - id: waf
+      definition: waf
+      role: forwarding
+      config: {hostname: app-waf, mode: "{{waf_mode}}", upstream_port: "{{app_port}}"}
+      ports:
+        - {id: frontend, type: data, address: 10.71.2.2/24}
+        - {id: backend, type: data, address: 10.71.3.1/24}
+    - id: app
+      definition: docker-container
+      role: application
+      range_owned: true
+      config: {image: "{{app_image}}", published_ports: ["{{app_port}}"]}
+      ports: [{id: eth0, type: data, address: 10.71.3.10/24}]
+  links:
+    - {id: client-proxy, type: l2_segment, endpoints: ["client:eth0", "proxy:client"], subnet: 10.71.1.0/24}
+    - {id: proxy-waf, type: l2_segment, endpoints: ["proxy:upstream", "waf:frontend"], subnet: 10.71.2.0/24}
+    - {id: waf-app, type: l2_segment, endpoints: ["waf:backend", "app:eth0"], subnet: 10.71.3.0/24}

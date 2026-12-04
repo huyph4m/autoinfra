@@ -27,6 +27,13 @@ and without one the compile fails closed (``route_matrix_unavailable``). The pre
 ``unsupported_element`` rejection is gone: a site without the access adapter is rejected with
 ``unsupported_operation`` instead.
 
+Node definitions (T44): ``TopologyCompiler(definitions=...)`` (a ``DefinitionLookup`` or a
+per-tenant factory such as ``registry.lookup``) re-resolves every pinned node before any side
+effect; each creating step carries a :class:`DefinitionBinding` (pin, engine, validated
+parameters, compiler context), the teardown removal step carries the same pin and engine, and
+``ExecutionPlan.expected_results`` lists the declared outputs. Compiled reservations carry an
+:class:`~cyberrange.domain.ExpiryPolicy` (``DEFAULT_EXPIRY_POLICY`` unless given).
+
 ``compile`` rejects, before any reservation, a plan that would ask a bound adapter for an
 operation its manifest does not declare (``unsupported_operation``, fail-closed): a
 container node or routed link on an ESXi site is caught at compile time, not at execution
@@ -40,12 +47,15 @@ from cyberrange.compiler.access_wiring import (
     RouteMatrixRequest,
     RouteMatrixSource,
 )
-from cyberrange.compiler.compiler import CompileResult, TopologyCompiler
+from cyberrange.compiler.compiler import DEFAULT_EXPIRY_POLICY, CompileResult, TopologyCompiler
+from cyberrange.compiler.definitions import ResolvedDefinition, resolve_definitions
 from cyberrange.compiler.errors import CompilationError
 from cyberrange.compiler.model import (
     AllowedPath,
     ConnectivityMatrix,
+    DefinitionBinding,
     ExecutionPlan,
+    ExpectedNodeResult,
     PlanStage,
     PlanStep,
     ProhibitedPath,
@@ -66,17 +76,21 @@ from cyberrange.compiler.planner import (
 )
 
 __all__ = [
+    "DEFAULT_EXPIRY_POLICY",
     "AccessAddressSpace",
     "AddressSpace",
     "AllowedPath",
     "CompilationError",
     "CompileResult",
     "ConnectivityMatrix",
+    "DefinitionBinding",
     "ExecutionPlan",
+    "ExpectedNodeResult",
     "MissingRouteMatrixSource",
     "PlanStage",
     "PlanStep",
     "ProhibitedPath",
+    "ResolvedDefinition",
     "RouteMatrixRequest",
     "RouteMatrixSource",
     "SiteCandidate",
@@ -90,6 +104,7 @@ __all__ = [
     "allocation_requests",
     "build_connectivity",
     "required_families",
+    "resolve_definitions",
     "segment_specs",
     "select_site",
     "total_compute",

@@ -6,6 +6,11 @@ from collections.abc import Iterable
 from typing import Any, ClassVar
 
 from cyberrange.adapters.backend import SimulatedBackend
+from cyberrange.adapters.connection import (
+    DEFAULT_PROBE_TIMEOUT_SECONDS,
+    ProbeResult,
+    ProbeTarget,
+)
 from cyberrange.adapters.contract import Adapter, Call, Handler
 from cyberrange.adapters.errors import (
     AdapterFailedError,
@@ -14,6 +19,7 @@ from cyberrange.adapters.errors import (
     ErrorCode,
 )
 from cyberrange.adapters.manifest import CapabilityManifest
+from cyberrange.adapters.mock.probe import simulated_probe
 from cyberrange.adapters.mock.provider import FaultMode, ProviderCall
 from cyberrange.adapters.model import HealthCheckResult, ProviderResource
 from cyberrange.adapters.store import ReceiptStore
@@ -59,6 +65,16 @@ class MockAdapter(Adapter):
             HealthCheckResult(name=check, status=self.mock.health_of(check))
             for check in self.manifest.runtime.health_checks
         )
+
+    def probe(
+        self,
+        target: ProbeTarget | None = None,
+        *,
+        timeout_seconds: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
+    ) -> ProbeResult:
+        if target is not None and target.connection_type == "simulated":
+            return simulated_probe(target, self.clock, timeout_seconds=timeout_seconds)
+        return super().probe(target, timeout_seconds=timeout_seconds)
 
     def _invoke(self, call: Call, handler: Handler) -> None:
         fault = self.mock.faults.next_fault(call.spec.name, call.spec.effect, call.reservation_id)

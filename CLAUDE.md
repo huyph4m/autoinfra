@@ -12,15 +12,36 @@ provision an isolated range, pick a test case, get an explainable stimulus plan
 (TRex / Ostinato / Atomic Red Team / MITRE Caldera), run it, and receive a
 hash-verified evidence package and scorecard; then everything is torn down cleanly.
 
-**Current target: the MVP** (plan §4.5 steps 1–3). Infrastructure is provisioned on
-**VMware ESXi** through the vSphere API (amendment A1); a mock provider with the same
-adapter contract is the default for tests and development. Generators, emulation tools,
-VPN gateways, and devices sit behind adapters with *simulated* backends. The only code
-allowed to talk to real infrastructure is `providers/esxi`'s `PyVmomiClient`, and only
-when a site is explicitly configured for it; tests never do unless opted in by
-environment variable. Nothing shells out to real tools or generates real attack traffic.
-Emulation content is metadata only (technique IDs, profile names, counters) — never
-payloads or exploit code.
+**Current target: backlog revision 2** (target requirements TR-1 to TR-11 of 3 December
+2026, specified in `docs/tasks/BACKLOG.md` under "Revision 2"): provision and deprovision
+from scenarios, an n8n-style designer, scenario and instance management, nodes defined as
+IaC, a knowledge center, users / connections / roles / integration-health administration,
+and a dashboard. The MVP (T01–T36) is merged; its evaluation track (runs, evidence,
+stimulus, POC) is frozen — maintenance only.
+
+Infrastructure is provisioned on **VMware vCenter with distributed switches** (amendment A1);
+a mock provider with the same adapter contract is the default for tests and development.
+Real infrastructure and real tools are touched only through these opt-in exceptions, each
+behind explicit site/connection configuration the owner supplies and a test marker or
+environment variable; default gates never touch them:
+1. `providers/esxi`'s `PyVmomiClient` (vCenter).
+2. The IaC runner's live engines (`iac/`: OpenTofu, ansible-core, Docker Compose binaries,
+   decision D7), only for an approved, digest-matching node definition against a configured
+   connection, in an isolated worker process.
+3. The live WireGuard gateway adapter (`access_gateway/`, decision D16).
+Nothing else shells out to real tools or generates real attack traffic. Emulation content is
+metadata only (technique IDs, profile names, counters) — never payloads or exploit code.
+
+## Vocabulary
+
+Use these words the same way in code, API and screens (full glossary in the backlog):
+**scenario** = named, versioned canvas design (`Topology` revisions + `Scenario` wrapper);
+**instance** = one provisioned copy of an approved scenario revision (reservation + range);
+**node definition** = versioned, approved package defining a node kind and the IaC that
+creates it; **connection** = saved connection to an external system (credential as a
+`secret://` reference); **integration** = connection + adapter, with health; **knowledge
+center** = library of published scenarios with demo scripts, videos and attachments.
+The plan's §10 "scenarios" are called "plan use cases".
 
 ## Layout
 
@@ -60,9 +81,11 @@ python -m pytest                         # all tests (no install needed; pythonp
 python -m pytest tests/topology -k overlap   # a subset
 ruff check . && ruff format --check .    # lint + format gate
 ruff check --fix . && ruff format .      # autofix
+cd frontend && npm ci && npm run lint && npm run typecheck && npm test && npx vite build
 ```
 
-All three gates must pass before a task is done. Use `python -m pytest`, not bare
+All Python gates — and the front-end gates whenever `frontend/` changes — must pass before a
+task is done. Use `python -m pytest`, not bare
 `pytest`: some environments put an isolated pytest without the project dependencies first
 on PATH.
 
@@ -94,7 +117,7 @@ on PATH.
 - **Audit**: any state-changing service method emits an `AuditEvent` through the injected
   `AuditSink`, with the reservation or run correlation ID.
 
-## Safety invariants (plan §2, §9, §11) — reviewers reject violations
+## Safety invariants (plan §2, §9, §11; 10–16 from revision 2) — reviewers reject violations
 
 1. **Fail closed.** Unknown, missing, or ambiguous input is a rejection, never a default
    allow.
@@ -113,6 +136,24 @@ on PATH.
 8. **No secrets in models, logs, YAML, or tests** — only opaque secret *references*.
 9. **Approved content only.** Prohibited safety class is rejected by policy with no
    override path.
+10. **IaC lives in node definitions, never in a scenario.** A scenario references a
+    definition by ID, version and digest and supplies parameter values its schema accepts.
+    The secret and command screens on scenario content stay.
+11. **Only approved, digest-matching definitions run.** Approval is by an identity other
+    than the author. A changed file, an unapproved or a deprecated version is refused before
+    any side effect.
+12. **Engine state is secret material.** Stored per instance and tenant, never returned by
+    the API, never logged. Destroy acts only on that instance's state.
+13. **Credentials are write-only.** A stored secret is never returned, displayed, logged or
+    placed in an event or error. Tests plant a marker secret and search every output.
+14. **Uploaded and imported content is untrusted.** Size limits before parsing, type checks
+    on content not file name, no active content when rendering, and the server never
+    fetches a user-supplied URL.
+15. **Administration cannot escalate.** Nobody grants a permission they do not hold. The
+    last platform administrator cannot be removed or disabled. A custom role never stands in
+    for a built-in approver role in a safety approval.
+16. **Tenant scope applies to every read path** — lists, search, dashboard counts and
+    existence checks. A caller without rights gets no result and no hint the object exists.
 
 ## Delivery process
 
@@ -120,6 +161,9 @@ Work is delivered as tasks from `docs/tasks/BACKLOG.md`, each by a worker agent 
 branch/worktree, reviewed by an independent reviewer agent, then reviewed and merged by
 the orchestrator. Read `docs/process.md` before starting or reviewing a task. Workers
 touch only the paths their task owns; shared files (`pyproject.toml`, `CLAUDE.md`,
-`docs/tasks/BACKLOG.md`, `domain/` after T01) are changed only by the orchestrator.
+`docs/tasks/BACKLOG.md`, `.github/`, `frontend/package*.json`) are changed only by the
+orchestrator; `domain/` changes only through a dedicated kernel task run alone. CI
+(`.github/workflows/ci.yml`) runs the Python and front-end gates on every push; a merge
+needs a green run as well as the orchestrator's own gate run.
 
 Integration branch: `claude/cyber-range-mvp`. Task branches: `task/T<NN>-<slug>`.

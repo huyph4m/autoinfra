@@ -214,6 +214,11 @@ egress:
   min_prefixlen_v6: 64
   management_prefixes: []
 
+launch:
+  # Decision D14: the lowest class within quota is approved by rule and recorded;
+  # every higher class keeps the plan section 11 approvers.
+  auto_approve_classes: [standard_training]
+
 quotas:
   reservation_approval_required: true
   auto_approve_tenants: []

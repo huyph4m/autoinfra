@@ -49,7 +49,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T34 | Before real infrastructure: quarantine lift, config-drift stop, evidence-store failure | 9 | T33 | merged |
 | T35 | Real evidence-store hardening and small cleanups | 10 | T34 | merged |
 | T36 | Evidence recovery route, bounded read-back, verifier docs | 11 | T35 | merged |
-| T37 | API status-code polish from the T36 review | 12 | T36 | pending |
+| T37 | API status-code polish from the T36 review | 12 | T36 | folded into T45 |
+
+Revision 2 (3 December 2026) adds T38–T66 for the target requirements; see the
+"Revision 2" part at the end of this file for its status table, decisions and specs.
 
 ---
 
@@ -1285,3 +1288,689 @@ safety gap (all paths fail closed and are audited).
    (and `Retry-After`), not 500; still audited, still writes nothing.
 
 Acceptance: each item has a test that fails without the change; all suites pass.
+
+---
+
+# Revision 2 — target requirements of 3 December 2026
+
+Source: the owner's handover of 3 December 2026 ("autoinfra orchestrator handover, backlog
+revision 2"), re-baselined on the merged MVP (T01–T36 on `claude/cyber-range-mvp`). The
+handover was written from a copy dated 23 November, before any task had merged, so its task
+numbers T23–T43 collide with merged tasks. Its new tasks are carried here as **T38–T66**;
+each spec names the handover task it comes from ("H-T26" = handover T26). Where the merged
+code already meets part of a handover spec, only the remainder is specified. The handover's
+acceptance criteria are kept in substance; the vocabulary below is binding.
+
+## Target requirements
+
+| ID | Requirement | Done when |
+|---|---|---|
+| TR-1 | Provision and deprovision infrastructure from scenarios | A user launches an approved scenario and gets running infrastructure, and teardown removes everything that launch created and nothing else. |
+| TR-2 | Create scenarios by drag and drop, in the manner of the n8n editor | A user builds a scenario on a canvas by dragging nodes from a panel, connecting them through handles and setting parameters in a node details panel. |
+| TR-3 | Manage scenarios | A user can list, search, tag, open, duplicate, version, approve, archive, delete, export and import scenarios. |
+| TR-4 | Manage scenario instances and their lifecycle | A user can see every instance with its state, and can launch, suspend, resume, extend, reset and tear it down. |
+| TR-5 | Define nodes (switch, router, firewall, WAF, proxy, VM, Docker, workstation and more) as infrastructure as code | A new kind of node is added by registering an IaC-backed definition, with no change to platform code. |
+| TR-6 | Knowledge center: store and share scenarios; store demo videos and demo scripts | A user publishes a scenario with its demo script and video, chooses who can see and use it, and a colleague finds it and launches it. |
+| TR-7 | Manage users | An administrator can invite, edit, disable and review users. |
+| TR-8 | Manage connections | An administrator can create, test, rotate, disable and delete connections to external systems, and no credential is ever shown again after entry. |
+| TR-9 | Manage roles | An administrator can see what each role may do, create roles from a permission catalog and assign them to users. |
+| TR-10 | Manage integration health | The platform checks each integration on a schedule, shows its status and history, and refuses to launch onto one that is down. |
+| TR-11 | Dashboard | One page shows scenarios, running instances, VPN connections and active users live, scoped to what the viewer may see. |
+
+## Decisions (revision 2)
+
+| # | Decision | Answer (owner, 3 Dec 2026) |
+|---|---|---|
+| D5 | How T01 proceeds | Moot: T01 merged; the handover's two real kernel findings (YAML alias expansion, no input limits) become T38. R3-1, R3-3 and R3-5(b) were re-measured and do not reproduce on the merged kernel. |
+| D6 | Order of work | Re-baseline: target requirements first. The evaluation track (T07, T11, T12, T14, T15) and site-to-site access are already merged; they are frozen (maintenance only) and not extended by revision 2. |
+| D7 | Nodes as IaC | (a) IaC lives in versioned, approved node-definition packages; a scenario references a definition by ID, version and digest. (b) OpenTofu 1.8 (MPL-2.0, vSphere provider) creates and destroys VMs and networks; ansible-core 2.17 (GPL-3.0, executed as an external binary, never imported) configures guests; Docker Compose v2 (Apache-2.0) runs container nodes. (c) The IaC engine creates and destroys; the vCenter provider keeps discovery, tagging, read-back and operations on running machines. (d) The IaC runner's live engine is a second real-infrastructure exception, on the conditions of the vCenter one. |
+| D8 | Front end | Keep amendment A2's stack (Vue 3, Vue Flow, TypeScript, Vite, Playwright) for the whole web application: one SPA served by the API, nothing from a CDN; front-end lint, type check, unit tests and build are gates. |
+| D9 | Where users come from | Default: built-in local accounts behind a pluggable identity interface (T40). SSO (T65) waits for the owner's issuer and one approved token-verification dependency. |
+| D10 | Roles | Default: built-in roles fixed; custom roles composed from a fixed permission catalog; platform-level roles added to the built-ins. |
+| D11 | Connection credentials | Default: operator-managed secret store (environment variables or mounted files; the existing `CR_SECRET_<REF>_*` convention); connections hold only `secret://` references. Typing a secret into the UI needs an encrypted store and a dependency; not in scope until decided. |
+| D12 | Demo videos | Default: both an external link (never fetched by the server) and upload to platform storage, with a configurable size limit (default 500 MB). |
+| D13 | "Manage connections" | Default: both — external-system connections (T46) and VPN sessions (T56, T63). |
+| D14 | Instance operations and approval | Default: suspend, resume, extend, reset, redeploy one failed node. Launches of the lowest safety class within quota are approved by policy and recorded; higher classes keep the plan §11 approvers. |
+| D15 | Sharing | Default: audiences private / named users or groups / tenant / platform; rights view / use / edit; "use" makes an independent copy with its origin recorded. |
+| D16 | Live VPN gateway | Yes: WireGuard, reached through a connection, opt-in like the vCenter exception (T56). |
+
+## Glossary
+
+| Word | Meaning | Name in code |
+|---|---|---|
+| Scenario | A named, versioned design drawn on the canvas: nodes, links, settings, title, tags, notes | `Topology` revisions (T04); wrapper `Scenario` is new (T47) |
+| Scenario instance | One provisioned copy of an approved scenario revision for an owner and a time window | `Reservation` + range in `RangeState` (T05, T13); instance service is new (T53) |
+| Node | One element on the canvas | `Node` |
+| Node definition | The versioned, approved package that says what a kind of node is, which parameters it takes and which IaC creates it | New (T39, T43, T52) |
+| Connection | A saved, named connection to an external system (vCenter, container host, VPN gateway, Git source, secrets backend) | New (T46) |
+| VPN connection | A user's live VPN session into an instance | Access grant and session (T08, T56) |
+| Integration | A connection plus the adapter that uses it, with a health status | Adapter + capability manifest (T06); health is new (T50) |
+| Knowledge center | The library of published scenarios with demo scripts, videos and attachments, and their sharing rules | New (T55) |
+| Run, test case, evidence, scorecard | The evaluation track | T07, T11, T12, T14, T15 (frozen) |
+
+In `docs/plan/implementation-plan.md` "scenario" means one of the five §10 use-case flows;
+cite those as "plan use cases".
+
+## Revision 2 conventions
+
+- `<web>` is `frontend/src/`. Browser tests live in `frontend/e2e/<area>/`; front-end unit
+  tests beside the code they test. Python tests that check the served bundle stay in
+  `tests/web/`.
+- Feature tasks that add API routes own `src/cyberrange/api/routers/<package>.py` and
+  `tests/api/<package>/` (router discovery arrives with T45; before it, routes go in
+  `src/cyberrange/api/routes/`). The orchestrator regenerates `docs/openapi.json` at merge.
+- Screen tasks own `<web>/features/<area>/` and register routes and menu entries through the
+  shell (T49) without editing a shared file.
+- `src/cyberrange/domain/` changes only through T38, T39 or a later kernel task dispatched
+  when no other task is in flight.
+- Every task: a `Protocol` per store with in-memory and sqlite implementations tested by one
+  parametrised suite where durability matters; injected `Clock` and ID factory;
+  `CyberRangeError` subclasses with stable codes; an audit event for every state change.
+
+## Milestones
+
+| Milestone | Tasks | Demonstration for the owner |
+|---|---|---|
+| M0 Verifiable foundation | CI, T38, T39 | Green CI on the integration branch with the revised kernel. |
+| M1 Platform core | T40 T41 T42 T43 T44 T45 T46 T47 T48 | Through the API: sign in, register and approve a node definition, create and approve a scenario, create a role and a connection. Every call audited. |
+| M2 Walking skeleton | T49 T50 T51 T53 T54 T58 T60 T61 | In the browser, from a container: sign in, drag nodes, connect, save, launch, watch node states, suspend and resume, tear down. Simulated provider. |
+| M3 Real infrastructure | T52 T56 T57 | The same scenario provisions on the owner's vCenter from IaC-defined nodes and is torn down leaving nothing behind; a user reaches it through the WireGuard gateway; a launch onto a down integration is refused with the reason. |
+| M4 Knowledge, administration, dashboard | T55 T59 T62 T63 T64 | Publish a scenario with script and video, share it, launch it as another user; manage users, roles and connections on screen; the dashboard shows scenarios, running instances, VPN connections and active users. |
+| M5 Release readiness | T66, T65 (if D9) | `docs/acceptance.md` shows a passing end-to-end test for each of TR-1 to TR-11; runbooks exist. |
+
+The designer (T54) is shown to the owner as soon as it merges, before T61.
+
+## Revision 2 status
+
+| ID | Task | From | Milestone | Depends | Targets | Status |
+|---|---|---|---|---|---|---|
+| T38 | Kernel input limits: YAML aliases, document size, value length | H-T01 adj. | M0 | — | all | merged |
+| T39 | Domain revision for the target requirements | H-T23 | M0 | T38 | TR-4 TR-5 TR-9 | merged |
+| T40 | Identity, users and sessions | H-T28 | M1 | T39 (started in parallel) | TR-7 | merged |
+| T41 | Policy: permission catalog, platform roles, custom roles, policy-approved launch | H-T03 adj. | M1 | T39 | TR-9 TR-4 | merged |
+| T42 | Lifecycle operations: extend, suspend, resume, reset, redeploy | H-T05 adj., H-T13 adj. | M1 | T39 | TR-4 | merged |
+| T43 | Node definition registry and starter definitions | H-T09 | M1 | T39 T41 | TR-5 | merged |
+| T44 | Topology and compiler on node definitions | H-T04 adj., H-T10 adj. | M1 | T43 | TR-1 TR-2 TR-5 | merged |
+| T45 | API foundation: sessions, CSRF, router discovery, list conventions | H-T16 adj. (+T37) | M1 | T40 T41 | all | merged |
+| T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | merged |
+| T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | merged |
+| T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | merged |
+| T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | pending |
+| T50 | Integration health | H-T31 | M2 | T46 | TR-10 | merged |
+| T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | merged |
+| T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | merged |
+| T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | in_progress |
+| T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
+| T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | pending |
+| T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | in_progress |
+| T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | pending |
+| T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
+| T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | pending |
+| T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | pending |
+| T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | pending |
+| T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | pending |
+| T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | pending |
+| T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | pending |
+| T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
+| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 | all | pending |
+
+T37 (API status-code polish) is folded into T45 as its criterion 9.
+
+## Traceability
+
+| Target | Services and API | Screens | Proved by | Still needs real infrastructure |
+|---|---|---|---|---|
+| TR-1 | T06, T10, T13, T44, T52, T53; T57 | T60, T61 | T53 c1; T52 c1–4; T66 rows (a)(b) | One run on the owner's vCenter with the live engine (T57, opt-in) |
+| TR-2 | T43, T47 | T49, T54, T61 | T54 c1–10; T66 c6 | Nothing |
+| TR-3 | T04, T47, T51 | T60 | T47 c1–7; T60 c1 | Nothing |
+| TR-4 | T05, T13, T39, T42, T53 | T60, T61 | T39 c3; T42; T53 c3, c4, c7; T61 c3 | Suspend, resume, reset on real machines (T57, opt-in) |
+| TR-5 | T39, T43, T52 | T54 (panel), T63 (definitions) | T43 c1–2; T52 c4; T66 row (b) | A definition executed by the live engine (T52, opt-in) |
+| TR-6 | T55 | T62 | T55 c1–8; T62 c1; T66 row (c) | Nothing |
+| TR-7 | T40, T65 | T49, T63 | T40 c1–8; T63 c1 | Company SSO (T65, opt-in) |
+| TR-8 | T46 | T63 | T46 c1–8; T63 c3 | A test connection to the owner's vCenter |
+| TR-9 | T41, T48 | T63 | T48 c1–7; T63 c2 | Nothing |
+| TR-10 | T46, T50 | T63 | T50 c1–7; T66 row (d) | Probes against the owner's vCenter and gateway |
+| TR-11 | T56, T59 | T64 | T59 c1–7; T64 c1–4; T66 row (e) | Live VPN sessions from the gateway (T56, opt-in) |
+
+---
+
+## T38 — Kernel input limits: YAML aliases, document size, value length
+
+**From:** H-T01 adjustment, criteria 9–10 (the handover's §4.2 findings that reproduce on the merged kernel).
+**Owns:** `src/cyberrange/domain/`, `tests/domain/`, `docs/domain.md`, `src/cyberrange/api/sites.py` and `src/cyberrange/audit/export.py` (switch to the kernel loaders), `tests/api/test_t38_*.py`, `tests/audit/test_t38_*.py`
+**Depends:** —
+
+Measured on the merged kernel: `domain.common.serialization.load_yaml` accepts anchors and
+aliases; hashing and the secret screen over the expanded result cost ~7× per nesting level
+(0.11 s at 5 levels, 0.73 s at 6). A 50 MB document is accepted (12 s to parse). Free-form
+string values have no maximum length. Scenario import and the knowledge center take YAML
+from users, so this is on the main path.
+
+Acceptance:
+1. Every YAML loader in the platform rejects anchors and aliases with a structured error, before any construction is walked. A document with ten nested alias levels (fixture from the handover: `a0: &a0 [1,...]`, `a{i}: &a{i} [*a{i-1},...]`) is rejected in under one second.
+2. The YAML and JSON loaders reject a document larger than a configured byte limit before parsing it, with a structured error naming the limit.
+3. Free-form string values in node config, topology variables, run parameters and audit details have a maximum length; a longer value is rejected with a structured error that does not echo the value.
+4. A grep-style test fails if any module under `src/` calls `yaml.load`/`yaml.safe_load` or `json.loads` on external input other than through the kernel loaders (allow-list documented in the test).
+5. Every existing suite still passes; shipped YAML data files contain no anchors.
+
+---
+
+## T39 — Domain revision for the target requirements
+
+**From:** H-T23. **Plan:** §4.2, §4.3, §8.1. Decisions D7(a), D10, D14.
+**Owns:** `src/cyberrange/domain/`, `tests/domain/`, `docs/domain.md`; mechanical call-site updates elsewhere required by renamed types (list them in the review request).
+**Depends:** T38
+
+Scope (models only):
+- Node definitions: frozen `NodeDefinition` (identity, version, display name, category, coarse kind, ports, parameter schema in a documented JSON Schema subset, default resources, health checks, engine descriptor — engine name, entry point, declared inputs and outputs — approval status). `NodeDefinitionPin` (ID, version, digest). `Node` gains an optional `definition` pin. `DefinitionLookup` protocol resolving a pin and reporting unknown / unapproved / deprecated.
+- Open node vocabulary: `NodeType` stays a coarse kind for validation rules; the user-visible label comes from the definition. Firewall, WAF, proxy and workstation either become kinds or map to existing kinds — decide with the reviewer, record the mapping in `docs/domain.md`.
+- Structured node settings: `Node.config` accepts nested objects and lists within depth and size limits; the secret and command screens apply at every depth.
+- Lifecycle (D14): `RangeState` gains `SUSPENDED` and `RESETTING`. New transitions: Active ⇄ Suspended; Active → Resetting → ReadinessVerification; Expiring → Active (extension before teardown begins); Validating → Draft and WaitingForApproval → Draft. Stopped stays the emergency stop with no way back to Active.
+- Reservation extension: a method returning a new frozen `Reservation` with a later end and the same ID and correlation ID.
+- Roles as data (D10): a `RoleRef` identifier replaces the closed `Role` type on `AccessGrant`, `ApprovalRecord` and `Principal`; built-in role identifiers stay exported constants, with platform roles added (`platform_admin`, `scenario_author`, `knowledge_curator`, `viewer`). A `Permission` identifier type with the dotted shape of audit action names.
+- Shared vocabulary: ID prefixes for scenario, instance, node definition, connection, library entry, asset, user, session, role; `Visibility` (private, shared, tenant, platform); `HealthStatus` (healthy, degraded, down, unknown).
+
+Acceptance:
+1. A topology whose nodes pin definitions round-trips YAML → model → YAML → model with an equal hash. A pin with a malformed digest is rejected.
+2. Nested node settings within the limits are accepted and deeply immutable. A secret-like or command-like key at any depth is rejected. Depth or size beyond the limit is rejected with a structured error.
+3. The lifecycle test stays exhaustive over the state product and covers the new states and transitions listed above; Stopped has no path to Active; every pair outside the table raises `InvalidTransitionError`.
+4. Role references accept built-in and custom identifiers of the documented shape and reject malformed ones. `AccessGrant` and `ApprovalRecord` round-trip with a custom role. Existing policy behaviour is unchanged for built-in roles (all existing suites pass).
+5. Extending a reservation returns a new immutable reservation with the same ID and correlation ID and a later end; an end that is not later is rejected.
+6. `cyberrange.domain` re-exports the new names, `docs/domain.md` lists them, the public-API test passes.
+7. Every existing suite passes.
+
+---
+
+## T40 — Identity, users and sessions
+
+**From:** H-T28. **Plan:** §8.1, §11. Decision D9.
+**Owns:** `src/cyberrange/identity/`, `tests/identity/`
+**Depends:** T39
+
+Scope: `User` (ID, login name, display name, e-mail, tenant memberships, status invited / active / disabled, created / last sign-in / last activity). `UserStore` (in-memory, sqlite). Local identity provider: scrypt (stdlib) with a per-user salt, a password policy, `Clock`-driven lockout after repeated failures, single-use expiring invitation and reset tokens stored hashed. Sessions: opaque random token (from an injected token source) stored hashed, idle and absolute expiry, revocable singly or per user. `IdentityProvider` protocol so SSO can be added (T65). Administration operations: invite, update, disable, enable, reset credentials, list with search and filters. Activity tracking for "active users", written at most once per interval. Bootstrap of one platform administrator at first start from a `secret://` reference. Error messages and timing do not reveal whether a login exists. (Routes: T45.)
+
+Acceptance:
+1. Passwords and tokens are never stored or logged in clear: the test inspects the sqlite file, audit events and log output for planted values.
+2. Sign-in fails with the same response for an unknown user and a wrong password. The account locks after the configured failures and unlocks when the lock expires on the `FixedClock`.
+3. Sessions expire by idle and absolute time and can be revoked singly and per user; a disabled user's sessions stop working at once.
+4. Invitation and reset tokens work once, expire, and are invalidated by a newer token.
+5. Creating, updating, disabling, enabling, listing and searching users is tenant-scoped and audited. Disabling the last active platform administrator is refused.
+6. The active-users query returns users seen within an interval; the last-seen write is throttled.
+7. Bootstrap creates the first administrator once; a second start neither creates another nor resets the first.
+8. Both stores pass the same suite; data survives closing and reopening the sqlite file.
+
+---
+
+## T41 — Policy: permission catalog, platform roles, custom roles, policy-approved launch
+
+**From:** H-T03 adjustment. **Plan:** §8.1, §11. Decisions D10, D14.
+**Owns:** `src/cyberrange/policy/`, `tests/policy/`
+**Depends:** T39
+
+Acceptance:
+1. Every state-changing action in the default bundle maps to exactly one permission identifier in a permission catalog (grouped by area, with a description); the bundle fails to load if a rule names a permission the catalog lacks.
+2. The built-in roles include the platform roles (platform administrator, scenario author, knowledge curator, viewer) beside the range roles. A custom role composed of catalog permissions is evaluated exactly like a built-in role with the same permissions (supplied through a `RoleResolver` protocol, so T48 can store them).
+3. A launch of a scenario in the lowest safety class within quota is approved by rule and the decision records the rule ID. Any higher class still requires the plan §11 approver roles, and no custom role satisfies them; prohibited stays rejected with no override.
+4. Every existing policy and API suite passes unchanged.
+
+---
+
+## T42 — Lifecycle operations: extend, suspend, resume, reset, redeploy
+
+**From:** H-T05 adjustment (criterion 8), H-T13 adjustment (criteria 8–9). Decision D14.
+**Owns:** `src/cyberrange/inventory/`, `tests/inventory/`, `src/cyberrange/workflow/`, `tests/workflow/`, `src/cyberrange/adapters/` (only the operation contract and mock provider for suspend/resume/snapshot/revert), `tests/adapters/`, `tests/api/test_ranges.py` (reset now walks Resetting)
+**Depends:** T39
+
+Acceptance:
+1. Extending a reservation re-checks capacity and exclusive locks over the added time. When taken, it fails with a conflict naming the holder and leaves the original reservation unchanged. A suspended instance keeps its reservation and addresses.
+2. Suspend, resume, extend, reset and redeploy-one-node each run as a durable workflow with idempotency keys and the provision workflow's failure handling. After resume the instance has the same addresses. Reset returns it to its checkpoint. Redeploy touches only the resources of the named node (receipts prove it).
+3. Each operation moves the range through the T39 lifecycle states and emits one state event per step; every operation is audited with the reservation correlation ID.
+4. An extension made while Expiring and before teardown starts returns the range to Active and cancels the pending expiry.
+5. Both workflow stores pass the suite; a crash mid-operation resumes correctly.
+
+---
+
+## T43 — Node definition registry and starter definitions
+
+**From:** H-T09 (respecified). **Plan:** §4.1, §4.4, §13. Decision D7(a).
+**Owns:** `src/cyberrange/catalog/`, `tests/catalog/`, `src/cyberrange/api/routes/definitions.py`, `tests/api/definitions/`; also (orchestrator, review round 0) the router registration in `src/cyberrange/api/app.py`, rows for the new routes in `tests/api/routes_table.py`, `docs/openapi.json`, and the two definition permissions in `src/cyberrange/policy/catalog.py` (+ `tests/policy/`): `definition.manage` (platform_admin, scenario_author, template_owner) and `definition.approve` (restricted; platform_admin and security_approver)
+**Depends:** T39 T41
+
+Scope: the curated component catalog becomes a registry users can extend. Definition package: a manifest (`NodeDefinition` of T39), an `iac/` folder for the declared engine, optional icon and readme; limits on total size, file size and file types; no symlinks; no path traversal. `DefinitionStore` (in-memory; sqlite with a filesystem blob store). Versions immutable; states draft, in review, approved, deprecated; approval by a different identity holding the permission (T41); digest covers manifest and every file. The registry implements `DefinitionLookup` and the existing `ApprovalLookup`. Screening at submit: manifest schema; parameter schema uses only the supported JSON Schema subset; the kernel secret screen over every text file; a pluggable `PackageRule` protocol for engine rules (T52). Starter definitions for switch, router, firewall, WAF, proxy, VM, Docker container and workstation, each with ports, parameter schema, icon, category, health checks and a simulated-engine implementation. Existing components remain usable (map them to definitions or keep both, decided with the reviewer; existing templates and e2e suites must still pass). Palette data (category, icon, keywords, parameter schema) and import/export of a package. Routes: register, list/palette, get, submit, approve, deprecate, export, import.
+
+Acceptance:
+1. Each of the eight starter definitions loads and validates; a topology using all eight passes T04 validation with zero errors.
+2. A new kind of node is added by registering a package only: a test registers a ninth definition at run time and uses it in a topology; no platform code changes.
+3. Versions are immutable; a changed package under an existing version is rejected; export then import reproduces the digest.
+4. An author cannot approve their own definition. Unapproved or deprecated definitions are reported through the lookup, never substituted. Every state change is audited.
+5. Screening rejects, with a precise diagnostic that never echoes a secret: an embedded credential, a file type outside the allow-list, an oversize package, a path-traversal entry, a symlink.
+6. A parameter schema with an unsupported keyword is rejected at submit; a malformed manifest fails with a precise error.
+7. The palette endpoint returns approved definitions by category with search, tenant-scoped, and never returns `iac/` content to a user without the manage-definitions permission.
+
+---
+
+## T44 — Topology and compiler on node definitions
+
+**From:** H-T04 adjustment (criteria 7–8), H-T10 adjustment (criteria 7–8).
+**Owns:** `src/cyberrange/topology/`, `tests/topology/`, `src/cyberrange/compiler/`, `tests/compiler/`; widened by the orchestrator: `tests/catalog/test_definition_registry.py` (give pinned nodes valid config), `tests/api/test_reservations.py` (default expiry policy, criterion 6), and the definition wiring in `src/cyberrange/api/services.py` (after T45 merges into this branch), with the matching registry use in `api/routes/topologies.py`, `api/routes/definitions.py` and `tests/api/definitions/conftest.py`
+**Depends:** T43
+
+Acceptance:
+1. A node that pins a definition is validated through `DefinitionLookup`. An unknown, unapproved or deprecated definition, a digest mismatch, a parameter value outside the schema, and a port the definition does not declare each produce their own diagnostic code.
+2. Every diagnostic names the node and the field or port where it applies, so the designer can mark it on the canvas and in the node details panel.
+3. Each node step of the execution plan names the pinned definition (ID, version, digest) and the engine that realises it; its inputs are the validated parameters plus compiler context (names, attachments, addresses, connection reference). A plan compiled earlier is unaffected by a later definition version.
+4. Each definition's declared outputs (management address, console reference, credential references) are part of the plan's expected results. The teardown plan removes every node through the engine that created it.
+5. Topologies without definition pins behave exactly as before (all existing suites pass).
+6. (From T42) Compiled reservations carry the expiry policy (extension allowance, grace) from the request or site defaults, so instance extension is not refused with `extension_limit` by default; a test proves an extension within the allowance succeeds end to end.
+
+---
+
+## T45 — API foundation: sessions, CSRF, router discovery, list conventions
+
+**From:** H-T16 adjustment; absorbs T37.
+**Owns:** `src/cyberrange/api/` (existing files; new `api/routers/` package), `tests/api/core/`, `tests/api/identity/`, `docs/openapi.json`, `scripts/` for the OpenAPI export if needed
+**Depends:** T40 T41
+
+Scope: sessions from T40 as the identity dependency (cookie for browsers, bearer for the CLI); the header-based test identity becomes a test fixture only. Authorisation through T41 on every route. Problem responses with stable codes. Router discovery for modules under `api/routers/`. Shared pagination, filtering and sorting conventions. Request size limits. Same-origin, HttpOnly/Secure/SameSite session cookie and a CSRF token for browser sessions. Identity routes: sign-in, sign-out, current user, user administration (invite, update, disable, enable, reset, list, sessions, revoke). OpenAPI export script.
+
+Acceptance:
+1. Unauthenticated → 401; without permission → 403; another tenant's resource → identical 404/403 that does not reveal existence.
+2. Domain errors return the documented problem shape with the stable code; an invalid topology returns its diagnostics.
+3. Repeating a mutating request with the same `Idempotency-Key` returns the same resource.
+4. A router module placed in `api/routers/` is served without editing any other file. A test walks every registered route and fails for a route with no authorisation dependency.
+5. Every list route follows the shared pagination, filtering and sorting conventions; one contract test runs against all of them.
+6. A browser-session state change without a valid CSRF token is rejected; the session cookie is HttpOnly, Secure and SameSite.
+7. The header-based test identity cannot be switched on by configuration outside the test suite. The designer and CLI keep working through sessions (existing web and e2e suites updated accordingly within this task's Owns, or flagged to the orchestrator).
+8. `docs/openapi.json` matches the application; the test fails when it is stale.
+9. (T37) `recovery_unbound` answers 409; evidence recovery while the artifact store is unavailable answers 503 with a stable code and `Retry-After`, still audited, still writing nothing.
+
+---
+
+## T46 — Connections, secret references, adapter connection and health probe
+
+**From:** H-T30, H-T06 adjustment. Decisions D11, D13.
+**Owns:** `src/cyberrange/connections/`, `tests/connections/`, `src/cyberrange/api/routers/connections.py`, `tests/api/connections/`, `src/cyberrange/adapters/`, `tests/adapters/`; widened by the orchestrator: `src/cyberrange/policy/catalog.py` and `tests/policy/` (service permissions `connection.use`, `connection.manage`), the connection-service wiring in `src/cyberrange/api/services.py`, `tests/api/routes_table.py`, `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, `docs/openapi.json`
+**Depends:** T45
+
+Scope: `Connection` (ID, name, type, scope tenant or platform, endpoint and non-secret settings validated by the type's schema, credential as `SecretRef`, TLS verification on by default with optional pinned-CA reference, status, owner). Types come from adapter capability manifests: simulated provider, vCenter, container host, VPN gateway, Git source. `SecretStore` protocol with a resolver chain; shipped stores: operator-managed (env vars / mounted files, compatible with the existing `CR_SECRET_<REF>_*` convention) and in-memory for tests. Test-connection via the adapter probe with a time-out and sanitised result. Usage index (scenarios, instances, definitions). Rotation to a new secret version. Separate use and manage permissions. Adapters: every adapter exposes a side-effect-free health probe (status, latency, stable reason code, within a time-out) checked by the conformance suite, and receives endpoint and credentials only through a connection reference in `WorkloadContext`, declaring the connection type and settings schema it needs; adapter families are extensible so an IaC engine family can register (T52). Existing ESXi site configuration keeps working (map sites to connections).
+
+Acceptance:
+1. No API response, log line, audit event, error or stored record contains a secret value (planted marker searched everywhere).
+2. Creation validates settings against the type schema; unknown type, missing required setting, or a secret in a non-secret field is rejected.
+3. Test-connection returns healthy / degraded / down with a stable reason within the time-out for each simulated outcome; a TLS verification failure is down and never accepted silently.
+4. Delete is refused while referenced, listing what refers to it. A disabled connection makes new launches fail closed with a clear reason; existing instances can still be torn down.
+5. A user who may use but not manage a connection can select it for a launch and read only its name and type.
+6. Resolving through env and file stores works; a missing or unreadable secret is a structured error naming the reference, not the value.
+7. After rotation new operations use the new version; running operations finish with the version they started with.
+8. Connections are tenant-scoped; a platform-scoped connection is usable by a tenant only when shared with it.
+9. Every adapter passes the extended conformance suite (health probe, connection reference).
+
+---
+
+## T47 — Scenario service
+
+**From:** H-T26. **Plan:** §4.1.
+**Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`; widened by the orchestrator: `src/cyberrange/api/routes/topologies.py` (legacy topology and revision routes resolve a revision to its scenario and apply scenario rights; orphaned lineages visible to administrators only), the validation budget in `src/cyberrange/topology/` so every validating path is guarded, `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, `docs/openapi.json`. Scenario approval needs `topology.approve` only (no author/approver separation in revision 2); two-person control would be a later policy task; also the revision lookups in `src/cyberrange/api/routes/reservations.py` and `src/cyberrange/api/routes/poc.py` (scenario use right, identical 404 before any status check)
+
+**Carried from T44 review:** accepted schema patterns with three overlapping quantifiers still cost about 1.5 s per match on a 256-character value. Add a total validation budget per scenario, or tighten `pattern_is_safe` to two quantifiers or 128 characters, and test that a scenario with many such fields validates within the budget.
+**Depends:** T44 T45
+
+Scope: `Scenario` wraps T04 revision history: title, summary, tags, owner, tenant and project, status (draft, in review, approved, archived), working draft, revisions, and a layout document (positions, sticky notes, viewport) stored outside the topology content hash. Operations: create (blank, from template, from library entry, by import), rename and retag, save draft (optimistic concurrency), validate, submit, approve (T41), diff, duplicate, transfer ownership, archive and restore, delete, export and import as one package (topology YAML, layout, metadata). Lists with search by title and tag, filters by owner and status, sorting, pagination.
+
+Acceptance:
+1. Create, rename, retag, duplicate, archive and restore work through service and API; a duplicate has a new identity and the same topology hash.
+2. The list supports search, filters, sorting and pagination; results are tenant-scoped and never include a scenario the user may not view.
+3. Saving the layout never changes the topology hash. Saving a draft with a stale version is rejected with a conflict naming the current version.
+4. Approved revisions stay immutable; a scenario with error diagnostics cannot be submitted; approval follows T41.
+5. Delete is refused while any instance of the scenario is not archived (through an `InstanceLookup` protocol, stubbed until T53). Archive hides from default lists and keeps revisions and audit trail.
+6. Export then import reproduces topology hash, layout and metadata. An oversize document, a secret-like value or an unknown node definition is rejected with diagnostics.
+7. Every state-changing call emits an audit event with the actor and the scenario ID.
+
+---
+
+## T48 — Role and permission management
+
+**From:** H-T29. Decision D10.
+**Owns:** `src/cyberrange/rbac/`, `tests/rbac/`, `src/cyberrange/api/routers/rbac.py`, `tests/api/rbac/`; widened by the orchestrator: `src/cyberrange/policy/catalog.py` and `tests/policy/test_permission_catalog.py` (administration permissions `user.manage`, `role.view`, `role.manage`, `role.assign`), `src/cyberrange/api/routers/identity.py` (user administration gated by `user.manage`), the role-source wiring in `src/cyberrange/api/services.py` and `src/cyberrange/api/routes/definitions.py`, the bootstrap-assignment setting in `src/cyberrange/api/settings.py` (decision D17), `/rbac` rows in `tests/api/routes_table.py` and `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, and `docs/openapi.json`. Route-table coverage is never weakened by exclusion. **D17 (orchestrator):** approver-grade built-in roles are never minted through the API; the operator seeds initial assignments through configuration (`bootstrap_assignments`: user, built-in role, tenant), applied idempotently at start-up and audited with a system actor, the same trust level as `bootstrap_admin`
+**Depends:** T41 T45
+
+Scope: the permission catalog read-only, grouped by area; built-in roles read-only; custom roles as named, versioned permission sets (stored; implements T41's `RoleResolver`); assignments binding a user to a role at platform, tenant or project scope; effective-permission query with explanations; the guards of invariant 15. Changes take effect on the next request.
+
+Acceptance:
+1. The catalog lists every permission the policy bundle references and nothing else; a test fails if a registered route requires a permission the catalog lacks.
+2. Built-in roles cannot be edited or deleted. A custom role can be created and changed, and deleted only when unassigned.
+3. Assignments are scoped; a role assigned in one tenant grants nothing in another; cross-tenant administration requires platform scope.
+4. Nobody grants, through a role or an assignment, a permission they do not hold. Removing the last platform administrator is refused.
+5. The effective-permission query names, per permission, the assignment and role that grant it; identical input gives identical output.
+6. No custom role approves a prohibited-class action or stands in for a built-in approver in a safety approval.
+7. Every change is audited with actor, target and the role content hash before and after; a revoked assignment stops working on the next request.
+
+---
+
+## T49 — Web application shell and sign-in
+
+**From:** H-T34. Decision D8.
+**Owns:** `frontend/` project files (package manifest, lock file, build/lint/test config), `frontend/src/shell/`, `frontend/src/main.ts`, `frontend/src/App.vue`, `frontend/e2e/shell/`, `src/cyberrange/web/`, `tests/web/shell/`; moving the existing designer under `frontend/src/features/designer/` without behaviour change.
+**Depends:** T45
+
+Scope: the application frame (left navigation: Dashboard, Scenarios, Instances, Knowledge center, Administration; top bar; content area). Sign-in, sign-out, expired-session handling. Route guards by permission. API client mapping errors, sending the CSRF token and idempotency keys. Shared components: data table (search, filter, sort, pagination); form generated from the supported JSON Schema subset (reused by the node details panel and connection settings); status badges; confirmation dialog; notifications; empty / loading / error states; a live-update helper. Accessibility baseline, laptop-width layout, translatable strings (English first). Feature registration so each screen task adds routes and menu entries without editing a shared file. Served by the API; no external network request. Licence inventory of bundled packages. New front-end dependencies (router, accessibility checker) are added by the orchestrator before dispatch.
+
+Acceptance:
+1. Sign-in, sign-out and session expiry work end to end in a browser test; an expired session returns the user to sign-in and then to the page they were on.
+2. A user without a permission does not see the menu entry and cannot open the route by address.
+3. A feature module added under `features/` appears in navigation and routing without editing a shared file.
+4. The schema form renders the supported field types, validates as the user types, and returns values that pass server validation; an unsupported keyword fails at build or test time.
+5. The application loads and works with no external network request.
+6. Automated accessibility checks pass on every shell page; every interactive control is keyboard-reachable.
+7. Every destructive action passes through the confirmation component; an API error is shown with its stable code and a readable message.
+8. The licence inventory lists every bundled package with version and licence; the build fails for a package missing from it.
+9. The existing designer suites (unit, Playwright, `tests/web/`) still pass at the designer's new route.
+
+---
+
+## T50 — Integration health
+
+**From:** H-T31.
+**Owns:** `src/cyberrange/integrations/`, `tests/integrations/`, `src/cyberrange/api/routers/integrations.py`, `tests/api/integrations/`; widened by the orchestrator: `src/cyberrange/connections/secrets.py` (finding 8), a public system probe on `ConnectionService` in `src/cyberrange/connections/service.py`, the scheduler start in the `src/cyberrange/api/app.py` lifespan behind a `Settings` flag in `src/cyberrange/api/settings.py` (off by default; T58 turns it on in deployment), `src/cyberrange/api/services.py` wiring, `src/cyberrange/policy/catalog.py` and `tests/policy/` (`integration.view`, `integration.manage`), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
+
+**Carried from T46 review (finding 8):** the secret reference to store key mapping lets a final segment `v<n>` alias a credential version (`secret://tenants/acme/vc1/v2` at version 1 and `secret://tenants/acme/vc1` at version 2 share a key). It stays inside one namespace. Refuse a final segment matching `v[0-9]+` in `connections/secrets.py`, or use a version separator that cannot occur in a segment, with a test.
+**Depends:** T46
+
+Scope: integration = connection + adapter; the platform's own parts (database, blob store, workflow engine, secret store) count too. Scheduled probes driven by the injected `Clock` and a scheduler (no real timers in tests). Per integration: status, last check, latency, reason code, sanitised detail, consecutive failures, next check, history trimmed by retention. Damped status changes. Checks beyond reachability: credential validity, API version in range, certificate expiring soon, licence or capacity signals. One event per status change. A pre-flight gate (for T53) refusing a launch onto an integration that is down or in maintenance, warning on degraded. "Check now" and maintenance mode.
+
+Acceptance:
+1. With simulated probes an integration moves healthy → degraded → down and back per thresholds; one failed probe does not flip the status.
+2. Status, last check, latency, reason and history are returned per integration; history is trimmed to retention.
+3. A hanging probe is cut off at the time-out and recorded down with reason `timeout`; an exception in one probe stops neither the scheduler nor other probes.
+4. A certificate expiring soon and an API version out of range are each degraded with their own reason code.
+5. The pre-flight gate refuses a launch onto a down or maintenance integration with the reason, and allows it with a warning when degraded.
+6. A status change emits exactly one event; repeated identical results emit none. Maintenance mode and "check now" are audited.
+7. Probe details never contain a secret or an endpoint with credentials; visibility follows permissions.
+
+---
+
+## T51 — Scenario templates and starter scenarios on definitions
+
+**From:** H-T24.
+**Owns:** `src/cyberrange/catalog/templates.py`, `src/cyberrange/catalog/data/templates/`, `tests/catalog/templates/`, `src/cyberrange/api/routers/templates.py`, `tests/api/templates/`
+**Depends:** T43 T47
+
+Scope: starter scenarios built only from T43 starter definitions, chosen for demos: single-VM sandbox; web application behind a WAF and a proxy; segmented network with a router, a firewall, a switch and N workstations (variable). Existing evaluation templates stay. Creating a scenario from a template goes through T47.
+
+Acceptance:
+1. Every shipped template, instantiated with defaults and with each boundary value of each variable, passes T04 validation with zero errors.
+2. Out-of-range, unknown or wrongly typed variables are rejected; an undeclared variable cannot be supplied.
+3. The workstation-count variable produces that many workstations with non-overlapping addressing.
+4. Instantiation is deterministic: same template and variables give the same topology hash.
+5. Template files are schema-validated at load; a malformed file fails with a precise error.
+6. Creating a scenario from a template through the API yields a draft scenario owned by the caller, with the template and its version recorded as origin.
+
+---
+
+## T52 — IaC runner: simulated engine and opt-in live engines
+
+**From:** H-T25. **Plan:** §4.4, §5.1, §11. Decision D7(b)(d).
+**Owns:** `src/cyberrange/iac/`, `tests/iac/`, `docs/runbooks/iac.md`
+**Depends:** T44 T46
+
+Scope: an adapter of the T06 contract that realises a node from its approved definition: private working directory from the digest-pinned definition files; inputs rendered into the engine's variable format; plan then apply; declared outputs captured; engine state kept per instance; destroy from that state only. `IacEngine` protocol: a deterministic simulated engine for default gates (interprets declared resources, fault injection, inspectable inventory) and live engines for OpenTofu 1.8, ansible-core 2.17 and Docker Compose v2, each running the pinned binary in an isolated worker process. `StateStore` (in-memory, filesystem): per instance and node, tenant-scoped, secret material. Credentials from the node's connection (T46), resolved at run time and passed only to the engine process; output streamed to the step log with redaction. Engine rule set for T43 screening: allow-listed providers / modules / collections with pinned versions; rejection of constructs that execute arbitrary local commands (`local-exec`, `external` data sources, Ansible `shell`/`command`/`raw`/`script`, Compose `privileged`, host mounts, host network — final list in the runbook). Limits: time-out, cancellation, concurrency cap, working-directory removal after each run. Runbook: adding an engine binary and its provider mirror, the worker's network reach, recovering an instance whose state is lost.
+
+Acceptance:
+1. The runner passes the T06 conformance suite against the simulated engine; no default test runs a real binary or opens a network connection.
+2. Apply then destroy leaves the simulated inventory and state store empty for that instance; destroy never touches another instance; destroy with no recorded state is a reported no-op.
+3. Repeating apply with the same idempotency key creates nothing new and returns the same receipt; a failure part-way yields a structured error receipt and a truthful list of what exists.
+4. Only an approved definition whose digest matches the pin runs; a changed file, an unapproved or a deprecated version is refused before any side effect.
+5. No secret value appears in receipts, logs, events, state listings or errors (planted marker).
+6. The rule set rejects a deny-listed construct or a non-allow-listed provider, naming the file and line.
+7. A run exceeding its time-out is cancelled, reported and compensated; its working directory is gone afterwards.
+8. Live-engine tests are opt-in behind an explicit marker and configuration and never run in the default gate.
+
+---
+
+## T53 — Instance service
+
+**From:** H-T27. **Plan:** §4.3, §10.2. Decision D14.
+**Owns:** `src/cyberrange/instances/`, `tests/instances/`, `src/cyberrange/api/routers/instances.py`, `tests/api/instances/`; widened by the orchestrator: `src/cyberrange/integrations/` and `tests/integrations/` (carried T50 fixes), the expiry-sweeper start in the `src/cyberrange/api/app.py` lifespan behind a `Settings` flag in `src/cyberrange/api/settings.py` (off by default; T58 turns it on), `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`, and (review round 1) `tests/api/test_authorization.py` for a `view_gated` route flag: a caller who cannot view the object gets the missing-object 404, asserted instead of skipped
+
+**Carried from T50 review:** `HealthScheduler.serve` must survive an exception from any step of `tick()` (`prune`, `due`), so the health thread never dies silently, with a test; the maintenance-note screen should refuse `secret://` references and command-like text, and its 422 must not name the internal model (`IntegrationHealth`). Treat `src/cyberrange/integrations/` and `tests/integrations/` as within Owns for these fixes.
+**Depends:** T42 T47 T50
+
+Scope: an instance is one provisioned copy of an approved scenario revision for an owner and a time window (reservation + range), built on the existing reservation, range and workflow services. Launch (revision, variables, window, target connection or site) → compile → provision. Per-node status and step timeline. Access details (VPN grant, jump host, addresses, console references; credentials as references only). Extend, suspend, resume, reset, redeploy one failed node, tear down, operator force-clean-up with explicit confirmation, sharing access through T08. Expiry warnings as events. Lists filtered by state, owner, scenario, "expiring within". Executions history with duration and outcome. Status stream. Pre-flight through T50. Implements T47's `InstanceLookup`.
+
+Acceptance:
+1. A launch from an approved revision reaches Active on the mock provider; teardown reaches Archived and leaves provider inventory, allocations and access grants empty.
+2. A launch from an unapproved revision, without permission, beyond quota, or onto an integration reported down is refused before any allocation, with the reason.
+3. Suspend then resume returns to Active with the same addresses; extend moves expiry and is refused with the conflict named when capacity is taken; reset returns to the checkpoint.
+4. An instance past window and grace is torn down automatically; a warning event precedes it by the configured time; an extension before teardown cancels the expiry.
+5. The status endpoint reports each node's state (pending, running, succeeded, failed) for a running workflow, and the stream delivers each change.
+6. Access details never contain a secret; a user without a grant cannot read them; revoking a grant ends that user's VPN session.
+7. Lists are tenant-scoped, filterable and paginated; the executions history shows every operation with status and duration.
+8. Repeating any operation with the same idempotency key does not start a second workflow.
+
+---
+
+## T54 — Designer: authoring inside the shell on node definitions
+
+**From:** H-T17 adjustment. Decision D8.
+**Owns:** `frontend/src/features/designer/`, `frontend/e2e/designer/`, `tests/web/test_designer_*.py`
+**Depends:** T43 T47 T49
+
+The existing designer (T17) keeps its n8n-style interaction and its passing criteria. It becomes one route inside the shell; the nodes panel reads the T43 palette; the node details panel uses the shell's schema form driven by the definition's parameter schema; saving, validating, layout and revisions go through the T47 scenario service.
+
+Acceptance:
+1. Dragging a starter definition from the panel creates a node pinned to that definition; its details panel renders the definition's parameter schema and rejects invalid values inline.
+2. Save, validate, submit and revisions go through the scenario API; layout saves never change the topology hash; a stale save shows the conflict.
+3. T44 diagnostics are marked on the node and the field or port they name.
+4. Every canvas action has a keyboard path (add from panel, connect, open, duplicate, delete); the designer passes the shell's accessibility checks.
+5. A node whose definition is unknown, unapproved or deprecated is shown as such with the diagnostic.
+6. All existing designer suites pass or are migrated without loss of coverage.
+
+---
+
+## T55 — Knowledge center service
+
+**From:** H-T32. Decisions D12, D15.
+**Owns:** `src/cyberrange/knowledge/`, `tests/knowledge/`, `src/cyberrange/api/routers/knowledge.py`, `tests/api/knowledge/`
+**Depends:** T47 T48
+
+Scope: a library entry is a published, immutable snapshot of an approved scenario revision with reader metadata (title, summary, category, tags, products, difficulty, estimated resources and duration, author, version, change note). Audiences and rights per D15. "Use" copies into the user's own scenario with origin recorded. Entry versions; unpublish. Demo assets: Markdown demo script with version history; demo video as external link or upload (D12, default limit 500 MB); attachments. Asset store by content hash with size limit, content-sniffed type allow-list, checksum on write and read, range requests for video, per-tenant quota. Scripts rendered without active content; links limited to an allow-list of schemes. Search over title, tags, summary and script text.
+
+Acceptance:
+1. Publishing requires an approved revision and the publish permission; the entry pins the revision digest; later changes to the source scenario do not change the entry.
+2. Visibility is enforced on every read path (list, search, detail, asset download); a user outside the audience gets no result and no hint of existence; tested per audience and right.
+3. "Use" creates an independent scenario with origin recorded; launching from an entry needs the use right and passes the normal launch checks.
+4. A demo script round-trips as Markdown with version history and is rendered without executing embedded HTML or script (script element and `javascript:` link injected).
+5. An upload over the limit, outside the allow-list, or whose content does not match its declared type is rejected; stored assets verify by checksum and a tampered blob is detected on read.
+6. Video download supports range requests and is authorised per request; an external link is stored and never fetched by the server.
+7. Search by title, tag and script text, filtered by category and product, tenant- and permission-scoped, in a stable order.
+8. Unpublishing hides from new use and keeps existing copies and their origin; every state change is audited; the tenant quota is enforced.
+
+---
+
+## T56 — VPN sessions and live WireGuard gateway adapter
+
+**From:** H-T43, H-T08 adjustment (criterion 8). Decision D16.
+**Owns:** `src/cyberrange/access/` (session listing and revocation only), `tests/access/`, `src/cyberrange/access_gateway/`, `tests/access_gateway/`, `docs/runbooks/vpn.md`; widened by the orchestrator: `src/cyberrange/api/routers/vpn.py`, `tests/api/vpn/`, `src/cyberrange/api/services.py` wiring, `src/cyberrange/policy/catalog.py` and `tests/policy/` (`vpn.session.view`, `vpn.session.revoke`), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
+**Depends:** T46
+
+Scope: sessions listed across a tenant's instances (user, instance, connected-since, last-seen) and revocable singly by an authorised administrator. An access adapter behind the T08 interface applying grants on a real WireGuard gateway configured as a connection (T46): add and remove peers with exactly the grant's routes, read live session state (last handshake, bytes, remote endpoint), emergency disconnect. The platform reaches the gateway through a small agent's management API on the gateway (proposed; confirm in the runbook). A simulated gateway with the same protocol serves the default gates.
+
+Acceptance:
+1. Session listing and single-session revocation are tenant-scoped and audited.
+2. The adapter passes the T06 conformance suite and the T08 behaviour tests against the simulated gateway; no default test touches a real gateway.
+3. Issuing a grant adds exactly one peer with exactly the grant's routes; revoking or expiring removes it; emergency disconnect removes every peer of the reservation — each verified by reading simulated gateway state.
+4. Gateway session state feeds the session list; a peer with no handshake inside the configured interval is shown not connected.
+5. Reconciliation reports peers no grant accounts for and never removes a peer the platform did not create.
+6. The gateway is reached only through its connection; no key or credential appears in logs, receipts or errors.
+7. Live tests are opt-in behind a marker and the owner's configuration.
+
+---
+
+## T57 — vCenter under IaC: operations adapter, network verification, provisioning path
+
+**From:** H-T19–T22 adjustments under D7(c).
+**Owns:** `src/cyberrange/providers/esxi/`, `tests/providers/esxi/`, `docs/providers/esxi.md`, `docs/runbooks/vcenter.md`
+
+**Carried from T52 review:** (1) `OpenTofuEngine._prepare` must always write the instance's recorded state, never keep a `terraform.tfstate` already in the workdir (today only T43's suffix allow-list prevents a shipped state file overriding it); (2) an Ansible destroy with no destroy playbook must fail closed instead of reporting `SUCCEEDED` with resources listed as removed; (3) require the binary SHA pins for live runs, or record why not; (4) fsync the state directory after the atomic rename. Treat `src/cyberrange/iac/` and `tests/iac/` as within Owns for these fixes, with a test each.
+**Depends:** T52 T53
+
+**Carried from T56 review (A–C):** (A) bridge `AccessService.issue_grant`/`revoke_grant` to the WireGuard gateway adapter so an issued grant adds its peer and the session list shows `peer_present` truthfully; (B) register `WireGuardGatewayAdapter` in the workflow registry and have the compiler emit `access.grant.*` steps carrying the instance's `vpn_gateway` connection reference; (C) a `ConnectionService.test` probe for `vpn_gateway` connections through the adapter's `probe()`, never reaching the network in default tests. Treat `src/cyberrange/access/`, `src/cyberrange/access_gateway/`, `src/cyberrange/connections/` (probe registration only) and the matching `tests/` paths as within Owns for these, with a test each.
+
+Scope: OpenTofu (vSphere provider) definitions create and destroy VMs and port groups; `providers/esxi` becomes the operations adapter: power on/off, suspend, snapshot, revert, console reference, tagging, inventory discovery and template mapping (also resolving definition image references), read-back of machines carrying a reservation tag. It no longer clones in the IaC path; it deletes only a machine recorded in that reservation's receipts, as compensation when the engine's destroy fails. Network verification of the engine's plan before apply and of the inventory after apply: each range network is its own distributed port group with a VLAN from the T05 pool; management, lab-data, access and evidence networks distinct; no uplink or route without an approved egress rule; teardown detaches NICs, removes port groups, releases VLANs. The starter switch and VM definitions carry the vSphere implementation. The provisioning path runs on the in-repo fake vCenter with the simulated engine in the default gate, and on the lab vCenter with the live engine in the opt-in run, with identical assertions.
+
+Acceptance:
+1. Operations act only on machines that carry the reservation tag and appear in receipts; each operation is verified on the fake vCenter.
+2. Plan-time and read-back verification each reject a shared port group, a VLAN outside the pool, merged planes, and an uplink or route without an approved egress rule.
+3. Teardown order (NICs, port groups, VLAN release) is asserted through recorded steps; a failed engine destroy is compensated by delete-by-receipt only.
+4. The full path (launch, suspend, resume, reset, teardown) passes on the fake vCenter with the simulated engine and leaves nothing behind.
+5. The opt-in run uses identical assertions and touches only the folder, resource pool and network range the owner configured; anything else found is reported, never removed.
+
+---
+
+## T58 — Packaging, deployment and operations
+
+**From:** H-T40. **Plan:** §12.
+**Owns:** `deploy/`, `docs/operations/`, `tests/deploy/`; widened by the orchestrator: `README.md` identity and quick-start sections and the `serve` note in `src/cyberrange/cli.py` (stale since T45: `CYBERRANGE_IDENTITY=test_headers` is retired; describe session sign-in and the bootstrap admin). Also document approver recovery (from T48 review): a platform admin cannot reset or disable a user holding approver permissions; recovery is a replacement user plus a D17 `bootstrap_assignments` entry and a restart
+**Depends:** T45 T49
+
+Acceptance:
+1. Every setting in the code appears in the configuration reference (default, whether it takes a secret reference), checked by a default-gate test; no default contains a real secret.
+2. Starting with a required setting missing or invalid fails at once with a clear message and no partial start.
+3. Where a container runtime is available, and in CI, the image builds, starts with only documented settings, becomes ready, and a browser test signs in against it; these tests are behind a marker.
+4. The container runs as non-root with a read-only root filesystem apart from declared volumes (database files, blob store, engine state).
+5. Backup then restore into a fresh installation reproduces scenarios, definitions, users and library entries, and the audit chain verifies.
+
+---
+
+## T59 — Dashboard read models and API
+
+**From:** H-T33. **Plan:** §12, §13.
+**Owns:** `src/cyberrange/dashboard/`, `tests/dashboard/`, `src/cyberrange/api/routers/dashboard.py`, `tests/api/dashboard/`
+**Depends:** T40 T50 T53 T56
+
+Scope: one summary endpoint and one stream: scenarios (total, by status, recently changed); instances (by state, running, launching, failed, expiring within 24 h, by owner); VPN connections; active users; integration-health roll-up; capacity and quota per tenant; recent activity from the audit trail; orphaned resources from the last reconciliation. Tenant members see their tenant; platform administrators see all and can filter. Figures come from the owning services' query interfaces, never another package's tables. Bounded, briefly cached queries with event invalidation.
+
+Acceptance:
+1. On a seeded multi-tenant fixture each figure equals the count obtained from the owning service.
+2. A tenant user's dashboard contains only that tenant's data; a platform administrator sees all and can filter; no figure counts a tenant the viewer cannot see.
+3. Launching, suspending and tearing down an instance changes the figures on the next read and pushes one stream update.
+4. The VPN list shows user, instance, connected-since and last-seen, and drops a session when revoked or expired.
+5. Active users follows the configured interval and T40 last-seen data; a disabled user never appears.
+6. The summary is answered within a fixed budget of store calls, asserted by counting them, whatever the number of instances.
+7. Recent activity never shows an audit event the viewer may not read.
+
+---
+
+## T60 — Scenario and instance screens
+
+**From:** H-T35.
+**Owns:** `frontend/src/features/scenarios/`, `frontend/src/features/instances/`, `frontend/e2e/scenarios/`, `frontend/e2e/instances/`
+**Depends:** T49 T53
+
+Acceptance:
+1. Browser tests create a scenario, find it by search and by tag, duplicate, archive, restore, export and import it.
+2. The revision history shows versions and a readable diff; approval actions appear only for a user who may approve.
+3. A launch from the scenario page reaches a running instance on the mock provider, and the instance list shows the new state without a reload.
+4. The instance page shows each node's state, the timeline and access details (copy buttons, VPN configuration download); extend, suspend, resume, reset and tear down work, each after confirmation.
+5. A user sees only the scenarios and instances they have rights to and cannot reach others by address.
+6. Expiry is shown as a countdown with a warning state before the configured threshold.
+
+---
+
+## T61 — Designer: launch from the canvas and executions
+
+**From:** H-T41.
+**Owns:** `frontend/src/features/designer/` (launch and executions parts), `frontend/e2e/designer_launch/`
+**Depends:** T53 T54
+
+Acceptance:
+1. Launch is enabled only for an approved revision the user may launch; the dialog collects window, variables and target; while provisioning each node shows its step state from the status stream without reload; no secret is displayed.
+2. An executions list shows past launches, operations and teardowns with status and duration; selecting one shows per-node state, compensation results and operator actions for failed steps.
+3. From the canvas the user can tear down, suspend, resume, extend and reset the instance they launched, each after confirmation, with the result shown on the nodes.
+4. A failed node shows the sanitised error and offers redeploy when the service allows it.
+5. Run state on the canvas is display only: it never changes the topology hash or the saved layout.
+
+---
+
+## T62 — Knowledge center screens
+
+**From:** H-T36.
+**Owns:** `frontend/src/features/knowledge/`, `frontend/e2e/knowledge/`
+**Depends:** T49 T55
+
+Acceptance:
+1. Browser tests publish a scenario, set its audience, find it as another user inside the audience, and fail to find it as a user outside.
+2. "Use this scenario" creates a copy that opens in the designer; "Launch" starts an instance.
+3. The script reader renders Markdown safely (an injected script does not run); the editor previews and saves a new version.
+4. A video plays from an uploaded file with seeking and from an external link; an over-limit upload shows the limit before anything is sent.
+5. The share dialog shows the current audience and rights; a change takes effect at once.
+6. The entry page shows the versions and the origin of the entry.
+
+---
+
+## T63 — Administration screens
+
+**From:** H-T37.
+**Owns:** `frontend/src/features/admin/`, `frontend/e2e/admin/`
+**Depends:** T43 T46 T48 T49 T50 T56
+
+Scope: users, roles and assignments, connections, integration health, node definitions, VPN sessions, audit viewer.
+
+Acceptance:
+1. Browser tests invite a user, assign a role, sign in as that user and see only the permitted menu.
+2. The role editor does not let an actor select a permission they lack and says why; removing the last platform administrator is blocked with the reason.
+3. The connection form never displays a stored secret; test connection shows status and reason; delete lists what still uses the connection.
+4. The health board shows status, last check and reason per integration and updates live; "check now" and maintenance mode work.
+5. The audit viewer filters and exports, and entries the user may not read are absent.
+6. A definition package can be uploaded and its screening result read; a second user approves the version; for the author the approve action is disabled with the reason shown.
+7. A VPN session can be revoked from the list and disappears from it.
+8. Every destructive action is confirmed, and every screen passes the accessibility checks.
+
+**Carried from T51 review:** there is no public way to retire a platform starter template: `registry.deprecate` goes through `_own` (`catalog/registry.py`), which rejects platform-owned records. Add a deprecate path for platform records restricted to a platform administrator, audited, with tests, and expose it on the node-definitions screen. Treat `src/cyberrange/catalog/`, `src/cyberrange/api/routers/templates.py` and the matching `tests/` paths as within Owns for this fix.
+
+---
+
+## T64 — Dashboard screen
+
+**From:** H-T38.
+**Owns:** `frontend/src/features/dashboard/`, `frontend/e2e/dashboard/`
+**Depends:** T49 T59
+
+Acceptance:
+1. On a seeded fixture the tiles show the figures the dashboard API returns, and each tile links to the matching filtered list.
+2. Launching and tearing down an instance updates the tiles without a reload.
+3. VPN connections and active users open lists with the fields T59 specifies.
+4. A tenant user sees only their tenant; the tenant filter appears only for a platform administrator.
+5. The page stays usable with no data and at 10,000 instances; lists are paginated.
+
+---
+
+## T65 — Single sign-on provider (gated on D9)
+
+**From:** H-T39. Starts only when the owner supplies the issuer and approves one token-verification dependency.
+**Owns:** `src/cyberrange/identity_oidc/`, `tests/identity_oidc/`, `src/cyberrange/api/routers/sso.py`, `tests/api/sso/`
+**Depends:** T45
+
+Acceptance:
+1. The full authorisation-code + PKCE flow against a simulated issuer signs a user in and creates or updates the user; state, nonce and PKCE are verified and each tampered case is rejected.
+2. Wrong issuer, wrong audience, bad signature or past expiry is rejected.
+3. Group-to-role mapping assigns roles as configured; a removed group removes the role at the next sign-in.
+4. A disabled user cannot sign in through SSO; the local bootstrap administrator can still sign in when the issuer is unreachable.
+5. No token or client secret appears in logs, audit events or errors.
+6. Tests against a real issuer are opt-in and never run in the default gate.
+
+---
+
+## T66 — Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix
+
+**From:** H-T18 adjustment. The existing evaluation e2e suites and runbooks stay.
+**Owns:** `src/cyberrange/cli.py`, `tests/cli/`, `tests/e2e/targets/`, `frontend/e2e/milestones/`, `docs/acceptance.md`, `docs/runbooks/`
+**Depends:** T51 T55 T57 T59 T60 T61 T62 T63 T64
+
+Acceptance:
+1. One end-to-end test per row passes on the simulated provider and engine: (a) author, validate, approve, launch, suspend, resume, extend and tear down a scenario, with a fault injected during provisioning; (b) register and approve a node definition, use it in a scenario, launch on the simulated engine and destroy; (c) publish a scenario to the knowledge center, share it, use it as another user and launch; (d) create a user, a role, an assignment and a connection, then see a launch refused while the integration is down; (e) the dashboard figures after (a)–(d) match the services.
+2. After every end-to-end test the provider inventory, engine state, allocations and active access grants are empty, and the audit chain verifies.
+3. `docs/acceptance.md` has a row for each of TR-1 to TR-11 naming the tests that prove it and what still needs real infrastructure; a test fails if it names a missing test or omits a target.
+4. CLI commands for scenarios, node definitions, instances, connections and health, each with success and failure exit-code tests.
+5. Runbooks for daily health check, stuck instance, orphan clean-up, credential rotation, and backup and restore; their command snippets run in dry-run mode in a test.
+6. A browser test walks the M2 and M4 demonstrations from sign-in to sign-out.

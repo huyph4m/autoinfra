@@ -139,7 +139,9 @@ def test_a_template_cannot_be_given_variables_it_does_not_declare(
     with pytest.raises(VariableError) as err:
         templates.instantiate("trainee-sandbox", {"dut_mode": "routed"}, tenant=TENANT)
     assert err.value.code == "variable_unknown"
-    assert err.value.details["variables"] == ["dut_mode"]
+    assert err.value.details["unknown_count"] == 1
+    assert "dut_mode" not in str(err.value.details["declared"])
+    assert "dut_mode" not in str(err.value)
 
 
 def test_rejected_values_are_not_echoed(templates: TemplateCatalog) -> None:

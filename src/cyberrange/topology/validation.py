@@ -17,6 +17,7 @@ from typing import Any
 
 from cyberrange.domain import (
     ControlClass,
+    DefinitionLookup,
     DomainValidationError,
     Link,
     LinkType,
@@ -28,13 +29,25 @@ from cyberrange.domain import (
     Topology,
     load_yaml,
 )
-from cyberrange.topology.approvals import ApprovalLookup, ApprovalState
+from cyberrange.topology.approvals import (
+    ApprovalLookup,
+    ApprovalSource,
+    ApprovalState,
+    approvals_for,
+)
+from cyberrange.topology.budget import VALIDATION_BUDGET, check_validation_budget
 from cyberrange.topology.compat import (
     EVIDENCE_PORT_TYPES,
     FORWARDING_LINK_TYPES,
     LINK_PORT_TYPES,
     MIRROR_RECEIVER_ROLES,
     PORT_PLANES,
+)
+from cyberrange.topology.definitions import (
+    DEFINITION_CODES,
+    DefinitionSource,
+    check_node,
+    lookup_for,
 )
 from cyberrange.topology.diagnostics import Diagnostic, Severity, ValidationReport
 from cyberrange.topology.graph import (
@@ -127,6 +140,8 @@ DIAGNOSTIC_CODES: dict[str, tuple[Severity, str]] = {
         Severity.ERROR,
         "vm/container node names neither component nor image, so it cannot be approved",
     ),
+    # node definitions (T44)
+    **{code: (Severity.ERROR, summary) for code, summary in DEFINITION_CODES.items()},
     # documents that do not parse (validate_data only)
     "schema_error": (Severity.ERROR, "document does not match the topology schema"),
 }
@@ -148,8 +163,17 @@ class _Run:
     """One validation pass over one topology."""
 
     def __init__(
-        self, topology: Topology, approvals: ApprovalLookup, min_prefixlen: Mapping[int, int]
+        self,
+        topology: Topology,
+        approvals: ApprovalLookup,
+        min_prefixlen: Mapping[int, int],
+        definitions: DefinitionSource | None = None,
     ) -> None:
+        # An approvals object that is itself a DefinitionLookup (the registry's scoped
+        # lookup is both) resolves pins when no separate lookup is given.
+        if definitions is None and isinstance(approvals, DefinitionLookup):
+            definitions = approvals
+        self.definitions = definitions
         self.topology = topology
         self.approvals = approvals
         self.min_prefixlen = min_prefixlen
@@ -165,6 +189,7 @@ class _Run:
         links: tuple[str, ...] = (),
         ports: tuple[str, ...] = (),
         flow: str | None = None,
+        field: str | None = None,
     ) -> None:
         self.found.append(
             Diagnostic(
@@ -175,6 +200,7 @@ class _Run:
                 links=links,
                 ports=ports,
                 flow=flow,
+                field=field,
             )
         )
 
@@ -187,6 +213,7 @@ class _Run:
         self.check_flows()
         self.check_external()
         self.check_approvals()
+        self.check_definitions()
         return tuple(self.found)
 
     # -------------------------------------------------- typed ports and links
@@ -682,12 +709,28 @@ class _Run:
                         f"node {node.id!r}: the licence for what it runs is {_STATE_TEXT[state]}",
                         nodes=(node.id,),
                     )
-            elif node.type in _COMPUTE_TYPES:
+            elif node.type in _COMPUTE_TYPES and node.definition is None:
                 self.add(
                     "image_unspecified",
                     f"{node.type.value} node {node.id!r} names neither a catalog component "
                     f"nor an image",
                     nodes=(node.id,),
+                )
+
+    def check_definitions(self) -> None:
+        """Nodes that pin a node definition (T44): resolved through the lookup, never
+        substituted; each finding names the node and the field or port."""
+        for node in self.topology.nodes:
+            result = check_node(node, self.topology.tenant, self.definitions)
+            if result is None:
+                continue
+            for issue in result.issues:
+                self.add(
+                    issue.code,
+                    issue.message,
+                    nodes=(node.id,),
+                    ports=(issue.port,) if issue.port else (),
+                    field=issue.field,
                 )
 
 
@@ -747,17 +790,31 @@ def _broad_aggregates(
 
 def validate_topology(
     topology: Topology,
-    approvals: ApprovalLookup,
+    approvals: ApprovalSource,
     *,
     min_prefixlen: Mapping[int, int] | None = None,
+    definitions: DefinitionSource | None = None,
+    validation_budget: int = VALIDATION_BUDGET,
 ) -> ValidationReport:
     """Run every semantic rule and return all diagnostics in a stable order.
 
+    A topology whose parameter patterns would cost more than ``validation_budget`` to
+    evaluate is refused (``validation_budget_exceeded``) before any pattern runs.
+
     ``min_prefixlen`` overrides :data:`DEFAULT_MIN_PREFIXLEN` (never below /2).
+    ``definitions`` resolves node definition pins (a lookup, or a per-tenant factory); a
+    node that pins a definition with none configured is ``definition_unknown`` (fail closed).
     """
+    definitions = lookup_for(definitions, topology.tenant)  # resolve a factory once
+    check_validation_budget(topology, definitions, budget=validation_budget)
     return ValidationReport(
         topology_hash=topology.compute_hash(),
-        diagnostics=_Run(topology, approvals, check_min_prefixlen(min_prefixlen)).run(),
+        diagnostics=_Run(
+            topology,
+            approvals_for(approvals, topology.tenant),
+            check_min_prefixlen(min_prefixlen),
+            definitions,
+        ).run(),
     )
 
 
@@ -765,23 +822,37 @@ class TopologyValidator:
     """A validator bound to an :class:`ApprovalLookup` and prefix settings."""
 
     def __init__(
-        self, approvals: ApprovalLookup, *, min_prefixlen: Mapping[int, int] | None = None
+        self,
+        approvals: ApprovalSource,
+        *,
+        min_prefixlen: Mapping[int, int] | None = None,
+        definitions: DefinitionSource | None = None,
     ) -> None:
+        self._definitions = definitions
         self._approvals = approvals
         self._min_prefixlen = check_min_prefixlen(min_prefixlen)
 
     def validate(self, topology: Topology) -> ValidationReport:
-        return validate_topology(topology, self._approvals, min_prefixlen=self._min_prefixlen)
+        return validate_topology(
+            topology,
+            self._approvals,
+            min_prefixlen=self._min_prefixlen,
+            definitions=self._definitions,
+        )
 
     def validate_data(self, data: Mapping[str, Any] | str) -> ValidationReport:
-        return validate_data(data, self._approvals, min_prefixlen=self._min_prefixlen)
+        return validate_data(
+            data, self._approvals, min_prefixlen=self._min_prefixlen, definitions=self._definitions
+        )
 
 
 def validate_data(
     data: Mapping[str, Any] | str,
-    approvals: ApprovalLookup,
+    approvals: ApprovalSource,
     *,
     min_prefixlen: Mapping[int, int] | None = None,
+    definitions: DefinitionSource | None = None,
+    validation_budget: int = VALIDATION_BUDGET,
 ) -> ValidationReport:
     """Validate an unparsed topology document (mapping, or YAML/JSON text).
 
@@ -793,7 +864,13 @@ def validate_data(
         topology = Topology.parse(load_yaml(data) if isinstance(data, str) else data)
     except DomainValidationError as exc:
         return ValidationReport(diagnostics=_schema_diagnostics(exc))
-    return validate_topology(topology, approvals, min_prefixlen=min_prefixlen)
+    return validate_topology(
+        topology,
+        approvals,
+        min_prefixlen=min_prefixlen,
+        definitions=definitions,
+        validation_budget=validation_budget,
+    )
 
 
 def _schema_diagnostics(exc: DomainValidationError) -> tuple[Diagnostic, ...]:
