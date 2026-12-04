@@ -76,7 +76,7 @@ def test_a_user_without_a_grant_cannot_read_access_details(env: Env) -> None:
     stranger = Who("trainee-2", (Role.TRAINEE,))
     for who in (stranger, EVALUATOR):
         denied = env.api.get(path, who)
-        assert denied.status_code == 403, denied.text
+        assert denied.status_code == 404, denied.text  # not a viewer: no hint it exists
     # a trainer-less shared viewer (named by the owner) can see the instance but not its access
     env.services.instances.set_sharing(
         Caller(id=AUTHOR.id, tenant=AUTHOR.tenant), ctx["instance"]["id"], [stranger.id]

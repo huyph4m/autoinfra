@@ -85,7 +85,8 @@ MAX_NOTE_LENGTH = 500
 _SECRET_REFERENCE = re.compile(r"secret://", re.IGNORECASE)
 _COMMAND_LIKE = re.compile(
     r"`|\$\(|\$\{|&&|\|\||\|\s*(?:sh|bash|zsh|python\d?|perl|nc)\b|;\s*(?:rm|curl|wget|sudo|chmod|bash|sh)\b"
-    r"|\b(?:sudo|curl|wget|chmod|powershell|pwsh|eval|exec)\s+\S"
+    r"|\b(?:sudo|curl|wget|chmod|powershell|pwsh)\s+\S"
+    r"|\b(?:eval|exec)\s*\(|\b(?:eval|exec)\s+(?:-|/|\.|\$|[\"']|(?:ba|z)?sh\b|python\d?\b|perl\b|nc\b)"
     r"|\b(?:rm\s+-[a-z]+|(?:ba|z)?sh\s+-c|python\d?\s+-c)\b|/bin/(?:ba|z)?sh\b",
     re.IGNORECASE,
 )

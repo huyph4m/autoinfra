@@ -51,6 +51,7 @@ from cyberrange.instances import (
     Execution,
     Instance,
     InstanceEvent,
+    InstanceNotFoundError,
     InstanceService,
     InstanceStatus,
     InstanceSummary,
@@ -399,8 +400,13 @@ def _access_view(d: AccessDetails, *, own_targets: set[str] | None = None) -> Ac
     )
 
 
-def _load(g: Gate, raw: str) -> tuple[Instance, Any]:
-    """The instance (tenant-scoped 404) and its reservation record."""
+def _hidden() -> InstanceNotFoundError:
+    """The one answer for a missing instance and for one the caller may not view."""
+    return InstanceNotFoundError("instance not found", details={})
+
+
+def _load_raw(g: Gate, raw: str) -> tuple[Instance, Any]:
+    """The instance (tenant-scoped 404) and its reservation record; not yet view-checked."""
     instance = g.s.instances.record(g.principal.tenant, _iid(raw))
     return instance, g.s.instances.reservation_of(instance)
 
@@ -416,19 +422,21 @@ def _may_view(g: Gate, instance: Instance, reservation: Any) -> bool:
     )
 
 
-def _require_view(g: Gate, raw: str) -> Instance:
-    instance, reservation = _load(g, raw)
+def _load(g: Gate, raw: str) -> tuple[Instance, Any]:
+    """The instance and its reservation for a caller who may view it. Anyone who may not gets
+    exactly the answer a missing instance gets (invariant 16: no hint it exists)."""
+    instance, reservation = _load_raw(g, raw)
     if not _may_view(g, instance, reservation):
-        g.require(
-            Action.RANGE_VIEW,
-            resource_type="instance",
-            resource_id=instance.id,
-            reservation=reservation,
-        )
-    return instance
+        raise _hidden()
+    return instance, reservation
+
+
+def _require_view(g: Gate, raw: str) -> Instance:
+    return _load(g, raw)[0]
 
 
 def _require(g: Gate, raw: str, action: Action) -> tuple[Instance, Any]:
+    """View first (404 when hidden), then the operation right (403 only for a viewer)."""
     instance, reservation = _load(g, raw)
     g.require(action, resource_type="instance", resource_id=instance.id, reservation=reservation)
     return instance, reservation
@@ -660,22 +668,25 @@ def instance_executions(instance_id: str, g: GateDep, query: ListQueryDep) -> Ex
     summary="Grants, jump hosts, addresses and console references (references, never secrets)",
 )
 def instance_access(instance_id: str, g: GateDep) -> AccessView:
-    instance, reservation = _load(g, instance_id)
+    instance, reservation = _load_raw(g, instance_id)
     tenant = g.principal.tenant
-    if g.allowed(
+    viewable = _may_view(g, instance, reservation)
+    if viewable and g.allowed(
         Action.ACCESS_REVOKE,
         resource_type="instance",
         resource_id=instance.id,
         reservation=reservation,
     ):
         return _access_view(g.s.instances.access_details(tenant, instance.id))
+    own = g.s.instances.access_details(tenant, instance.id, identity=g.principal.id)
+    if not viewable and not own.grants:
+        raise _hidden()  # not a viewer and no grant of their own: no hint it exists
     g.require(
         Action.RANGE_CONNECT,
         resource_type="instance",
         resource_id=instance.id,
         reservation=reservation,
     )
-    own = g.s.instances.access_details(tenant, instance.id, identity=g.principal.id)
     if not own.grants:
         raise PolicyDeniedError(
             "you hold no access grant on this instance", code="access_grant_required"

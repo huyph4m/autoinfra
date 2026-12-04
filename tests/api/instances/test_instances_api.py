@@ -211,16 +211,42 @@ def test_other_tenants_and_missing_instances_look_identical(env: Env) -> None:
     assert api.get(f"/instances/{iid}", AUTHOR).status_code == 200  # untouched
 
 
-def test_a_trainee_who_is_not_a_member_is_refused(env: Env) -> None:
+def test_a_user_who_cannot_view_gets_the_answer_a_missing_instance_gets(env: Env) -> None:
     api = env.api
     iid = launched(api, approved_scenario(api))["id"]
-    for method, suffix in (("GET", ""), ("GET", "/status"), ("GET", "/access"), ("POST", "/reset")):
-        denied = api.call(
-            method, f"/instances/{iid}{suffix}", TRAINEE, json={} if method == "POST" else None
-        )
-        assert denied.status_code == 403 and denied.json()["details"]["rule_ids"], suffix
-    assert TRAINER  # a trainer who is not the owner is not a member either
-    assert api.get(f"/instances/{iid}", TRAINER).status_code == 403
+    routes = (
+        ("GET", ""),
+        ("GET", "/status"),
+        ("GET", "/events"),
+        ("GET", "/executions"),
+        ("GET", "/access"),
+        ("POST", "/suspend"),
+        ("POST", "/resume"),
+        ("POST", "/reset"),
+        ("POST", "/nodes/n1/redeploy"),
+        ("POST", "/extend"),
+        ("POST", "/teardown"),
+        ("POST", "/force-cleanup"),
+        ("POST", "/access/grt_000001/revoke"),
+        ("PUT", "/sharing"),
+    )
+    bodies = {
+        "/extend": {"new_end": "2030-01-01T00:00:00+00:00"},
+        "/force-cleanup": {"reason": "stuck", "confirm": "x"},
+        "/sharing": {"users": []},
+    }
+    for who in (TRAINEE, TRAINER):
+        for method, suffix in routes:
+            body = bodies.get(suffix, {}) if method != "GET" else None
+            hidden = api.call(method, f"/instances/{iid}{suffix}", who, json=body)
+            absent = api.call(method, f"/instances/ins_999999{suffix}", who, json=body)
+            assert hidden.status_code == absent.status_code == 404, (who, suffix)
+            problem = {k: v for k, v in hidden.json().items() if k != "instance"}
+            assert problem == {k: v for k, v in absent.json().items() if k != "instance"}, (
+                who,
+                suffix,
+            )
+    assert api.get(f"/instances/{iid}", AUTHOR).status_code == 200
 
 
 def test_launch_is_refused_before_allocation_with_the_reason(env: Env) -> None:

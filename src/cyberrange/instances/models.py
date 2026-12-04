@@ -73,6 +73,9 @@ class Instance(DomainModel):
     range_id: Annotated[str, Field(pattern=r"^rng_[A-Za-z0-9]{1,64}$")] | None = None
     idempotency_key: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     request_hash: ContentHash
+    plan_hash: ContentHash | None = None
+    """Canonical hash of the compiled plan bound at launch; the plan is re-verified against it
+    (and the tenant, reservation and revision) before provisioning."""
     approval_rules: tuple[Name, ...] = ()
     """Rule IDs of the launch decision (``launch.auto_approve.standard_training`` ...)."""
     warnings: tuple[Text, ...] = ()

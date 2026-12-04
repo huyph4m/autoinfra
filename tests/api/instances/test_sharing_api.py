@@ -56,7 +56,7 @@ def test_a_shared_member_can_view_but_not_change_or_read_access(
     sapp: SessionApp, alice: Person, bob: Person, instance: dict[str, Any]
 ) -> None:
     path = f"/instances/{instance['id']}"
-    assert sapp.get(path, bob).status_code == 403  # not shared yet
+    assert sapp.get(path, bob).status_code == 404  # not shared yet: no hint it exists
     assert sapp.get("/instances", bob).json()["total"] == 0
 
     shared = sapp.call("PUT", f"{path}/sharing", alice, json={"users": [bob.id]})
@@ -73,7 +73,7 @@ def test_a_shared_member_can_view_but_not_change_or_read_access(
 
     unshared = sapp.call("PUT", f"{path}/sharing", alice, json={"users": []})
     assert unshared.status_code == 200
-    assert sapp.get(path, bob).status_code == 403
+    assert sapp.get(path, bob).status_code == 404
 
 
 def test_sharing_names_tenant_members_only(

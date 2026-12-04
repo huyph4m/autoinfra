@@ -55,6 +55,7 @@ from cyberrange.domain import (
     IdempotencyConflictError,
     IdFactory,
     IdPrefix,
+    InvariantViolationError,
     NotFoundError,
     PolicyDeniedError,
     Principal,
@@ -144,6 +145,10 @@ class PlanStore(Protocol):
 
     def get(self, reservation_id: str) -> ExecutionPlan | None: ...
 
+    def delete(self, reservation_id: str) -> None:
+        """Forget the plan (idempotent): called once the instance is archived."""
+        ...
+
 
 @runtime_checkable
 class RunGuard(Protocol):
@@ -167,6 +172,9 @@ class InMemoryPlanStore:
 
     def get(self, reservation_id: str) -> ExecutionPlan | None:
         return self._plans.get(reservation_id)
+
+    def delete(self, reservation_id: str) -> None:
+        self._plans.pop(reservation_id, None)
 
 
 @runtime_checkable
@@ -613,6 +621,7 @@ class InstanceService:
                 reservation_id=reservation.id,
                 idempotency_key=key,
                 request_hash=request_hash,
+                plan_hash=result.plan.compute_hash(),
                 approval_rules=tuple(final.rule_ids),
                 warnings=warnings,
             )
@@ -713,6 +722,7 @@ class InstanceService:
             raise InstanceStateError(
                 "the instance has no compiled plan to provision", code="plan_not_found"
             )
+        self._verify_plan(instance, plan, actor)
         result = self._provisioner.provision(
             plan, actor=actor, idempotency_key=derive_key("instance-provision", instance.id)
         )
@@ -734,6 +744,34 @@ class InstanceService:
             details={"state": result.state.value, "workflow_id": result.workflow.id},
         )
         return result
+
+    def _verify_plan(self, instance: Instance, plan: ExecutionPlan, actor: str) -> None:
+        """Refuse, before any side effect and audited, a stored plan that is not the one compiled
+        for this instance: its hash, tenant, reservation and revision must all match."""
+        ok = (
+            instance.plan_hash is not None
+            and plan.compute_hash() == instance.plan_hash
+            and plan.tenant == instance.tenant
+            and plan.reservation_id == instance.reservation_id
+            and plan.source_revision.id == instance.revision_id
+            and plan.source_revision.content_hash == instance.topology_hash
+        )
+        if ok:
+            return
+        self._emit(
+            "instance.provision",
+            actor=actor,
+            tenant=instance.tenant,
+            subject_id=instance.id,
+            correlation_id=self._correlation(instance),
+            outcome=AuditOutcome.DENIED,
+            details={"reason": "plan_corrupt"},
+        )
+        raise InvariantViolationError(
+            "the stored plan does not match the instance it was compiled for",
+            code="plan_corrupt",
+            details={},
+        )
 
     # ================================================================== day-two operations
 
@@ -768,6 +806,12 @@ class InstanceService:
                 details={"state": state.value, "operation": op},
             )
         return record
+
+    def _is_replay(self, record: RangeRecord, key: str | None) -> bool:
+        return (
+            key is not None
+            and self._workflow.find_operation(range_id=record.id, idempotency_key=key) is not None
+        )
 
     def _require_no_open_runs(self, instance: Instance) -> None:
         open_runs = self._runs.open_runs(instance.tenant, instance.reservation_id)
@@ -826,7 +870,8 @@ class InstanceService:
     ) -> OperationResult:
         instance = self._get(tenant, instance_id)
         record = self._live(instance, (RangeState.ACTIVE,), "suspend", idempotency_key)
-        self._require_no_open_runs(instance)
+        if not self._is_replay(record, idempotency_key):
+            self._require_no_open_runs(instance)
         result = self._lifecycle.suspend(record.id, actor=actor, idempotency_key=idempotency_key)
         return self._finished(instance, actor, "suspend", result)
 
@@ -843,7 +888,8 @@ class InstanceService:
     ) -> OperationResult:
         instance = self._get(tenant, instance_id)
         record = self._live(instance, (RangeState.ACTIVE,), "reset", idempotency_key)
-        self._require_no_open_runs(instance)
+        if not self._is_replay(record, idempotency_key):
+            self._require_no_open_runs(instance)
         result = self._lifecycle.reset_operation(
             record.id, actor=actor, idempotency_key=idempotency_key
         )
@@ -867,7 +913,8 @@ class InstanceService:
         record = self._live(
             instance, (RangeState.ACTIVE, RangeState.DEGRADED), "redeploy", idempotency_key
         )
-        self._require_no_open_runs(instance)
+        if not self._is_replay(record, idempotency_key):
+            self._require_no_open_runs(instance)
         result = self._lifecycle.redeploy_node(
             record.id, node, actor=actor, idempotency_key=idempotency_key
         )
@@ -968,6 +1015,8 @@ class InstanceService:
         if archived and fresh.archived_at is None:
             fresh = fresh.evolve(archived_at=self._clock.now(), updated_at=self._clock.now())
             self._store.update(fresh)
+        if archived:
+            self._plans.delete(fresh.reservation_id)
         self._event(
             fresh,
             EventKind.OPERATION,
@@ -1032,6 +1081,7 @@ class InstanceService:
                     self._store.update(
                         fresh.evolve(archived_at=self._clock.now(), updated_at=self._clock.now())
                     )
+                    self._plans.delete(fresh.reservation_id)
                     self._event(fresh, EventKind.EXPIRY, "torn_down", {"state": ARCHIVED})
                     self._emit(
                         "instance.expire",

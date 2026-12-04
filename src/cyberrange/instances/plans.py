@@ -59,6 +59,12 @@ class SqlitePlanStore:
             )
         return plan
 
+    def delete(self, reservation_id: str) -> None:
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM instance_plans WHERE reservation_id = ?", (reservation_id,)
+            )
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
