@@ -1610,7 +1610,7 @@ Acceptance:
 ## T47 — Scenario service
 
 **From:** H-T26. **Plan:** §4.1.
-**Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`
+**Owns:** `src/cyberrange/scenarios/`, `tests/scenarios/`, `src/cyberrange/api/routers/scenarios.py`, `tests/api/scenarios/`; widened by the orchestrator: `src/cyberrange/api/routes/topologies.py` (legacy topology and revision routes resolve a revision to its scenario and apply scenario rights; orphaned lineages visible to administrators only), the validation budget in `src/cyberrange/topology/` so every validating path is guarded, `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE` in `tests/api/core/test_list_conventions.py`, `docs/openapi.json`. Scenario approval needs `topology.approve` only (no author/approver separation in revision 2); two-person control would be a later policy task
 
 **Carried from T44 review:** accepted schema patterns with three overlapping quantifiers still cost about 1.5 s per match on a 256-character value. Add a total validation budget per scenario, or tighten `pattern_is_safe` to two quantifiers or 128 characters, and test that a scenario with many such fields validates within the budget.
 **Depends:** T44 T45
