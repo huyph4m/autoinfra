@@ -35,6 +35,7 @@ from cyberrange.topology.approvals import (
     ApprovalState,
     approvals_for,
 )
+from cyberrange.topology.budget import VALIDATION_BUDGET, check_validation_budget
 from cyberrange.topology.compat import (
     EVIDENCE_PORT_TYPES,
     FORWARDING_LINK_TYPES,
@@ -42,7 +43,12 @@ from cyberrange.topology.compat import (
     MIRROR_RECEIVER_ROLES,
     PORT_PLANES,
 )
-from cyberrange.topology.definitions import DEFINITION_CODES, DefinitionSource, check_node
+from cyberrange.topology.definitions import (
+    DEFINITION_CODES,
+    DefinitionSource,
+    check_node,
+    lookup_for,
+)
 from cyberrange.topology.diagnostics import Diagnostic, Severity, ValidationReport
 from cyberrange.topology.graph import (
     TopologyGraph,
@@ -788,13 +794,19 @@ def validate_topology(
     *,
     min_prefixlen: Mapping[int, int] | None = None,
     definitions: DefinitionSource | None = None,
+    validation_budget: int = VALIDATION_BUDGET,
 ) -> ValidationReport:
     """Run every semantic rule and return all diagnostics in a stable order.
+
+    A topology whose parameter patterns would cost more than ``validation_budget`` to
+    evaluate is refused (``validation_budget_exceeded``) before any pattern runs.
 
     ``min_prefixlen`` overrides :data:`DEFAULT_MIN_PREFIXLEN` (never below /2).
     ``definitions`` resolves node definition pins (a lookup, or a per-tenant factory); a
     node that pins a definition with none configured is ``definition_unknown`` (fail closed).
     """
+    definitions = lookup_for(definitions, topology.tenant)  # resolve a factory once
+    check_validation_budget(topology, definitions, budget=validation_budget)
     return ValidationReport(
         topology_hash=topology.compute_hash(),
         diagnostics=_Run(
@@ -840,6 +852,7 @@ def validate_data(
     *,
     min_prefixlen: Mapping[int, int] | None = None,
     definitions: DefinitionSource | None = None,
+    validation_budget: int = VALIDATION_BUDGET,
 ) -> ValidationReport:
     """Validate an unparsed topology document (mapping, or YAML/JSON text).
 
@@ -852,7 +865,11 @@ def validate_data(
     except DomainValidationError as exc:
         return ValidationReport(diagnostics=_schema_diagnostics(exc))
     return validate_topology(
-        topology, approvals, min_prefixlen=min_prefixlen, definitions=definitions
+        topology,
+        approvals,
+        min_prefixlen=min_prefixlen,
+        definitions=definitions,
+        validation_budget=validation_budget,
     )
 
 

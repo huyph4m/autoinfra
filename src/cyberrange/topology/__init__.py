@@ -25,6 +25,11 @@ from cyberrange.topology.approvals import (
     StaticApprovalLookup,
     approvals_for,
 )
+from cyberrange.topology.budget import (
+    VALIDATION_BUDGET,
+    ValidationBudgetError,
+    check_validation_budget,
+)
 from cyberrange.topology.compat import (
     LINK_PORT_TYPES,
     PORT_PLANES,
@@ -90,6 +95,7 @@ __all__ = [
     "DIAGNOSTIC_CODES",
     "LINK_PORT_TYPES",
     "PORT_PLANES",
+    "VALIDATION_BUDGET",
     "ApprovalLookup",
     "ApprovalSource",
     "ApprovalState",
@@ -111,11 +117,13 @@ __all__ = [
     "TopologyGraph",
     "TopologyRevision",
     "TopologyValidator",
+    "ValidationBudgetError",
     "ValidationReport",
     "approvals_for",
     "check_against_schema",
     "check_min_prefixlen",
     "check_node",
+    "check_validation_budget",
     "compatible_link_types",
     "connection_problems",
     "diff_topologies",

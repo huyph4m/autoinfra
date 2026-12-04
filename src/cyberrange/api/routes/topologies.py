@@ -25,12 +25,14 @@ from cyberrange.api.context import (
 from cyberrange.api.pagination import ListQueryDep, ListSpec, attr_sorts, dict_sorts, paginate
 from cyberrange.api.views import diagnostics_view, revision_view
 from cyberrange.domain import (
+    ConflictError,
     DomainValidationError,
     IdPrefix,
     PolicyDeniedError,
     Topology,
 )
 from cyberrange.policy import Action
+from cyberrange.scenarios import Caller, Right
 
 router = APIRouter(tags=["topologies"])
 
@@ -61,6 +63,26 @@ def _parse(g: Any, document: dict[str, Any]) -> Topology:
                 "errors": exc.details.get("errors", []),
             },
         ) from exc
+
+
+def _scenario_check(g: Gate, kind: str, resource_id: str, topology_id: str, need: Right) -> None:
+    lookups.check_lineage(g, kind, resource_id, topology_id, need)
+
+
+def _revision(g: Gate, raw: str, need: Right) -> Any:
+    return lookups.scenario_revision(g, raw, need)
+
+
+def _refuse_scenario_owned(g: Gate, found: Any) -> None:
+    """Approving or rejecting a scenario's revision here would leave the scenario out of
+    step with its revision, so it goes through the scenario routes only."""
+    owned = g.s.scenarios.topology_access(Caller.of(g.principal), [found.topology_id])
+    if owned[found.topology_id] is not True:
+        raise ConflictError(
+            "this revision belongs to a scenario; approve or reject it through the scenario "
+            "routes (POST /scenarios/{id}/approve or /reject)",
+            code="use_scenario_route",
+        )
 
 
 def _location(body: dict[str, Any]) -> str:
@@ -131,18 +153,23 @@ def list_topologies(g: GateDep, query: ListQueryDep, status: str | None = None) 
                 "updated_at": latest.updated_at.isoformat(),
             }
         )
+    access = g.s.scenarios.topology_access(
+        Caller.of(g.principal), [i["topology_id"] for i in items]
+    )
+    items = [i for i in items if access[i["topology_id"]] is not None]
     if status is not None:
         items = [i for i in items if i["latest_status"] == status]
     page = paginate(items, query, _TOPOLOGIES)
     return m.ItemList(items=list(page.items), **page.meta())
 
 
-def _lineage(g: Gate, raw: str) -> tuple[str, list[Any]]:
+def _lineage(g: Gate, raw: str, need: Right) -> tuple[str, list[Any]]:
     topology_id = entity_id("topology", raw, IdPrefix.TOPOLOGY)
     revisions = list(g.s.revisions.list(topology_id=topology_id))
     if not revisions:
         raise not_found("topology", topology_id)
     g.visible(revisions[0].tenant, "topology", topology_id)
+    _scenario_check(g, "topology", topology_id, topology_id, need)
     return topology_id, revisions
 
 
@@ -154,7 +181,7 @@ def _lineage(g: Gate, raw: str) -> tuple[str, list[Any]]:
 def list_revisions(
     topology_id: str, g: GateDep, query: ListQueryDep, status: str | None = None
 ) -> m.RevisionList:
-    tid, revisions = _lineage(g, topology_id)
+    tid, revisions = _lineage(g, topology_id, Right.VIEW)
     g.require(Action.TOPOLOGY_VIEW, resource_type="topology", resource_id=tid)
     views = [revision_view(r) for r in revisions]
     if status is not None:
@@ -176,10 +203,10 @@ def submit_revision(
     g: GateDep,
     key: IdempotencyKeyDep,
 ):
-    tid, _ = _lineage(g, topology_id)
+    tid, _ = _lineage(g, topology_id, Right.EDIT)
     parent_id = None
     if body.parent_revision_id is not None:
-        parent_id = lookups.revision(g, body.parent_revision_id).id
+        parent_id = _revision(g, body.parent_revision_id, Right.VIEW).id
     g.require(Action.TOPOLOGY_SUBMIT, resource_type="topology", resource_id=tid)
 
     def work() -> m.RevisionView:
@@ -198,7 +225,7 @@ def submit_revision(
 
 @router.get("/revisions/{revision_id}", response_model=m.RevisionView)
 def get_revision(revision_id: str, g: GateDep) -> m.RevisionView:
-    found = lookups.revision(g, revision_id)
+    found = _revision(g, revision_id, Right.VIEW)
     g.require(Action.TOPOLOGY_VIEW, resource_type="revision", resource_id=found.id)
     return revision_view(found, detail=True)
 
@@ -209,7 +236,7 @@ def get_revision(revision_id: str, g: GateDep) -> m.RevisionView:
     summary="Replace the content of a draft revision (approved revisions are immutable)",
 )
 def update_draft(revision_id: str, body: m.TopologyDocumentRequest, g: GateDep) -> m.RevisionView:
-    found = lookups.revision(g, revision_id)
+    found = _revision(g, revision_id, Right.EDIT)
     g.require(Action.TOPOLOGY_EDIT, resource_type="revision", resource_id=found.id)
     topology = _parse(g, body.topology)
     updated = g.s.revisions.update_draft(found.id, topology, actor=g.principal.id)
@@ -222,7 +249,7 @@ def update_draft(revision_id: str, body: m.TopologyDocumentRequest, g: GateDep) 
     summary="Validate a revision again against today's catalog approvals",
 )
 def revision_diagnostics(revision_id: str, g: GateDep) -> m.DiagnosticsView:
-    found = lookups.revision(g, revision_id)
+    found = _revision(g, revision_id, Right.VIEW)
     g.require(Action.TOPOLOGY_VIEW, resource_type="revision", resource_id=found.id)
     return diagnostics_view(g.s.revisions.validate(found.topology))
 
@@ -239,8 +266,9 @@ def approve_revision(
     g: GateDep,
     key: IdempotencyKeyDep,
 ):
-    found = lookups.revision(g, revision_id)
+    found = _revision(g, revision_id, Right.VIEW)
     g.require(Action.TOPOLOGY_APPROVE, resource_type="revision", resource_id=found.id)
+    _refuse_scenario_owned(g, found)
 
     def work() -> m.RevisionView:
         approved = g.s.revisions.approve(found.id, actor=g.principal.id, comment=body.comment)
@@ -257,8 +285,9 @@ def reject_revision(
     g: GateDep,
     key: IdempotencyKeyDep,
 ):
-    found = lookups.revision(g, revision_id)
+    found = _revision(g, revision_id, Right.VIEW)
     g.require(Action.TOPOLOGY_APPROVE, resource_type="revision", resource_id=found.id)
+    _refuse_scenario_owned(g, found)
 
     def work() -> m.RevisionView:
         rejected = g.s.revisions.reject(found.id, actor=g.principal.id, comment=body.comment)
@@ -275,8 +304,8 @@ def reject_revision(
 def diff_revisions(
     revision_id: str, g: GateDep, against: str = Query(description="The older revision ID.")
 ) -> m.DiffView:
-    new = lookups.revision(g, revision_id)
-    old = lookups.revision(g, against)
+    new = _revision(g, revision_id, Right.VIEW)
+    old = _revision(g, against, Right.VIEW)
     g.require(Action.TOPOLOGY_VIEW, resource_type="revision", resource_id=new.id)
     diff = g.s.revisions.diff(old.id, new.id)
     return m.DiffView(

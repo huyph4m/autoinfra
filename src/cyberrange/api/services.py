@@ -153,6 +153,7 @@ from cyberrange.runs import (
     SqliteRunStore,
     TickHook,
 )
+from cyberrange.scenarios import InMemoryScenarioStore, ScenarioService, SqliteScenarioStore
 from cyberrange.testcases import StimulusResolver, TestCaseCatalog, load_default_catalog
 from cyberrange.topology import InMemoryRevisionStore, RevisionService, SqliteRevisionStore
 from cyberrange.workflow import (
@@ -180,6 +181,9 @@ class Services:
     validation, approval and compilation resolve pinned definitions through it (T44)."""
     templates: TemplateCatalog
     revisions: RevisionService
+    scenarios: ScenarioService
+    """Scenarios (T47): named, versioned designs over the revision history; instances of a
+    scenario are not known until the instance service (T53) replaces the stub lookup."""
     inventory: Inventory
     reservations: ReservationService
     allocations: AllocationService
@@ -415,6 +419,17 @@ def _build_services(
         clock=clock,
         ids=ids,
         audit=audit,
+    )
+    scenarios = ScenarioService(
+        store=track(SqliteScenarioStore(root / "scenarios.db"))
+        if sqlite
+        else InMemoryScenarioStore(),
+        revisions=revisions,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        definitions=definitions.lookup,
+        templates=templates,
     )
 
     inventory = _inventory(settings)
@@ -695,6 +710,7 @@ def _build_services(
         definitions=definitions,
         templates=templates,
         revisions=revisions,
+        scenarios=scenarios,
         inventory=inventory,
         reservations=reservations,
         allocations=allocations,

@@ -42,6 +42,8 @@ class Route:
             path = path.replace(key, value)
         if "{definition}" in path:
             path = path.replace("{definition}", _definition_id(w))
+        if "{scenario}" in path:
+            path = path.replace("{scenario}", _scenario_id(w))
         return path
 
 
@@ -91,11 +93,46 @@ def _connection_id(w: World) -> str:
     return w.ids["connection"]
 
 
+def _scenario_id(w: World) -> str:
+    """The ID of a blank tenant-a scenario owned by AUTHOR."""
+    if "scenario" not in w.ids:
+        response = w.api.post("/scenarios", AUTHOR, {"title": "Sweep scenario"})
+        assert response.status_code == 201, response.text
+        w.ids["scenario"] = response.json()["id"]
+    return w.ids["scenario"]
+
+
 def _doc(w: World) -> dict[str, Any]:
     return {"topology": w.document}
 
 
 ROUTES: tuple[Route, ...] = (
+    # scenarios
+    Route("GET", "/scenarios", resource=False),
+    Route("POST", "/scenarios", lambda w: {"title": "Table scenario"}, resource=False),
+    Route("POST", "/scenarios/import", lambda w: {"package": "kind: x\n"}, resource=False),
+    Route("GET", "/scenarios/{scenario}"),
+    Route("PATCH", "/scenarios/{scenario}", lambda w: {"title": "Renamed"}),
+    Route("DELETE", "/scenarios/{scenario}"),
+    Route(
+        "PUT",
+        "/scenarios/{scenario}/draft",
+        lambda w: {"topology": w.document, "expected_version": 1},
+    ),
+    Route("PUT", "/scenarios/{scenario}/layout", lambda w: {"layout": {}}),
+    Route("GET", "/scenarios/{scenario}/diagnostics"),
+    Route("GET", "/scenarios/{scenario}/revisions"),
+    Route("GET", "/scenarios/{scenario}/diff"),
+    Route("GET", "/scenarios/{scenario}/export"),
+    Route("POST", "/scenarios/{scenario}/submit", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/withdraw"),
+    Route("POST", "/scenarios/{scenario}/approve", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/reject", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/duplicate", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/transfer", lambda w: {"new_owner": "someone"}),
+    Route("PUT", "/scenarios/{scenario}/sharing", lambda w: {}),
+    Route("POST", "/scenarios/{scenario}/archive"),
+    Route("POST", "/scenarios/{scenario}/restore"),
     # governance and catalog
     Route("GET", "/policy", resource=False),
     Route("GET", "/audit", resource=False),
