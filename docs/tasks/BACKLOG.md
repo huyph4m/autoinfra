@@ -1399,7 +1399,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T50 | Integration health | H-T31 | M2 | T46 | TR-10 | merged |
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | pending |
 | T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | in_progress |
-| T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | pending |
+| T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | in_progress |
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | pending |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | pending |
