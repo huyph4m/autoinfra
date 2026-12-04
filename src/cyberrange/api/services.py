@@ -98,6 +98,7 @@ from cyberrange.domain import (
     SystemClock,
 )
 from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
+from cyberrange.iac import EngineRules
 from cyberrange.identity import (
     IdentityService,
     InMemorySessionStore,
@@ -402,6 +403,7 @@ def _build_services(
         ids=ids,
         audit=audit,
         permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
+        rules=(EngineRules(),),  # T52: engine rule set (no command-running constructs)
     )
     install_starters(definitions)
     revisions = RevisionService(
