@@ -1396,7 +1396,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | merged |
 | T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | merged |
 | T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | pending |
-| T50 | Integration health | H-T31 | M2 | T46 | TR-10 | in_progress |
+| T50 | Integration health | H-T31 | M2 | T46 | TR-10 | merged |
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | pending |
 | T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | in_progress |
 | T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | pending |
@@ -1731,6 +1731,8 @@ Acceptance:
 
 **From:** H-T27. **Plan:** §4.3, §10.2. Decision D14.
 **Owns:** `src/cyberrange/instances/`, `tests/instances/`, `src/cyberrange/api/routers/instances.py`, `tests/api/instances/`
+
+**Carried from T50 review:** `HealthScheduler.serve` must survive an exception from any step of `tick()` (`prune`, `due`), so the health thread never dies silently, with a test; the maintenance-note screen should refuse `secret://` references and command-like text, and its 422 must not name the internal model (`IntegrationHealth`). Treat `src/cyberrange/integrations/` and `tests/integrations/` as within Owns for these fixes.
 **Depends:** T42 T47 T50
 
 Scope: an instance is one provisioned copy of an approved scenario revision for an owner and a time window (reservation + range), built on the existing reservation, range and workflow services. Launch (revision, variables, window, target connection or site) → compile → provision. Per-node status and step timeline. Access details (VPN grant, jump host, addresses, console references; credentials as references only). Extend, suspend, resume, reset, redeploy one failed node, tear down, operator force-clean-up with explicit confirmation, sharing access through T08. Expiry warnings as events. Lists filtered by state, owner, scenario, "expiring within". Executions history with duration and outcome. Status stream. Pre-flight through T50. Implements T47's `InstanceLookup`.
