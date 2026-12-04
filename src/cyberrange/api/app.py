@@ -31,6 +31,7 @@ from cyberrange.api.schemas import Problem
 from cyberrange.api.services import Services, build_services
 from cyberrange.api.settings import Settings
 from cyberrange.domain import Clock, IdFactory
+from cyberrange.integrations import HealthScheduler, SchedulerThread
 from cyberrange.web import mount_designer
 
 LOG = logging.getLogger("cyberrange.api")
@@ -92,8 +93,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
-        services.close()
+        runner = None
+        if settings.health_scheduler:
+            runner = SchedulerThread(
+                HealthScheduler(services.integration_health),
+                period_seconds=settings.health_period_seconds,
+            )
+            app.state.health_thread = runner
+            runner.start()
+        try:
+            yield
+        finally:
+            if runner is not None:
+                runner.stop()
+            services.close()
 
     app = FastAPI(
         title="Cyber Range Platform API",

@@ -491,16 +491,15 @@ class IntegrationHealthService:
         return self._combine(base, top.status, top.reason, merged_detail(outcomes))
 
     def _probe_connection(self, connection: Connection) -> tuple[ProbeResult, ProbeTarget | None]:
-        """Probe through the connection service's adapter pipeline (deadline, capacity cap,
-        sanitised result). The service has no public probe-without-principal entry point, so
-        this reaches its two private helpers; a public ``probe`` on ``ConnectionService`` would
-        replace them (reported with T50)."""
-        timeout = self.policy.probe_timeout_seconds
-        probe = self.connections._probe(connection, timeout)
+        """Probe through the connection service's system entry points (guards, deadline and
+        probe cap included); the target is fetched only when the probe found the system up."""
+        probe = self.connections.probe_as_system(
+            connection.id, timeout_seconds=self.policy.probe_timeout_seconds
+        )
         target: ProbeTarget | None = None
         if probe.status is not HealthStatus.DOWN:
             try:
-                target = self.connections._target(connection, connection.secret_version)
+                target = self.connections.target_as_system(connection.id)
             except Exception:  # never surface text; the signals check is simply skipped
                 target = None
         return probe, target

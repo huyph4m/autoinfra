@@ -17,7 +17,7 @@ from cyberrange.integrations.models import (
     is_integration_id,
     platform_id,
 )
-from cyberrange.integrations.scheduler import HealthScheduler
+from cyberrange.integrations.scheduler import HealthScheduler, SchedulerThread
 from cyberrange.integrations.service import (
     HealthEventSink,
     InMemoryHealthEvents,
@@ -54,6 +54,7 @@ __all__ = [
     "PlatformCheck",
     "Preflight",
     "PreflightDecision",
+    "SchedulerThread",
     "SignalSource",
     "Signals",
     "SqliteHealthStore",
