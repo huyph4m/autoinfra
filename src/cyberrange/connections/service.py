@@ -13,6 +13,14 @@ Visibility and rights (invariants 13, 15, 16)
       (handed to an adapter as a callable) and the rotation check; it is never stored,
       returned, logged or put in an audit event or error.
 
+Secret reference namespaces (finding 4)
+    A tenant connection may only reference ``secret://tenants/<its tenant>/...``; a platform
+    connection may only reference references outside ``secret://tenants/``. A foreign
+    reference is refused with exactly the error a missing reference gives
+    (``secret_unresolved``), so the service is no oracle for whether another tenant's
+    reference exists, and one tenant's credential can never be sent to an endpoint another
+    tenant chose.
+
 Disabled connections fail closed for **new** launches (:meth:`select_for_launch`,
 :meth:`target_for` with ``new_launch=True``) with a clear reason, while
 :meth:`target_for` with ``new_launch=False`` still serves teardown of existing instances.
@@ -41,6 +49,7 @@ from cyberrange.connections.errors import (
     ConnectionDisabledError,
     ConnectionInUseError,
     ConnectionPermissionError,
+    SecretUnresolvedError,
 )
 from cyberrange.connections.models import (
     Connection,
@@ -49,7 +58,7 @@ from cyberrange.connections.models import (
     CredentialVersion,
 )
 from cyberrange.connections.probe import failure, run_probe
-from cyberrange.connections.secrets import SecretStore
+from cyberrange.connections.secrets import SecretStore, unresolved_reference
 from cyberrange.connections.store import ConnectionStore
 from cyberrange.connections.types import ConnectionTypeRegistry
 from cyberrange.domain import (
@@ -127,6 +136,9 @@ _DENIED_MANAGE = {"permission": CONNECTION_MANAGE, "rule_ids": [f"permission.{CO
 _CONNECTION_ID = re.compile(r"^con_[A-Za-z0-9]{1,64}$")
 
 
+_SENTINEL = SecretRef.parse({"ref": "secret://cyberrange-namespace-check/none"})
+
+
 def _not_found() -> NotFoundError:
     return NotFoundError("connection not found", code="connection_not_found", details={})
 
@@ -201,10 +213,28 @@ class ConnectionService:
             return connection
         raise _not_found()
 
+    def _check_namespace(self, scope: ConnectionScope, tenant: str | None, ref: SecretRef) -> None:
+        """Refuse a reference outside the connection's namespace like a missing one."""
+        text = str(ref)
+        in_tenants = text.startswith("secret://tenants/")
+        if scope is ConnectionScope.TENANT:
+            allowed = text.startswith(f"secret://tenants/{tenant}/")
+        else:
+            allowed = not in_tenants
+        if not allowed:
+            # Same answer as a missing reference from the configured store: ask it about a
+            # reference nobody provisioned and reuse its reason text.
+            try:
+                self.secrets.resolve(_SENTINEL, 1)
+                reason = "variable is not set"
+            except SecretUnresolvedError as exc:
+                reason = str(exc.details.get("reason", "variable is not set"))
+            raise unresolved_reference(ref, 1, reason)
+
     def _managed(self, principal: Principal, connection_id: str, action: str) -> Connection:
-        """A connection the caller may manage (visible first: no hint for others)."""
-        connection = self._visible(principal, connection_id)
+        """A connection the caller may manage (rights, then visibility)."""
         self._require(principal, CONNECTION_MANAGE, action)
+        connection = self._visible(principal, connection_id)
         if connection.scope is ConnectionScope.PLATFORM and not self._is_platform_admin(principal):
             self._emit(principal, f"connection.{action}", connection.id, AuditOutcome.DENIED, None)
             raise ConnectionPermissionError(
@@ -265,8 +295,8 @@ class ConnectionService:
 
     def get(self, principal: Principal, connection_id: str) -> tuple[Connection, bool]:
         """``(connection, may_manage)``; the caller needs use or manage rights."""
-        connection = self._visible(principal, connection_id)
         self._require(principal, CONNECTION_USE, "view")
+        connection = self._visible(principal, connection_id)
         return connection, self._may_manage(principal, connection)
 
     def _may_manage(self, principal: Principal, connection: Connection) -> bool:
@@ -356,7 +386,9 @@ class ConnectionService:
                     code="credential_not_accepted",
                     details={"connection_type": connection_type},
                 )
-            credentials = (CredentialVersion(version=1, ref=SecretRef.parse({"ref": credential})),)
+            first = SecretRef.parse({"ref": credential})
+            self._check_namespace(scope, tenant, first)
+            credentials = (CredentialVersion(version=1, ref=first),)
         elif requirement.requires_credential:
             raise DomainValidationError(
                 "this connection type needs a credential reference",
@@ -365,6 +397,8 @@ class ConnectionService:
             )
         if ca_ref is not None and not requirement.supports_tls:
             raise DomainValidationError("this type has no TLS", code="tls_not_supported")
+        if ca_ref is not None:
+            self._check_namespace(scope, tenant, SecretRef.parse({"ref": ca_ref}))
         now = self.clock.now()
         connection = Connection.parse(
             {
@@ -440,7 +474,9 @@ class ConnectionService:
         if clear_ca_ref:
             changes["ca_ref"] = None
         elif ca_ref is not None:
-            changes["ca_ref"] = SecretRef.parse({"ref": ca_ref})
+            new_ca = SecretRef.parse({"ref": ca_ref})
+            self._check_namespace(current.scope, current.tenant, new_ca)
+            changes["ca_ref"] = new_ca
         if shared_with is not None:
             changes["shared_with"] = self._check_shared(current.scope, shared_with)
         if not changes:
@@ -516,6 +552,8 @@ class ConnectionService:
                 "the connection has no credential; give the new reference",
                 code="credential_required",
             )
+        if new_ref is not None:
+            self._check_namespace(current.scope, current.tenant, ref)
         version = len(current.credentials) + 1
         self.secrets.resolve(ref, version)  # SecretUnresolvedError names the ref, never a value
         credentials = (*current.credentials, CredentialVersion(version=version, ref=ref))
@@ -587,6 +625,12 @@ class ConnectionService:
 
     def _target(self, connection: Connection, version: int) -> ProbeTarget:
         secret = connection.credential_for(version)
+        if secret is None and self.types.get(connection.connection_type).requires_credential:
+            raise ConflictError(
+                "the connection has no such secret version",
+                code="connection_secret_version_unknown",
+                details={"connection_id": connection.id, "secret_version": version},
+            )
         secrets = self.secrets
         credential: Callable[[], str] | None = None
         if secret is not None:
@@ -610,8 +654,8 @@ class ConnectionService:
     def select_for_launch(self, principal: Principal, connection_id: str) -> Connection:
         """The connection to carry in a launch (``connection.reference()``): needs use rights,
         visibility, and an enabled connection."""
-        connection = self._visible(principal, connection_id)
         self._require(principal, CONNECTION_USE, "select")
+        connection = self._visible(principal, connection_id)
         if connection.status is ConnectionStatus.DISABLED:
             self._emit(
                 principal,

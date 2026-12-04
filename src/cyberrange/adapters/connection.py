@@ -77,6 +77,7 @@ class ProbeReason(StrEnum):
     NOT_CONFIGURED = "not_configured"
     DISABLED = "disabled"
     PROBE_ERROR = "probe_error"
+    PROBE_CAPACITY = "probe_capacity"
 
 
 PROBE_REASONS: frozenset[str] = frozenset(r.value for r in ProbeReason)

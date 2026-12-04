@@ -56,6 +56,14 @@ def _unresolved(ref: SecretRef, version: int, tried: list[str], why: str) -> Sec
     )
 
 
+def unresolved_reference(
+    ref: SecretRef, version: int = 1, reason: str = "variable is not set"
+) -> SecretUnresolvedError:
+    """The error a reference nobody provisioned gives (also used for foreign references, so
+    the two cannot be told apart)."""
+    return _unresolved(ref, version, [secret_variable(ref, version)], reason)
+
+
 class EnvSecretStore:
     """Values from environment variables (read at call time)."""
 

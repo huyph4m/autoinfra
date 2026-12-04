@@ -311,3 +311,15 @@ def test_a_context_carries_only_a_reference() -> None:
                 }
             },
         )
+
+
+def test_a_manifest_sealed_before_t46_still_verifies() -> None:
+    """The esxi compute manifest digest computed on the base commit (9f56be1), before the
+    optional ``connection`` field existed, is unchanged while ``connection`` is None."""
+    from cyberrange.providers.esxi.manifests import esxi_compute_manifest
+
+    manifest = esxi_compute_manifest()
+    assert manifest.connection is None
+    pre_t46 = "sha256:027107b64eecf12a8a01d8d48211d0bb6d1c5239315ec0a5fa5fcc41ac89065e"
+    assert manifest.content_hash() == pre_t46
+    assert manifest.evolve(checksum=pre_t46).checksum_ok()

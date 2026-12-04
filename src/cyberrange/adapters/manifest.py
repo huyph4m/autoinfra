@@ -305,7 +305,10 @@ class CapabilityManifest(DomainModel):
 
     def content_hash(self) -> str:
         """Digest of the capability content: what approvals and signatures bind to."""
-        return canonical_hash(self, exclude=("checksum", "approval", "signature"))
+        exclude = ["checksum", "approval", "signature"]
+        if self.connection is None:  # keeps digests sealed before T46 verifying
+            exclude.append("connection")
+        return canonical_hash(self, exclude=tuple(exclude))
 
     def sealed(self) -> CapabilityManifest:
         """A copy whose ``checksum`` is the current content hash."""
