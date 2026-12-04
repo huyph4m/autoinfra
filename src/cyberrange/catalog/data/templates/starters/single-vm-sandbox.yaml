@@ -1,0 +1,42 @@
+# Single-VM sandbox: one virtual machine on an isolated lab segment with no uplink. The
+# smallest demo scenario; built only from the starter definitions switch and vm.
+schema_version: 1
+id: single-vm-sandbox
+version: 1
+display_name: Single-VM sandbox
+category: starter
+icon: sandbox
+description: >-
+  One virtual machine on its own isolated lab segment. Pick the machine image and size; there
+  is no route out of the segment.
+safety_class: standard_training
+variables:
+  vm_image:
+    {type: enum, allowed: [ubuntu-22.04, debian-12, rocky-9], default: ubuntu-22.04,
+     description: Machine template the VM is cloned from}
+  vcpu:
+    {type: integer, min: 1, max: 8, default: 2, unit: vcpus, description: Virtual CPUs}
+  memory_mb:
+    {type: integer, min: 512, max: 16384, default: 2048, unit: mb, description: Memory}
+topology:
+  name: Single-VM sandbox
+  description: One VM on an isolated lab segment.
+  nodes:
+    - id: lan
+      definition: switch
+      role: forwarding
+      config: {hostname: lan-switch}
+      ports: [{id: eth0, type: data}]
+    - id: vm
+      definition: vm
+      role: endpoint
+      range_owned: true
+      config:
+        hostname: sandbox-vm
+        template: "{{vm_image}}"
+        vcpu: "{{vcpu}}"
+        memory_mb: "{{memory_mb}}"
+      ports:
+        - {id: eth0, type: data, address: 10.70.1.10/24}
+  links:
+    - {id: lan-vm, type: l2_segment, endpoints: ["lan:eth0", "vm:eth0"], subnet: 10.70.1.0/24}

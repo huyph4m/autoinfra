@@ -1,0 +1,69 @@
+# Segmented network: a router, a firewall and N workstations on a chain of access switches.
+# The starter switch has three data ports (uplink, one workstation, onward), so the access
+# layer is one switch per workstation, chained; workstation i is 10.80.1.(i + 10).
+schema_version: 1
+id: segmented-network
+version: 1
+display_name: Segmented network
+category: starter
+icon: network
+description: >-
+  A router, a firewall and a workstation segment behind it. The number of workstations is a
+  variable; each gets its own address in the workstation segment.
+safety_class: standard_training
+variables:
+  workstation_count:
+    {type: integer, min: 1, max: 50, default: 3, unit: workstations,
+     description: Number of workstations in the workstation segment}
+  firewall_default_action:
+    {type: enum, allowed: [deny, allow], default: deny,
+     description: Firewall action for traffic no rule matches}
+topology:
+  name: Segmented network
+  description: Router, firewall and a chain of access switches with workstations.
+  nodes:
+    - id: router
+      definition: router
+      role: forwarding
+      config: {hostname: edge-router}
+      ports: [{id: eth0, type: data, address: 10.80.0.1/24}]
+    - id: firewall
+      definition: firewall
+      role: forwarding
+      config: {hostname: seg-firewall, default_action: "{{firewall_default_action}}"}
+      ports:
+        - {id: outside, type: data, address: 10.80.0.2/24}
+        - {id: inside, type: data, address: 10.80.1.1/24}
+    - item:
+        id: "sw-{{i}}"
+        definition: switch
+        role: forwarding
+        config: {hostname: "access-{{i}}"}
+        ports:
+          - {id: eth0, type: data}
+          - {id: eth1, type: data}
+          - {id: eth2, type: data}
+      repeat: {var: i, count: workstation_count}
+    - item:
+        id: "ws-{{i}}"
+        definition: workstation
+        role: endpoint
+        range_owned: true
+        config: {hostname: "ws-{{i}}"}
+        ports: [{id: eth0, type: data, address: "10.80.1.{{ i + 10 }}/24"}]
+      repeat: {var: i, count: workstation_count}
+  links:
+    - {id: transit, type: routed, endpoints: ["router:eth0", "firewall:outside"], subnet: 10.80.0.0/24}
+    - {id: inside-1, type: l2_segment, endpoints: ["firewall:inside", "sw-1:eth0"], subnet: 10.80.1.0/24}
+    - item:
+        id: "chain-{{i}}"
+        type: l2_segment
+        endpoints: ["sw-{{ i - 1 }}:eth2", "sw-{{i}}:eth0"]
+        subnet: 10.80.1.0/24
+      repeat: {var: i, count: workstation_count, start: 2}
+    - item:
+        id: "access-{{i}}"
+        type: l2_segment
+        endpoints: ["sw-{{i}}:eth1", "ws-{{i}}:eth0"]
+        subnet: 10.80.1.0/24
+      repeat: {var: i, count: workstation_count}

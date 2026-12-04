@@ -7,11 +7,20 @@ expanded with a deliberately tiny language:
 
 * ``"{{ name }}"`` - a variable, derived value or loop variable. A string that is exactly
   one placeholder keeps the value's type; embedded placeholders are formatted as text.
-* a list item ``{repeat: {var: i, count: cohort_size}, when: {...}, item: {...}}`` expands
-  ``item`` once per ``i`` in ``1..count`` (``count`` names an integer variable) and only
-  when the ``when`` condition holds (``{var: x, equals: v}`` or ``{var: x, in: [...]}``).
+  An integer may be offset by a literal, ``"{{ i + 1 }}"`` or ``"{{ i - 1 }}"`` (nothing else:
+  chains and address plans need "the next one" and "ten above").
+* a list item ``{repeat: {var: i, count: cohort_size, start: 2}, when: {...}, item: {...}}``
+  expands ``item`` once per ``i`` in ``start..count`` (``start`` defaults to 1; ``count``
+  names an integer variable) and only when the ``when`` condition holds
+  (``{var: x, equals: v}`` or ``{var: x, in: [...]}``).
 
-There is no arithmetic, no code and no file access. Every node names a catalog component;
+A node names either a catalog ``component`` or, for the starter scenarios, a starter node
+``definition`` (T43) by ID: the definition's current pin (ID, version, digest) is written
+into the node, its kind becomes the node type, its health checks are copied and its ports
+and parameters are checked against it; the template supplies the role, the ports used and
+the parameter values and nothing else, so IaC never enters a template (invariant 10).
+
+There is no other arithmetic, no code and no file access. Every node names a catalog component;
 its type, role, plane, control class, image, placement, config schema and health checks
 come from the catalog and cannot be overridden, so a template cannot smuggle in an
 unapproved image or change what a component is. Instantiation yields a
@@ -20,6 +29,7 @@ unapproved image or change what a component is. Instantiation yields a
 
 from __future__ import annotations
 
+import functools
 import importlib.resources as resources
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -43,6 +53,7 @@ from cyberrange.catalog.errors import (
     VariableError,
 )
 from cyberrange.catalog.params import ParamSpec, ParamValue
+from cyberrange.catalog.starters import STARTER_IDS, starter_packages
 from cyberrange.domain import (
     ControlClass,
     CyberRangeError,
@@ -51,21 +62,26 @@ from cyberrange.domain import (
     FrozenMap,
     JsonData,
     Name,
+    NodeDefinition,
     SafetyClass,
     Text,
     Topology,
 )
-from cyberrange.topology import ValidationReport, validate_topology
+from cyberrange.topology import DefinitionSource, ValidationReport, validate_topology
+from cyberrange.topology.definitions import lookup_for
 
 TEMPLATE_SCHEMA_VERSION = 1
 TEMPLATES_DIR = "templates"
+STARTERS_DIR = "starters"
+"""Sub-folder of the templates folder holding the starter scenarios (built on definitions)."""
 MAX_REPEAT = 250
 """Upper bound on any variable used as a repeat count (keeps instantiation bounded)."""
 
-_PLACEHOLDER = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}")
-_WHOLE = re.compile(r"^\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}$")
+_PLACEHOLDER = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*(?:([+-])\s*([0-9]{1,4})\s*)?\}\}")
+_WHOLE = re.compile(r"^\{\{\s*([a-z_][a-z0-9_]*)\s*(?:([+-])\s*([0-9]{1,4})\s*)?\}\}$")
 _BODY_KEYS = frozenset({"name", "description", "nodes", "links", "expected_flows", "egress"})
 _NODE_KEYS = frozenset({"id", "component", "label", "ports", "config", "range_owned", "tags"})
+_DEFINITION_NODE_KEYS = (_NODE_KEYS - {"component"}) | {"definition", "role"}
 _WRAPPER_KEYS = frozenset({"repeat", "when", "item"})
 
 
@@ -76,6 +92,8 @@ class TemplateCategory(StrEnum):
     EDR = "edr"
     DATABASE_FIREWALL = "database_firewall"
     LIVE_FIRE_POC = "live_fire_poc"
+    STARTER = "starter"
+    """Demo starter scenarios built only from the starter node definitions (T51)."""
 
 
 class DerivedSpec(DomainModel):
@@ -97,7 +115,7 @@ def _scan(
 ) -> None:
     """Static check of placeholders, loop wrappers and conditions against declared names."""
     if isinstance(value, str):
-        for name in _PLACEHOLDER.findall(value):
+        for name, _sign, _amount in _PLACEHOLDER.findall(value):
             if name not in names:
                 problems.append(f"{where}: unknown placeholder {name!r}")
         if "{{" in _PLACEHOLDER.sub("", value) or "}}" in _PLACEHOLDER.sub("", value):
@@ -117,10 +135,21 @@ def _scan(
             inner_names = names
             repeat = item.get("repeat")
             if repeat is not None:
-                if not isinstance(repeat, Mapping) or set(repeat) != {"var", "count"}:
-                    problems.append(f"{here}.repeat: needs exactly var and count")
+                if not isinstance(repeat, Mapping) or not {"var", "count"} <= set(repeat) <= {
+                    "var",
+                    "count",
+                    "start",
+                }:
+                    problems.append(f"{here}.repeat: needs var and count, and may add start")
                 else:
                     var, count = repeat["var"], repeat["count"]
+                    start = repeat.get("start", 1)
+                    if (
+                        isinstance(start, bool)
+                        or not isinstance(start, int)
+                        or not 1 <= start <= MAX_REPEAT
+                    ):
+                        problems.append(f"{here}.repeat.start: must be an integer 1..{MAX_REPEAT}")
                     if not isinstance(var, str) or not re.fullmatch(r"[a-z_][a-z0-9_]*", var):
                         problems.append(f"{here}.repeat.var: invalid loop variable name")
                     elif var in names:
@@ -143,6 +172,33 @@ def _scan(
                 elif "in" in when and not isinstance(when["in"], Sequence | tuple):
                     problems.append(f"{here}.when.in: must be a list")
             _scan(item["item"], inner_names, f"{here}.item", problems, counts)
+
+
+def _node_entries(items: Any) -> Iterator[Any]:
+    """The node mappings of a ``nodes`` list, looking through loop wrappers."""
+    if isinstance(items, Sequence) and not isinstance(items, str):
+        for item in items:
+            yield item["item"] if _is_wrapper(item) else item
+
+
+def _check_definition_nodes(items: Any, problems: list[str]) -> None:
+    """Static rules for nodes that name a starter definition: the ID is a literal that is
+    one of the starter definitions, ``component`` is absent and ``role`` is present."""
+    for index, node in enumerate(_node_entries(items)):
+        if not isinstance(node, Mapping):
+            continue
+        where = f"topology.nodes[{index}]"
+        if "definition" not in node:
+            if "role" in node:
+                problems.append(f"{where}: role is only set on a node that names a definition")
+            continue
+        if "component" in node:
+            problems.append(f"{where}: names both a component and a definition")
+        ident = node["definition"]
+        if not isinstance(ident, str) or ident not in STARTER_IDS:
+            problems.append(f"{where}.definition: must be one of the starter definitions")
+        if "role" not in node:
+            problems.append(f"{where}: a node that names a definition must set its role")
 
 
 class Template(DomainModel):
@@ -204,6 +260,7 @@ class Template(DomainModel):
         counts: set[str] = set()
         names = frozenset(self.variables) | frozenset(self.derived)
         _scan(self.topology, names, "topology", problems, counts)
+        _check_definition_nodes(self.topology.get("nodes"), problems)
         for count in sorted(counts):
             spec = self.variables.get(count)
             if spec is None or spec.type != "integer" or (spec.max or 0) > MAX_REPEAT:
@@ -236,6 +293,15 @@ class Template(DomainModel):
             resolved[name] = spec.check(name, given[name]) if name in given else spec.default
         return resolved
 
+    def definition_ids(self) -> list[str]:
+        """The starter definitions this template's nodes use (empty for component templates)."""
+        found = {
+            n["definition"]
+            for n in _node_entries(self.topology.get("nodes"))
+            if isinstance(n, Mapping) and isinstance(n.get("definition"), str)
+        }
+        return sorted(found)
+
     def boundary_cases(self) -> Iterator[dict[str, ParamValue]]:
         """The defaults, then each variable at each of its boundary values (others default)."""
         yield {}
@@ -253,6 +319,7 @@ class Template(DomainModel):
             "description": self.description,
             "control_class": self.control_class.value if self.control_class else None,
             "safety_class": self.safety_class.value,
+            "definitions": self.definition_ids(),
             "variables": {
                 k: v.to_data(exclude_defaults=True) for k, v in sorted(self.variables.items())
             },
@@ -270,13 +337,26 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _resolve(match: re.Match[str], scope: Mapping[str, Any]) -> Any:
+    value = scope[match.group(1)]
+    sign, amount = match.group(2), match.group(3)
+    if sign is None:
+        return value
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TemplateError(
+            f"placeholder {match.group(1)!r} is not an integer, so it cannot be offset",
+            code="template_placeholder_type",
+        )
+    return value + int(amount) if sign == "+" else value - int(amount)
+
+
 def _interpolate(text: str, scope: Mapping[str, Any]) -> Any:
     whole = _WHOLE.match(text)
     if whole:
-        return scope[whole.group(1)]
+        return _resolve(whole, scope)
 
     def sub(match: re.Match[str]) -> str:
-        value = scope[match.group(1)]
+        value = _resolve(match, scope)
         if value is None or isinstance(value, bool):
             raise TemplateError(
                 f"placeholder {match.group(1)!r} cannot be embedded in text",
@@ -312,10 +392,18 @@ def _expand(value: Any, scope: Mapping[str, Any]) -> Any:
             if repeat is None:
                 out.append(_expand(item["item"], scope))
                 continue
-            for index in range(1, scope[repeat["count"]] + 1):
+            for index in range(repeat.get("start", 1), scope[repeat["count"]] + 1):
                 out.append(_expand(item["item"], {**scope, repeat["var"]: index}))
         return out
     return value
+
+
+@functools.cache
+def _starter_definitions() -> Mapping[str, NodeDefinition]:
+    """The starter definition manifests by ID: what a starter template pins. They are the
+    exact manifests ``install_starters`` registers, so the pins resolve to the approved
+    platform definitions (and to nothing if one was deprecated or replaced: fail closed)."""
+    return {p.manifest.id: p.manifest for p in starter_packages()}
 
 
 # ------------------------------------------------------------------- catalog
@@ -326,11 +414,19 @@ class TemplateCatalog:
     defaults, so a template that references a missing component, uses a bad port type or
     yields a structurally invalid topology fails at load, naming the template."""
 
-    def __init__(self, components: ComponentCatalog, templates: Sequence[Template]) -> None:
+    def __init__(
+        self,
+        components: ComponentCatalog,
+        templates: Sequence[Template],
+        *,
+        definitions: DefinitionSource | None = None,
+    ) -> None:
         ids = [t.id for t in templates]
         if len(set(ids)) != len(ids):
             raise CatalogLoadError("duplicate template ids", code="duplicate_template_id")
         self.components = components
+        self.definitions = definitions
+        """Where :meth:`instantiate_validated` resolves node definition pins (per tenant)."""
         self._templates = {t.id: t for t in sorted(templates, key=lambda t: t.id)}
         for template in self._templates.values():
             try:
@@ -347,19 +443,39 @@ class TemplateCatalog:
     # ---------------------------------------------------------------- loading
 
     @classmethod
-    def from_yaml_texts(cls, components: ComponentCatalog, texts: Mapping[str, str]) -> Self:
-        return cls(components, [parse_catalog_file(f, texts[f], Template) for f in sorted(texts)])
+    def from_yaml_texts(
+        cls,
+        components: ComponentCatalog,
+        texts: Mapping[str, str],
+        *,
+        definitions: DefinitionSource | None = None,
+    ) -> Self:
+        return cls(
+            components,
+            [parse_catalog_file(f, texts[f], Template) for f in sorted(texts)],
+            definitions=definitions,
+        )
 
     @classmethod
-    def load_default(cls, components: ComponentCatalog | None = None) -> Self:
+    def load_default(
+        cls,
+        components: ComponentCatalog | None = None,
+        *,
+        starters: bool = False,
+        definitions: DefinitionSource | None = None,
+    ) -> Self:
+        """The shipped evaluation templates; with ``starters`` also the starter scenarios
+        (built on the starter node definitions). ``definitions`` is where pins are checked."""
         components = components if components is not None else ComponentCatalog.load_default()
         folder = resources.files(DATA_PACKAGE).joinpath(TEMPLATES_DIR)
+        folders = [folder] + ([folder.joinpath(STARTERS_DIR)] if starters else [])
         texts = {
             entry.name: entry.read_text(encoding="utf-8")
-            for entry in sorted(folder.iterdir(), key=lambda e: e.name)
+            for one in folders
+            for entry in sorted(one.iterdir(), key=lambda e: e.name)
             if entry.name.endswith(".yaml")
         }
-        return cls.from_yaml_texts(components, texts)
+        return cls.from_yaml_texts(components, texts, definitions=definitions)
 
     # ---------------------------------------------------------------- queries
 
@@ -378,8 +494,8 @@ class TemplateCatalog:
             ) from None
 
     def gallery(self) -> tuple[dict[str, Any], ...]:
-        """Gallery entries for the designer's templates page, sorted by category then name."""
-        ordered = sorted(self._templates.values(), key=lambda t: (t.category.value, t.display_name))
+        """Gallery entries for the designer templates page, sorted by ID."""
+        ordered = sorted(self._templates.values(), key=lambda t: t.id)
         return tuple(t.gallery_entry() for t in ordered)
 
     # ---------------------------------------------------------- instantiation
@@ -439,10 +555,72 @@ class TemplateCatalog:
     ) -> tuple[Topology, ValidationReport]:
         """:meth:`instantiate` then T04 validation against this catalog's approvals."""
         topology = self.instantiate(template_id, variables, tenant=tenant, name=name)
-        return topology, validate_topology(topology, self.components)
+        definitions = self.definitions
+        if definitions is None:
+            return topology, validate_topology(topology, self.components)
+        # Components answer first, the registry only for names they do not know, as seen by
+        # the topology's own tenant; pins resolve through the same tenant-scoped registry.
+        from cyberrange.catalog.registry import ChainedApprovalLookup
+
+        return topology, validate_topology(
+            topology,
+            lambda *, tenant: ChainedApprovalLookup(
+                self.components, lookup_for(definitions, tenant)
+            ),
+            definitions=definitions,
+        )
+
+    def _definition_node(self, template: Template, raw: Mapping[str, Any]) -> dict[str, Any]:
+        node_id = raw.get("id", "?")
+        stray = sorted(set(raw) - _DEFINITION_NODE_KEYS)
+        if stray:
+            raise TemplateError(
+                f"template {template.id!r} node {node_id!r} sets {stray}; these come from the "
+                f"node definition and cannot be overridden",
+                code="template_component_override",
+                details={"template": template.id, "node": node_id, "fields": stray},
+            )
+        definition = _starter_definitions().get(str(raw["definition"]))
+        if definition is None:
+            raise TemplateError(
+                f"template {template.id!r} node {node_id!r} names no starter definition",
+                code="template_definition_unknown",
+                details={"template": template.id, "node": node_id},
+            )
+        if "role" not in raw:
+            raise TemplateError(
+                f"template {template.id!r} node {node_id!r} sets no role",
+                code="template_role_missing",
+                details={"template": template.id, "node": node_id},
+            )
+        declared = {p.id: p.type.value for p in definition.ports}
+        for port in raw.get("ports", []):
+            if declared.get(port.get("id")) != port.get("type", "data"):
+                raise TemplateError(
+                    f"template {template.id!r} node {node_id!r} port {port.get('id')!r} is not a "
+                    f"port of definition {definition.id!r} with that type",
+                    code="template_port_type",
+                    details={"template": template.id, "node": node_id, "ports": sorted(declared)},
+                )
+        node: dict[str, Any] = {
+            "id": raw["id"],
+            "type": definition.kind.value,
+            "role": raw["role"],
+            "definition": definition.pin().to_data(),
+            "label": raw.get("label", definition.display_name),
+            "ports": raw.get("ports", []),
+            "health_checks": [h.to_data(exclude_defaults=True) for h in definition.health_checks],
+            "config": raw.get("config", {}),
+        }
+        for key in ("range_owned", "tags"):
+            if key in raw:
+                node[key] = raw[key]
+        return node
 
     def _node(self, template: Template, raw: Mapping[str, Any]) -> dict[str, Any]:
         node_id = raw.get("id", "?")
+        if "definition" in raw:
+            return self._definition_node(template, raw)
         stray = sorted(set(raw) - _NODE_KEYS)
         if stray:
             raise TemplateError(
