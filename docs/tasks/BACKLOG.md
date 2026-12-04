@@ -1671,7 +1671,7 @@ Acceptance:
 ## T50 — Integration health
 
 **From:** H-T31.
-**Owns:** `src/cyberrange/integrations/`, `tests/integrations/`, `src/cyberrange/api/routers/integrations.py`, `tests/api/integrations/`
+**Owns:** `src/cyberrange/integrations/`, `tests/integrations/`, `src/cyberrange/api/routers/integrations.py`, `tests/api/integrations/`; widened by the orchestrator: `src/cyberrange/connections/secrets.py` (finding 8), a public system probe on `ConnectionService` in `src/cyberrange/connections/service.py`, the scheduler start in the `src/cyberrange/api/app.py` lifespan behind a `Settings` flag in `src/cyberrange/api/settings.py` (off by default; T58 turns it on in deployment), `src/cyberrange/api/services.py` wiring, `src/cyberrange/policy/catalog.py` and `tests/policy/` (`integration.view`, `integration.manage`), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
 
 **Carried from T46 review (finding 8):** the secret reference to store key mapping lets a final segment `v<n>` alias a credential version (`secret://tenants/acme/vc1/v2` at version 1 and `secret://tenants/acme/vc1` at version 2 share a key). It stays inside one namespace. Refuse a final segment matching `v[0-9]+` in `connections/secrets.py`, or use a version separator that cannot occur in a segment, with a test.
 **Depends:** T46
