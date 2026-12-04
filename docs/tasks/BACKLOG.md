@@ -1401,7 +1401,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | merged |
 | T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | merged |
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
-| T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | pending |
+| T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | in_progress |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | in_progress |
 | T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | pending |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
@@ -1770,7 +1770,7 @@ Acceptance:
 ## T55 — Knowledge center service
 
 **From:** H-T32. Decisions D12, D15.
-**Owns:** `src/cyberrange/knowledge/`, `tests/knowledge/`, `src/cyberrange/api/routers/knowledge.py`, `tests/api/knowledge/`
+**Owns:** `src/cyberrange/knowledge/`, `tests/knowledge/`, `src/cyberrange/api/routers/knowledge.py`, `tests/api/knowledge/`; widened by the orchestrator: `src/cyberrange/api/services.py` wiring (including the scenario service's library hook), `src/cyberrange/api/settings.py` (asset store path and limits), `src/cyberrange/policy/catalog.py` and `tests/policy/` (knowledge permissions), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
 **Depends:** T47 T48
 
 Scope: a library entry is a published, immutable snapshot of an approved scenario revision with reader metadata (title, summary, category, tags, products, difficulty, estimated resources and duration, author, version, change note). Audiences and rights per D15. "Use" copies into the user's own scenario with origin recorded. Entry versions; unpublish. Demo assets: Markdown demo script with version history; demo video as external link or upload (D12, default limit 500 MB); attachments. Asset store by content hash with size limit, content-sniffed type allow-list, checksum on write and read, range requests for video, per-tenant quota. Scripts rendered without active content; links limited to an allow-list of schemes. Search over title, tags, summary and script text.
