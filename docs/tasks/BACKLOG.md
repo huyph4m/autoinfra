@@ -1730,7 +1730,7 @@ Acceptance:
 ## T53 — Instance service
 
 **From:** H-T27. **Plan:** §4.3, §10.2. Decision D14.
-**Owns:** `src/cyberrange/instances/`, `tests/instances/`, `src/cyberrange/api/routers/instances.py`, `tests/api/instances/`
+**Owns:** `src/cyberrange/instances/`, `tests/instances/`, `src/cyberrange/api/routers/instances.py`, `tests/api/instances/`; widened by the orchestrator: `src/cyberrange/integrations/` and `tests/integrations/` (carried T50 fixes), the expiry-sweeper start in the `src/cyberrange/api/app.py` lifespan behind a `Settings` flag in `src/cyberrange/api/settings.py` (off by default; T58 turns it on), `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
 
 **Carried from T50 review:** `HealthScheduler.serve` must survive an exception from any step of `tick()` (`prune`, `due`), so the health thread never dies silently, with a test; the maintenance-note screen should refuse `secret://` references and command-like text, and its 422 must not name the internal model (`IntegrationHealth`). Treat `src/cyberrange/integrations/` and `tests/integrations/` as within Owns for these fixes.
 **Depends:** T42 T47 T50
