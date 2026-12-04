@@ -195,3 +195,17 @@ def test_a_private_template_scenario_is_invisible_to_others(
     hidden = sapp.get(f"/scenarios/{body['id']}", bob)
     assert hidden.status_code == missing.status_code == 404
     assert hidden.json()["code"] == missing.json()["code"]
+
+
+def test_no_route_echoes_a_planted_variable_name(sapp: SessionApp, alice: Person) -> None:
+    planted = {"password-" + MARKER: "x"}
+    responses = [
+        sapp.post("/scenarios", alice, {"template_id": "inline-dut", "variables": planted}),
+        sapp.post("/catalog/templates/inline-dut/instantiate", alice, {"variables": planted}),
+        sapp.post("/templates/inline-dut/preview", alice, {"variables": planted}),
+        sapp.post("/templates/inline-dut/scenarios", alice, {"variables": planted}),
+    ]
+    for response in responses:
+        assert response.status_code == 422, response.text
+        assert response.json()["code"] == "variable_unknown"
+        assert MARKER not in response.text and "password-" not in response.text

@@ -282,10 +282,17 @@ class Template(DomainModel):
         given = dict(given or {})
         unknown = sorted(set(given) - set(self.variables))
         if unknown:
+            # The names are caller input and may hold a secret: counted, never echoed.
+            declared = sorted(self.variables)
             raise VariableError(
-                f"template {self.id!r} does not declare variable(s) {unknown}",
+                f"template {self.id!r} does not declare {len(unknown)} of the variable(s) given; "
+                f"it declares {declared}",
                 code="variable_unknown",
-                details={"template": self.id, "variables": unknown},
+                details={
+                    "template": self.id,
+                    "unknown_count": len(unknown),
+                    "declared": declared,
+                },
             )
         resolved: dict[str, ParamValue] = {}
         for name in sorted(self.variables):

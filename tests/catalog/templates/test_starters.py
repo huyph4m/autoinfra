@@ -546,3 +546,24 @@ def test_unknown_template_is_not_found(catalog: TemplateCatalog) -> None:
 def test_a_starter_expansion_error_is_a_template_error(catalog: TemplateCatalog) -> None:
     with pytest.raises(TemplateError):
         catalog.instantiate("single-vm-sandbox", {"vcpu": "many"}, tenant=TENANT)
+
+
+def test_a_deprecated_starter_definition_fails_validation_and_nothing_is_substituted(
+    components: ComponentCatalog,
+) -> None:
+    from cyberrange.domain import DefinitionStatus
+
+    registry = _registry()
+    # Platform definitions are read-only through callers; deprecate through the internal
+    # transition, as an operator tool would.
+    record = registry._store.find(None, "switch", "1.0.0")
+    assert record is not None
+    registry._advance(record, DefinitionStatus.DEPRECATED, "ops", None)
+    catalog = TemplateCatalog.load_default(components, starters=True, definitions=registry.lookup)
+    _, report = catalog.instantiate_validated("single-vm-sandbox", {}, tenant=TENANT)
+    bad = [d for d in report.errors if d.code == "definition_deprecated"]
+    assert bad and all("switch" in d.message for d in bad)
+    assert {d.code for d in report.errors} == {"definition_deprecated"}  # vm is untouched
+    # the other starters still validate; the deprecated one is never swapped for another
+    _, other = catalog.instantiate_validated("web-app-waf-proxy", {}, tenant=TENANT)
+    assert not other.errors

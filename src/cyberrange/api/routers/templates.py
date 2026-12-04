@@ -16,8 +16,6 @@ echoing the value.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request
@@ -28,7 +26,7 @@ from cyberrange.api.context import GateDep, IdempotencyKeyDep, not_found, run_id
 from cyberrange.api.pagination import ListQueryDep, ListSpec, dict_sorts, paginate
 from cyberrange.api.routers.scenarios import ScenarioView, SharingRequest, _detail_view
 from cyberrange.api.views import diagnostics_view
-from cyberrange.catalog import TemplateNotFoundError, VariableError
+from cyberrange.catalog import TemplateNotFoundError
 from cyberrange.policy import Action
 from cyberrange.scenarios import Caller
 
@@ -80,24 +78,6 @@ class TemplateScenarioView(ScenarioView):
     template_version: int = Field(description="The template version the scenario was made from.")
 
 
-@contextmanager
-def _no_echo(template_id: str, supplied: dict[str, Any]) -> Iterator[None]:
-    """Variable errors that name caller-supplied variable names are re-raised without them
-    (a name is caller input, and the caller may have put a secret in it): the error then
-    carries the count and the names the template does declare."""
-    try:
-        yield
-    except VariableError as exc:
-        if exc.code != "variable_unknown":
-            raise
-        raise VariableError(
-            f"template {template_id!r} does not declare {len(exc.details.get('variables', ()))} "
-            f"of the {len(supplied)} variable(s) given",
-            code="variable_unknown",
-            details={"template": template_id},
-        ) from None
-
-
 def _location(body: dict[str, Any]) -> str:
     return f"/api/v1/scenarios/{body['id']}"
 
@@ -138,10 +118,9 @@ def preview_template(template_id: str, body: PreviewRequest, g: GateDep) -> Prev
         template = g.s.templates.template(template_id)
     except TemplateNotFoundError:
         raise not_found("template", template_id) from None
-    with _no_echo(template_id, body.variables):
-        topology, report = g.s.templates.instantiate_validated(
-            template_id, body.variables, tenant=g.principal.tenant, name=body.name
-        )
+    topology, report = g.s.templates.instantiate_validated(
+        template_id, body.variables, tenant=g.principal.tenant, name=body.name
+    )
     return PreviewView(
         template_id=template.id,
         template_version=template.version,
@@ -174,17 +153,16 @@ def create_scenario_from_template(
 
     def work() -> TemplateScenarioView:
         caller = Caller.of(g.principal)
-        with _no_echo(template_id, body.variables):
-            created = g.s.scenarios.create_from_template(
-                caller,
-                template_id=template_id,
-                variables=body.variables,
-                title=body.title,
-                summary=body.summary,
-                tags=tuple(body.tags),
-                project=body.project,
-                sharing=body.sharing.model() if body.sharing else None,
-            )
+        created = g.s.scenarios.create_from_template(
+            caller,
+            template_id=template_id,
+            variables=body.variables,
+            title=body.title,
+            summary=body.summary,
+            tags=tuple(body.tags),
+            project=body.project,
+            sharing=body.sharing.model() if body.sharing else None,
+        )
         view = _detail_view(g.s.scenarios.get(caller, created.id))
         recorded = view.topology.get("variables", {}).get("template_version", template.version)
         return TemplateScenarioView(
