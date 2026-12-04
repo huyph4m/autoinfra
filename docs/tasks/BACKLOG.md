@@ -1398,7 +1398,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | pending |
 | T50 | Integration health | H-T31 | M2 | T46 | TR-10 | merged |
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | pending |
-| T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | in_progress |
+| T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | merged |
 | T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | in_progress |
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | pending |
@@ -1810,6 +1810,8 @@ Acceptance:
 
 **From:** H-T19–T22 adjustments under D7(c).
 **Owns:** `src/cyberrange/providers/esxi/`, `tests/providers/esxi/`, `docs/providers/esxi.md`, `docs/runbooks/vcenter.md`
+
+**Carried from T52 review:** (1) `OpenTofuEngine._prepare` must always write the instance's recorded state, never keep a `terraform.tfstate` already in the workdir (today only T43's suffix allow-list prevents a shipped state file overriding it); (2) an Ansible destroy with no destroy playbook must fail closed instead of reporting `SUCCEEDED` with resources listed as removed; (3) require the binary SHA pins for live runs, or record why not; (4) fsync the state directory after the atomic rename. Treat `src/cyberrange/iac/` and `tests/iac/` as within Owns for these fixes, with a test each.
 **Depends:** T52 T53
 
 Scope: OpenTofu (vSphere provider) definitions create and destroy VMs and port groups; `providers/esxi` becomes the operations adapter: power on/off, suspend, snapshot, revert, console reference, tagging, inventory discovery and template mapping (also resolving definition image references), read-back of machines carrying a reservation tag. It no longer clones in the IaC path; it deletes only a machine recorded in that reservation's receipts, as compensation when the engine's destroy fails. Network verification of the engine's plan before apply and of the inventory after apply: each range network is its own distributed port group with a VLAN from the T05 pool; management, lab-data, access and evidence networks distinct; no uplink or route without an approved egress rule; teardown detaches NICs, removes port groups, releases VLANs. The starter switch and VM definitions carry the vSphere implementation. The provisioning path runs on the in-repo fake vCenter with the simulated engine in the default gate, and on the lab vCenter with the live engine in the opt-in run, with identical assertions.
