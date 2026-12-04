@@ -105,6 +105,11 @@ from cyberrange.identity import (
     SqliteSessionStore,
     SqliteUserStore,
 )
+from cyberrange.integrations import (
+    IntegrationHealthService,
+    build_integration_health,
+    platform_checks,
+)
 from cyberrange.inventory import (
     AllocationService,
     InMemoryInventoryStore,
@@ -217,6 +222,8 @@ class Services:
     connections: ConnectionService
     """Saved connections to external systems (task T46); rights through the permission
     catalog with the role source as the custom-role resolver; probing through the mock."""
+    integration_health: IntegrationHealthService
+    """Health of integrations (task T50); checks run when a scheduler ticks or on demand."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -684,6 +691,17 @@ def _build_services(
         resolver=role_source if isinstance(role_source, RoleResolver) else None,
     )
     closers.append(connections.store.close)
+    integration_health = build_integration_health(
+        connections=connections,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        data_dir=root if sqlite else None,
+        checks=platform_checks(
+            connections=connections, workflow_store=workflow_store, artifacts=artifacts
+        ),
+    )
+    closers.append(integration_health.store.close)
 
     return Services(
         settings=settings,
@@ -726,5 +744,6 @@ def _build_services(
         identity=identity,
         role_source=role_source,
         connections=connections,
+        integration_health=integration_health,
         _closers=closers,
     )

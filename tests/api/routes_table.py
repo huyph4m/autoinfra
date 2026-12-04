@@ -36,6 +36,8 @@ class Route:
         path = self.path
         for key, value in ids.items():
             path = path.replace(key, value)
+        if "{integration}" in path:
+            path = path.replace("{integration}", _connection_id(w))
         if "{connection}" in path:
             path = path.replace("{connection}", _connection_id(w))
         for key, value in _RBAC_IDS.items():  # objects that never exist: 404s, never data
@@ -221,6 +223,13 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", "/connections/{connection}/rotate"),
     Route("POST", "/connections/{connection}/select"),
     Route("GET", "/connections/{connection}/usage"),
+    # integration health (T50): view (or manage) to read; check now and maintenance need manage.
+    # An integration of a connection is addressed by the connection's ID.
+    Route("GET", "/integrations", resource=False, filtered_list=True),
+    Route("GET", "/integrations/{integration}"),
+    Route("GET", "/integrations/{integration}/history"),
+    Route("POST", "/integrations/{integration}/check"),
+    Route("PUT", "/integrations/{integration}/maintenance", lambda w: {"enabled": False}),
     # roles and assignments (T48): role.view reads, role.manage changes custom roles,
     # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
     # the same 404. The caller's own /auth/me/effective-permissions is a session route.

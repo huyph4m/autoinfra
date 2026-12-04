@@ -39,6 +39,8 @@ def test_every_action_maps_to_exactly_one_permission() -> None:
         "role.assign",
         "connection.use",
         "connection.manage",
+        "integration.view",
+        "integration.manage",
     }
     assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
@@ -119,14 +121,16 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
     assert {
         Role.TEMPLATE_OWNER: {DEFINITION_MANAGE, "connection.use"},
         Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
-        Role.TRAINER: {"connection.use"},
-        Role.RANGE_OPERATOR: {"connection.use"},
+        Role.TRAINER: {"connection.use", "integration.view"},
+        Role.RANGE_OPERATOR: {"connection.use", "integration.view"},
         Role.TENANT_ADMIN: {
             "user.manage",
             "role.view",
             "role.assign",
             "connection.use",
             "connection.manage",
+            "integration.view",
+            "integration.manage",
         },
     } == RANGE_ROLE_PERMISSIONS
     assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE, "connection.use"}

@@ -88,6 +88,10 @@ CONNECTION_USE = "connection.use"
 """Select a saved connection for a launch; reads only its name and type (T46)."""
 CONNECTION_MANAGE = "connection.manage"
 """Create, change, test, rotate, disable and delete saved connections (T46)."""
+INTEGRATION_VIEW = "integration.view"
+"""Read the health of the integrations the caller's tenant may see (T50)."""
+INTEGRATION_MANAGE = "integration.manage"
+"""Check an integration now and put it in or out of maintenance mode (T50)."""
 
 
 def _service_spec(
@@ -190,6 +194,16 @@ _SPECS: tuple[PermissionSpec, ...] = (
         CONNECTION_MANAGE,
         "Create, change, test, rotate, disable and delete saved connections.",
     ),
+    _service_spec(
+        "integration",
+        INTEGRATION_VIEW,
+        "Read the health of integrations (status, last check, latency, history).",
+    ),
+    _service_spec(
+        "integration",
+        INTEGRATION_MANAGE,
+        "Check an integration now and set or clear its maintenance mode.",
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -246,6 +260,7 @@ _VIEWER = _perms(Action.CATALOG_VIEW, Action.TOPOLOGY_VIEW, Action.TESTCASE_VIEW
 
 _DEFINITION_MANAGE = frozenset({DEFINITION_MANAGE})
 _CONNECTION_USE = frozenset({CONNECTION_USE})
+_INTEGRATION_VIEW = frozenset({INTEGRATION_VIEW})
 
 PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyType(
     {
@@ -279,12 +294,20 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
         Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
         # The roles that launch ranges select connections for a launch (T46).
-        Role.TRAINER: _CONNECTION_USE,
-        Role.RANGE_OPERATOR: _CONNECTION_USE,
+        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW,
+        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW,
         # A tenant administrator administers its own tenant's users, role assignments and
         # connections.
         Role.TENANT_ADMIN: frozenset(
-            {USER_MANAGE, ROLE_VIEW, ROLE_ASSIGN, CONNECTION_USE, CONNECTION_MANAGE}
+            {
+                USER_MANAGE,
+                ROLE_VIEW,
+                ROLE_ASSIGN,
+                CONNECTION_USE,
+                CONNECTION_MANAGE,
+                INTEGRATION_VIEW,
+                INTEGRATION_MANAGE,
+            }
         ),
     }
 )
