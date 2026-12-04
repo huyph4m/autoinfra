@@ -41,6 +41,8 @@ def test_every_action_maps_to_exactly_one_permission() -> None:
         "connection.manage",
         "integration.view",
         "integration.manage",
+        "vpn.session.view",
+        "vpn.session.revoke",
     }
     assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
@@ -121,8 +123,8 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
     assert {
         Role.TEMPLATE_OWNER: {DEFINITION_MANAGE, "connection.use"},
         Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
-        Role.TRAINER: {"connection.use", "integration.view"},
-        Role.RANGE_OPERATOR: {"connection.use", "integration.view"},
+        Role.TRAINER: {"connection.use", "integration.view", "vpn.session.view"},
+        Role.RANGE_OPERATOR: {"connection.use", "integration.view", "vpn.session.view"},
         Role.TENANT_ADMIN: {
             "user.manage",
             "role.view",
@@ -131,6 +133,8 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "connection.manage",
             "integration.view",
             "integration.manage",
+            "vpn.session.view",
+            "vpn.session.revoke",
         },
     } == RANGE_ROLE_PERMISSIONS
     assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE, "connection.use"}

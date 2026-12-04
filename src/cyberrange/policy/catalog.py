@@ -92,6 +92,10 @@ INTEGRATION_VIEW = "integration.view"
 """Read the health of the integrations the caller's tenant may see (T50)."""
 INTEGRATION_MANAGE = "integration.manage"
 """Check an integration now and put it in or out of maintenance mode (T50)."""
+VPN_SESSION_VIEW = "vpn.session.view"
+"""List the VPN sessions of the caller's tenant's instances (T56)."""
+VPN_SESSION_REVOKE = "vpn.session.revoke"
+"""Revoke a single VPN session of the caller's tenant (T56)."""
 
 
 def _service_spec(
@@ -204,6 +208,16 @@ _SPECS: tuple[PermissionSpec, ...] = (
         INTEGRATION_MANAGE,
         "Check an integration now and set or clear its maintenance mode.",
     ),
+    _service_spec(
+        "vpn",
+        VPN_SESSION_VIEW,
+        "List VPN sessions (user, instance, connected since, last seen) of the tenant.",
+    ),
+    _service_spec(
+        "vpn",
+        VPN_SESSION_REVOKE,
+        "Revoke a single VPN session of the tenant.",
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -261,6 +275,7 @@ _VIEWER = _perms(Action.CATALOG_VIEW, Action.TOPOLOGY_VIEW, Action.TESTCASE_VIEW
 _DEFINITION_MANAGE = frozenset({DEFINITION_MANAGE})
 _CONNECTION_USE = frozenset({CONNECTION_USE})
 _INTEGRATION_VIEW = frozenset({INTEGRATION_VIEW})
+_VPN_VIEW = frozenset({VPN_SESSION_VIEW})
 
 PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyType(
     {
@@ -294,8 +309,8 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
         Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
         # The roles that launch ranges select connections for a launch (T46).
-        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW,
-        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW,
+        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW,
+        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW,
         # A tenant administrator administers its own tenant's users, role assignments and
         # connections.
         Role.TENANT_ADMIN: frozenset(
@@ -307,6 +322,8 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
                 CONNECTION_MANAGE,
                 INTEGRATION_VIEW,
                 INTEGRATION_MANAGE,
+                VPN_SESSION_VIEW,
+                VPN_SESSION_REVOKE,
             }
         ),
     }

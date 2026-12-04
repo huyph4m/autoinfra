@@ -6,6 +6,7 @@ from cyberrange.domain import (
     ConflictError,
     CyberRangeError,
     InvariantViolationError,
+    NotFoundError,
     PolicyDeniedError,
 )
 
@@ -72,3 +73,24 @@ class AccessInvariantError(InvariantViolationError):
     """A key provider or backend broke the access contract (e.g. shared key references)."""
 
     default_code = "access_invariant_violation"
+
+
+class VpnSessionNotFound(NotFoundError):
+    """No such VPN session for the caller's tenant (the same answer for a session that does
+    not exist and one of another tenant)."""
+
+    default_code = "vpn_session_not_found"
+
+
+class VpnPermissionError(PolicyDeniedError):
+    """The caller lacks ``vpn.session.view`` or ``vpn.session.revoke``. Shaped like a policy
+    refusal (``policy_denied`` with ``details.rule_ids`` naming the permission)."""
+
+    default_code = "policy_denied"
+
+
+class SessionRevocationFailed(CredentialRevocationFailed):
+    """The gateway could not be told to drop the peer, so the session was not revoked;
+    nothing was changed and the call can be repeated."""
+
+    default_code = "vpn_session_revocation_failed"
