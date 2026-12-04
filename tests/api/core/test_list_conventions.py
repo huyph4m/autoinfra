@@ -155,6 +155,8 @@ OWN_SUITE = {
     "/rbac/roles",
     "/rbac/roles/{role_id}/versions",
     "/rbac/assignments",  # tests/api/rbac (run through check_contract there)
+    "/instances",  # tests/api/instances (T53: filters, pagination, tenancy, per-role views)
+    "/instances/{instance_id}/executions",
     "/scenarios",
     "/scenarios/{scenario_id}/revisions",  # tests/api/scenarios (check_contract there)
 }

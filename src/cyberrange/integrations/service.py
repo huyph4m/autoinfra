@@ -24,6 +24,7 @@ Damping (:meth:`HealthPolicy`)
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ from cyberrange.domain import (
     AuditSink,
     Clock,
     ConflictError,
+    DomainValidationError,
     HealthStatus,
     IdFactory,
     IdPrefix,
@@ -51,6 +53,8 @@ from cyberrange.domain import (
     PlatformRole,
     PolicyDeniedError,
     Principal,
+    find_forbidden_content,
+    looks_like_secret_value,
 )
 from cyberrange.integrations.checks import (
     SignalSource,
@@ -76,6 +80,40 @@ from cyberrange.integrations.store import HealthStore
 from cyberrange.policy.catalog import INTEGRATION_MANAGE, INTEGRATION_VIEW
 
 SYSTEM_ACTOR = "system.health"
+MAX_NOTE_LENGTH = 500
+
+_SECRET_REFERENCE = re.compile(r"secret://", re.IGNORECASE)
+_COMMAND_LIKE = re.compile(
+    r"`|\$\(|\$\{|&&|\|\||\|\s*(?:sh|bash|zsh|python\d?|perl|nc)\b|;\s*(?:rm|curl|wget|sudo|chmod|bash|sh)\b"
+    r"|\b(?:sudo|curl|wget|chmod|powershell|pwsh|eval|exec)\s+\S"
+    r"|\b(?:rm\s+-[a-z]+|(?:ba|z)?sh\s+-c|python\d?\s+-c)\b|/bin/(?:ba|z)?sh\b",
+    re.IGNORECASE,
+)
+
+
+def screen_maintenance_note(note: str | None) -> str | None:
+    """The maintenance note if it is plain text; otherwise a 422 that names no internal model
+    and never echoes the text. A note is read by every member of the tenant, so it must not
+    carry a ``secret://`` reference, credential-shaped text or something that reads as a
+    command (the platform never runs notes; this keeps them from looking like instructions)."""
+    if note is None:
+        return None
+    if (
+        len(note) > MAX_NOTE_LENGTH
+        or any((ord(c) < 32 and c not in "\t") or ord(c) == 127 for c in note)
+        or _SECRET_REFERENCE.search(note)
+        or looks_like_secret_value(note)
+        or find_forbidden_content({"note": note})
+        or _COMMAND_LIKE.search(note)
+    ):
+        raise DomainValidationError(
+            "the maintenance note must be plain text without secret references, credentials "
+            "or command-like content",
+            code="maintenance_note_invalid",
+        )
+    return note
+
+
 _COUNTER_CAP = 10_000
 MAX_HISTORY = 500
 
@@ -402,6 +440,7 @@ class IntegrationHealthService:
         """Put an integration in or out of maintenance mode (audited). In maintenance the
         pre-flight refuses launches; checks keep running."""
         subject = self._managed(principal, integration_id, "maintenance")
+        reason = screen_maintenance_note(reason)
         with self._lock:
             current = self._health(subject)
             changed = current.maintenance != enabled
