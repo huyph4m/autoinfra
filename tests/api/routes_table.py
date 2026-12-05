@@ -45,6 +45,8 @@ class Route:
             path = path.replace("{connection}", _connection_id(w))
         for key, value in _RBAC_IDS.items():  # objects that never exist: 404s, never data
             path = path.replace(key, value)
+        if "{vpn_session}" in path:
+            path = path.replace("{vpn_session}", w.ids["grant"])
         if "{definition}" in path:
             path = path.replace("{definition}", _definition_id(w))
         if "{scenario}" in path:
@@ -333,6 +335,10 @@ ROUTES: tuple[Route, ...] = (
         view_gated=True,
     ),
     Route("PUT", "/instances/{instance}/sharing", lambda w: {"users": []}, view_gated=True),
+    # VPN sessions (T56): vpn.session.view reads, vpn.session.revoke revokes
+    Route("GET", "/vpn/sessions", resource=False, filtered_list=True),
+    Route("GET", "/vpn/sessions/{vpn_session}"),
+    Route("POST", "/vpn/sessions/{vpn_session}/revoke", lambda w: {"reason": "sweep"}),
     # roles and assignments (T48): role.view reads, role.manage changes custom roles,
     # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
     # the same 404. The caller's own /auth/me/effective-permissions is a session route.

@@ -34,6 +34,7 @@ Time and IDs are injected (``clock``, ``ids``): production uses ``SystemClock`` 
 
 from __future__ import annotations
 
+import os
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -46,9 +47,11 @@ from cyberrange.access import (
     InMemoryAccessStore,
     ReservationAccessRevoker,
     SqliteAccessStore,
+    VpnSessionService,
 )
 from cyberrange.access.keys import KeyProvider
 from cyberrange.access.testing import FakeKeyProvider
+from cyberrange.access_gateway import GatewayClient, SessionBridge, build_vpn_gateway
 from cyberrange.adapters import (
     AdapterRegistry,
     CapabilityManifest,
@@ -85,7 +88,11 @@ from cyberrange.catalog import (
     install_starters,
 )
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
-from cyberrange.connections import ConnectionService, build_connection_service
+from cyberrange.connections import (
+    CatalogConnectionPermissions,
+    ConnectionService,
+    build_connection_service,
+)
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
@@ -246,6 +253,11 @@ class Services:
     """Instances of scenarios (task T53): launch, day-two operations, status and expiry."""
     instance_sweeper: ExpirySweeper
     """One expiry pass per ``tick``; a deployment runs ``serve`` on a thread."""
+    vpn_gateway: GatewayClient
+    """The WireGuard gateway the session list reads and revocation acts on: the in-memory
+    simulated gateway unless the owner opted in to a live one (T56, decision D16)."""
+    vpn_sessions: VpnSessionService
+    """VPN sessions across a tenant's instances: tenant-scoped, revocable singly (T56)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -800,6 +812,22 @@ def _build_services(
     )
     late_instances.bind(instances)
     connections.usage.register(instances.connection_usages)  # type: ignore[attr-defined]
+    vpn_gateway = build_vpn_gateway(
+        clock=clock,
+        environ=os.environ if environ is None else environ,
+        target_for=connections.target_as_system,
+    )
+    vpn_sessions = VpnSessionService(
+        store=access_store,
+        access=access,
+        gateway=SessionBridge(vpn_gateway),
+        permissions=CatalogConnectionPermissions(
+            role_source if isinstance(role_source, RoleResolver) else None
+        ),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
 
     return Services(
         settings=settings,
@@ -846,5 +874,7 @@ def _build_services(
         integration_health=integration_health,
         instances=instances,
         instance_sweeper=ExpirySweeper(instances),
+        vpn_gateway=vpn_gateway,
+        vpn_sessions=vpn_sessions,
         _closers=closers,
     )
