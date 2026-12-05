@@ -97,7 +97,7 @@ class NetworkPolicy:
     egress_settings: EgressSettings = field(default_factory=EgressSettings)
     approved_egress: Callable[[str], Sequence[EgressRule]] = lambda _reservation: ()
     allocated_vlan: Callable[[str, str], int | None] = lambda _reservation, _network: None
-    tenant: str = "-"
+    tenant: str = "unscoped"
 
     def in_pool(self, vlan: object) -> bool:
         return (
