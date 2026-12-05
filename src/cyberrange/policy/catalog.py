@@ -92,6 +92,14 @@ INTEGRATION_VIEW = "integration.view"
 """Read the health of the integrations the caller's tenant may see (T50)."""
 INTEGRATION_MANAGE = "integration.manage"
 """Check an integration now and put it in or out of maintenance mode (T50)."""
+KNOWLEDGE_VIEW = "knowledge.view"
+"""Browse, search and read the knowledge center entries the caller's audience reaches (T55)."""
+KNOWLEDGE_PUBLISH = "knowledge.publish"
+"""Publish an approved scenario revision as a library entry and add versions, demo scripts,
+videos and attachments to entries the caller may edit (T55)."""
+KNOWLEDGE_MANAGE = "knowledge.manage"
+"""Curate the library: publish to the platform audience, and unpublish, re-share and change any
+entry of the caller's own tenant (T55)."""
 
 
 def _service_spec(
@@ -204,6 +212,23 @@ _SPECS: tuple[PermissionSpec, ...] = (
         INTEGRATION_MANAGE,
         "Check an integration now and set or clear its maintenance mode.",
     ),
+    _service_spec(
+        "knowledge",
+        KNOWLEDGE_VIEW,
+        "Browse, search and read knowledge center entries the caller's audience reaches.",
+    ),
+    _service_spec(
+        "knowledge",
+        KNOWLEDGE_PUBLISH,
+        "Publish an approved scenario revision as a library entry; add versions, scripts, "
+        "videos and attachments to entries the caller may edit.",
+    ),
+    _service_spec(
+        "knowledge",
+        KNOWLEDGE_MANAGE,
+        "Curate the library: publish to the platform audience; unpublish, re-share and "
+        "change any entry of the caller's tenant.",
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -261,18 +286,24 @@ _VIEWER = _perms(Action.CATALOG_VIEW, Action.TOPOLOGY_VIEW, Action.TESTCASE_VIEW
 _DEFINITION_MANAGE = frozenset({DEFINITION_MANAGE})
 _CONNECTION_USE = frozenset({CONNECTION_USE})
 _INTEGRATION_VIEW = frozenset({INTEGRATION_VIEW})
+_KNOWLEDGE_VIEW = frozenset({KNOWLEDGE_VIEW})
+_KNOWLEDGE_PUBLISH = frozenset({KNOWLEDGE_VIEW, KNOWLEDGE_PUBLISH})
+_KNOWLEDGE_CURATE = frozenset({KNOWLEDGE_VIEW, KNOWLEDGE_PUBLISH, KNOWLEDGE_MANAGE})
 
 PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyType(
     {
         # Read-only access to definitions.
-        PlatformRole.VIEWER: _VIEWER,
+        PlatformRole.VIEWER: _VIEWER | _KNOWLEDGE_VIEW,
         # Authors topologies and test cases; submitting is not approving.
         PlatformRole.SCENARIO_AUTHOR: _VIEWER
         | _perms(Action.TOPOLOGY_EDIT, Action.TOPOLOGY_SUBMIT, Action.TESTCASE_AUTHOR)
         | _DEFINITION_MANAGE
-        | _CONNECTION_USE,
-        # Curates test-case and catalog knowledge.
-        PlatformRole.KNOWLEDGE_CURATOR: _VIEWER | _perms(Action.TESTCASE_AUTHOR),
+        | _CONNECTION_USE
+        | _KNOWLEDGE_PUBLISH,
+        # Curates test-case and catalog knowledge, and the library (T55).
+        PlatformRole.KNOWLEDGE_CURATOR: _VIEWER
+        | _perms(Action.TESTCASE_AUTHOR)
+        | _KNOWLEDGE_CURATE,
         # Administers the platform: everything except approver-grade permissions and the
         # actions that reach into a range (those stay with range roles and membership) -
         # plus approval of node definitions, the one approver-grade permission an
@@ -291,11 +322,12 @@ topology and POC approvals stay with the range approver roles."""
 
 RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
     {
-        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE,
+        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE | _KNOWLEDGE_PUBLISH,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
-        # The roles that launch ranges select connections for a launch (T46).
-        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW,
-        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW,
+        # The roles that launch ranges select connections for a launch (T46) and read the
+        # library (T55).
+        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW | _KNOWLEDGE_VIEW,
+        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW | _KNOWLEDGE_VIEW,
         # A tenant administrator administers its own tenant's users, role assignments and
         # connections.
         Role.TENANT_ADMIN: frozenset(
@@ -307,6 +339,9 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
                 CONNECTION_MANAGE,
                 INTEGRATION_VIEW,
                 INTEGRATION_MANAGE,
+                KNOWLEDGE_VIEW,
+                KNOWLEDGE_PUBLISH,
+                KNOWLEDGE_MANAGE,
             }
         ),
     }

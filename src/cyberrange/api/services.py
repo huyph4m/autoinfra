@@ -92,6 +92,7 @@ from cyberrange.domain import (
     DomainValidationError,
     IdFactory,
     IdPrefix,
+    NotFoundError,
     QuotaRequest,
     RandomIdFactory,
     Role,
@@ -132,6 +133,14 @@ from cyberrange.inventory import (
     SqliteInventoryStore,
     StaticQuotaLimits,
     sample_inventory,
+)
+from cyberrange.knowledge import (
+    FilesystemBlobStore,
+    InMemoryKnowledgeStore,
+    KnowledgeService,
+    KnowledgeStore,
+    Limits,
+    SqliteKnowledgeStore,
 )
 from cyberrange.poc import (
     BakeOffService,
@@ -246,6 +255,9 @@ class Services:
     """Instances of scenarios (task T53): launch, day-two operations, status and expiry."""
     instance_sweeper: ExpirySweeper
     """One expiry pass per ``tick``; a deployment runs ``serve`` on a thread."""
+    knowledge: KnowledgeService
+    """The knowledge center (task T55): published scenarios with demo scripts, videos and
+    attachments; also the scenario service's library hook."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -270,6 +282,23 @@ class _LateInstances:
         if self._service is None:
             return ()
         return self._service.unarchived(scenario_id, tenant=tenant)
+
+
+class _LateLibrary:
+    """The scenario service is built before the knowledge service (which needs it): this is
+    the ``LibraryLookup`` it holds until :meth:`bind`. Unbound, there is no library (fail
+    closed: every entry is unknown)."""
+
+    def __init__(self) -> None:
+        self._service: KnowledgeService | None = None
+
+    def bind(self, service: KnowledgeService) -> None:
+        self._service = service
+
+    def snapshot(self, entry_id: str, *, tenant: str, user: str) -> Any:
+        if self._service is None:
+            raise NotFoundError("library entry not found", details={})
+        return self._service.snapshot(entry_id, tenant=tenant, user=user)
 
 
 class _ControllerRuns:
@@ -483,6 +512,7 @@ def _build_services(
         audit=audit,
     )
     late_instances = _LateInstances()
+    late_library = _LateLibrary()
     scenarios = ScenarioService(
         store=track(SqliteScenarioStore(root / "scenarios.db"))
         if sqlite
@@ -494,6 +524,7 @@ def _build_services(
         definitions=definitions.lookup,
         templates=templates,
         instances=late_instances,
+        library=late_library,
     )
 
     inventory = _inventory(settings)
@@ -799,6 +830,24 @@ def _build_services(
         runs=_ControllerRuns(controller),
     )
     late_instances.bind(instances)
+    knowledge_store: KnowledgeStore = (
+        track(SqliteKnowledgeStore(root / "knowledge.db")) if sqlite else InMemoryKnowledgeStore()
+    )
+    knowledge = KnowledgeService(
+        store=knowledge_store,
+        blobs=FilesystemBlobStore(settings.knowledge_dir or root / "knowledge"),
+        scenarios=scenarios,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
+        limits=Limits(
+            max_video_bytes=settings.knowledge_max_video_bytes,
+            max_attachment_bytes=settings.knowledge_max_attachment_bytes,
+            tenant_quota_bytes=settings.knowledge_tenant_quota_bytes,
+        ),
+    )
+    late_library.bind(knowledge)
     connections.usage.register(instances.connection_usages)  # type: ignore[attr-defined]
 
     return Services(
@@ -846,5 +895,6 @@ def _build_services(
         integration_health=integration_health,
         instances=instances,
         instance_sweeper=ExpirySweeper(instances),
+        knowledge=knowledge,
         _closers=closers,
     )
