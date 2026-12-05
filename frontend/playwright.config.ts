@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { defineConfig } from '@playwright/test'
 
@@ -10,6 +11,19 @@ const executablePath =
 
 const pythonBin =
   process.env.PYTHON || (fs.existsSync(LOCAL_VENV_PYTHON) ? LOCAL_VENV_PYTHON : 'python')
+
+function worktreePortPair(): [number, number] {
+  const cwd = process.cwd()
+  if (!cwd.includes('worktrees')) return [8765, 8766]
+  const digest = crypto.createHash('sha256').update(cwd).digest()
+  const slot = digest.readUInt16BE(0) % 400
+  const base = 9000 + slot * 2
+  return [base, base + 1]
+}
+
+const [defaultLegacyPort, defaultSessionPort] = worktreePortPair()
+const legacyPort = Number(process.env.E2E_LEGACY_PORT || defaultLegacyPort)
+const sessionPort = Number(process.env.E2E_PORT || defaultSessionPort)
 
 export default defineConfig({
   testDir: 'e2e',
@@ -29,7 +43,7 @@ export default defineConfig({
       testMatch: ['**/*.spec.ts'],
       testIgnore: ['designer.spec.ts', 'screenshots.spec.ts'],
       use: {
-        baseURL: 'http://127.0.0.1:8766',
+        baseURL: `http://127.0.0.1:${sessionPort}`,
       },
     },
     {
@@ -37,21 +51,21 @@ export default defineConfig({
       testDir: 'e2e',
       testMatch: ['designer.spec.ts', 'screenshots.spec.ts'],
       use: {
-        baseURL: 'http://127.0.0.1:8765',
+        baseURL: `http://127.0.0.1:${legacyPort}`,
       },
     },
   ],
   webServer: [
     {
-      command: `${pythonBin} e2e/serve.py --mode test-headers --port 8765`,
-      url: 'http://127.0.0.1:8765/designer/',
+      command: `${pythonBin} e2e/serve.py --mode test-headers --port ${legacyPort}`,
+      url: `http://127.0.0.1:${legacyPort}/designer/`,
       reuseExistingServer: false,
       timeout: 60_000,
       env: { PYTHONPATH: '../src' },
     },
     {
-      command: `${pythonBin} e2e/serve.py --mode session --port 8766`,
-      url: 'http://127.0.0.1:8766/api/v1/health',
+      command: `${pythonBin} e2e/serve.py --mode session --port ${sessionPort}`,
+      url: `http://127.0.0.1:${sessionPort}/api/v1/health`,
       reuseExistingServer: false,
       timeout: 60_000,
       env: { PYTHONPATH: '../src' },
