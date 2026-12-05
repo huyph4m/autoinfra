@@ -1403,7 +1403,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | in_progress |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | merged |
-| T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | pending |
+| T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | in_progress |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | pending |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | pending |
@@ -1809,7 +1809,7 @@ Acceptance:
 ## T57 — vCenter under IaC: operations adapter, network verification, provisioning path
 
 **From:** H-T19–T22 adjustments under D7(c).
-**Owns:** `src/cyberrange/providers/esxi/`, `tests/providers/esxi/`, `docs/providers/esxi.md`, `docs/runbooks/vcenter.md`
+**Owns:** `src/cyberrange/providers/esxi/`, `tests/providers/esxi/`, `docs/providers/esxi.md`, `docs/runbooks/vcenter.md`; widened by the orchestrator: the starter switch and VM definition packages under `src/cyberrange/catalog/` (vSphere implementation only), `tests/e2e/` for the provisioning path, `src/cyberrange/api/services.py` wiring, plus the carried-fix paths below
 
 **Carried from T52 review:** (1) `OpenTofuEngine._prepare` must always write the instance's recorded state, never keep a `terraform.tfstate` already in the workdir (today only T43's suffix allow-list prevents a shipped state file overriding it); (2) an Ansible destroy with no destroy playbook must fail closed instead of reporting `SUCCEEDED` with resources listed as removed; (3) require the binary SHA pins for live runs, or record why not; (4) fsync the state directory after the atomic rename. Treat `src/cyberrange/iac/` and `tests/iac/` as within Owns for these fixes, with a test each.
 **Depends:** T52 T53
