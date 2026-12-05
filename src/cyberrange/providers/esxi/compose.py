@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from cyberrange.adapters import ConnectionRef
 from cyberrange.domain import AuditSink, Clock, EgressRule, IdFactory
 from cyberrange.iac import (
     InMemoryLogSink,
@@ -70,6 +71,9 @@ class VcenterIac:
     """The owner's existing network a machine is cloned onto before the platform binds its
     data NICs; never a range network and never an uplink."""
     template_aliases: Mapping[str, str] | None = None
+    connection: ConnectionRef | None = None
+    """The site's saved ``vcenter`` connection, for the live engine (credential reference
+    only; the runner resolves it per run). The fake engine needs none."""
 
 
 def compose_vcenter_iac(
@@ -104,7 +108,12 @@ def compose_vcenter_iac(
         live_gate=wiring.live_gate,
         workdir_root=wiring.workdir_root,
     )
-    realiser = IacRealiser(runner=runner, bindings=PlanBindings(plan_of), targets=targets)
+    realiser = IacRealiser(
+        runner=runner,
+        bindings=PlanBindings(plan_of),
+        targets=targets,
+        default_connection=wiring.connection,
+    )
     for adapter in site_adapters:
         if isinstance(adapter, EsxiComputeAdapter):
             adapter.bind_iac(
@@ -118,4 +127,44 @@ def compose_vcenter_iac(
     return realiser
 
 
-__all__ = ["EngineFactory", "VcenterIac", "compose_vcenter_iac", "fake_vcenter_engines"]
+def live_vcenter_iac(
+    environ: Mapping[str, str],
+    *,
+    connection: ConnectionRef,
+    holding_network: str,
+    template_aliases: Mapping[str, str] | None = None,
+) -> VcenterIac:
+    """The opt-in live composition: OpenTofu (and whatever else the owner configured) behind
+    ``CYBERRANGE_LIVE_IAC=1``, SHA-pinned binaries, the connection gate and an isolated state
+    directory (``LiveSettings``), each engine behind the plan-time network gate. Raises
+    ``LiveEngineDisabledError`` unless the owner supplied all of it. Nothing runs here."""
+    from cyberrange.iac import FilesystemStateStore
+    from cyberrange.iac.live import LiveSettings, build_live_engines
+
+    settings = LiveSettings.from_environment(environ)
+
+    def engines(client: VSphereClient, policy: NetworkPolicy, ids: IdFactory) -> Mapping[str, Any]:
+        return {
+            name: PlanVerifiedEngine(engine, policy=policy, inventory=client.inventory)
+            for name, engine in build_live_engines(settings).items()
+        }
+
+    return VcenterIac(
+        engines=engines,
+        implementation="opentofu",
+        states=FilesystemStateStore(settings.state_dir),
+        live_gate=settings.gate,
+        workdir_root=settings.workdir_root,
+        holding_network=holding_network,
+        template_aliases=template_aliases,
+        connection=connection,
+    )
+
+
+__all__ = [
+    "EngineFactory",
+    "VcenterIac",
+    "compose_vcenter_iac",
+    "fake_vcenter_engines",
+    "live_vcenter_iac",
+]

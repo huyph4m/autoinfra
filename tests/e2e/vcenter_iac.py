@@ -15,6 +15,7 @@ are reported and never touched.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -29,6 +30,9 @@ from cyberrange.providers.esxi.verify import NetworkPolicy
 TENANT = "tenant-a"
 ACTOR = "iac-path"
 IMAGE = {"name": "app-server", "version": "2.1"}
+ALLOWED_KINDS = frozenset(
+    {"folder", "resource_pool", "vm", "portgroup", "port_binding", "snapshot", "mirror_session"}
+)
 
 
 def topology_document(implementation: str, template: str) -> dict[str, Any]:
@@ -134,6 +138,11 @@ def run_iac_path(
             vlan_in(pg.attributes.get("vlan"), rng) for rng in config.distributed_switch.range_vlans
         )
         assert [b.name for b in _rows(s, rid, "port_binding")] == ["box:eth0"]
+        # nothing outside the owner's configured area: only these kinds, only for this
+        # reservation (the folder and pool are the ones the adapter scaffolded under the
+        # configured range folder and pool; the VLAN was checked against the range above)
+        owned_kinds = {r.kind for r in s.provider.inventory(rid, owned_only=True)}
+        assert owned_kinds <= ALLOWED_KINDS, owned_kinds - ALLOWED_KINDS
         findings = verify_inventory(
             reservation=rid,
             inventory=client.inventory(),
@@ -195,3 +204,51 @@ def _clean_up(s: Services, out: PathReport) -> tuple[str, ...]:
     if s.allocations.list(reservation_id=out.reservation_id):
         problems.append("allocations still held")
     return tuple(problems)
+
+
+# ------------------------------------------------------------------------------ the opt-in gate
+
+OPT_IN = "CYBERRANGE_LIVE_VCENTER_IAC"
+CONNECTION_VAR = "CYBERRANGE_LIVE_VCENTER_CONNECTION"
+CONNECTION_VERSION_VAR = "CYBERRANGE_LIVE_VCENTER_CONNECTION_VERSION"
+HOLDING_VAR = "CYBERRANGE_LIVE_HOLDING_NETWORK"
+TEMPLATE_VAR = "CYBERRANGE_LIVE_IAC_TEMPLATE"
+
+
+@dataclass(frozen=True)
+class IacGate:
+    ok: bool
+    reason: str
+    site: str | None = None
+
+
+def live_iac_gate(environ: Mapping[str, str]) -> IacGate:
+    """Whether the live IaC run may happen, and if not, the first thing missing. Every
+    condition of the live vCenter smoke gate holds (its own opt-in, exactly one site, the
+    inventory, the credential variables, pyVmomi), plus this run's opt-in, the IaC runner's
+    live configuration (``CYBERRANGE_LIVE_IAC``, SHA-pinned binaries, the connection gate), the
+    saved vCenter connection the gate allows, the owner's holding network and template. Nothing
+    here contacts a vCenter or starts a binary."""
+    from cyberrange.iac import LiveEngineDisabledError
+    from cyberrange.iac.live import LiveSettings
+
+    from .live_smoke import live_vcenter_gate
+
+    if environ.get(OPT_IN) != "1":
+        return IacGate(False, f"live vCenter IaC run not opted in (set {OPT_IN}=1)")
+    base = live_vcenter_gate(environ)
+    if not base.ok:
+        return IacGate(False, base.reason, base.site)
+    try:
+        settings = LiveSettings.from_environment(environ)
+    except LiveEngineDisabledError as exc:
+        return IacGate(False, f"live IaC engines not configured: {exc.message}", base.site)
+    connection = environ.get(CONNECTION_VAR, "")
+    if connection not in settings.allowed_connections:
+        return IacGate(
+            False, f"{CONNECTION_VAR} must name a connection the live IaC gate allows", base.site
+        )
+    for variable in (HOLDING_VAR, TEMPLATE_VAR):
+        if not environ.get(variable):
+            return IacGate(False, f"{variable} is not set", base.site)
+    return IacGate(True, "opted in", base.site)
