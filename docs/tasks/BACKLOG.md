@@ -1809,7 +1809,7 @@ Acceptance:
 ## T57 — vCenter under IaC: operations adapter, network verification, provisioning path
 
 **From:** H-T19–T22 adjustments under D7(c).
-**Owns:** `src/cyberrange/providers/esxi/`, `tests/providers/esxi/`, `docs/providers/esxi.md`, `docs/runbooks/vcenter.md`; widened by the orchestrator: the starter switch and VM definition packages under `src/cyberrange/catalog/` (vSphere implementation only), `tests/e2e/` for the provisioning path, `src/cyberrange/api/services.py` wiring, plus the carried-fix paths below
+**Owns:** `src/cyberrange/providers/esxi/`, `tests/providers/esxi/`, `docs/providers/esxi.md`, `docs/runbooks/vcenter.md`; widened by the orchestrator: the starter switch and VM definition packages under `src/cyberrange/catalog/` (vSphere implementation only), `tests/e2e/` for the provisioning path, `src/cyberrange/api/services.py` wiring, plus the carried-fix paths below; and (review round 1) `docs/runbooks/iac.md` and `docs/runbooks/README.md`
 
 **Carried from T52 review:** (1) `OpenTofuEngine._prepare` must always write the instance's recorded state, never keep a `terraform.tfstate` already in the workdir (today only T43's suffix allow-list prevents a shipped state file overriding it); (2) an Ansible destroy with no destroy playbook must fail closed instead of reporting `SUCCEEDED` with resources listed as removed; (3) require the binary SHA pins for live runs, or record why not; (4) fsync the state directory after the atomic rename. Treat `src/cyberrange/iac/` and `tests/iac/` as within Owns for these fixes, with a test each.
 **Depends:** T52 T53
@@ -1978,3 +1978,6 @@ Acceptance:
 4. CLI commands for scenarios, node definitions, instances, connections and health, each with success and failure exit-code tests.
 5. Runbooks for daily health check, stuck instance, orphan clean-up, credential rotation, and backup and restore; their command snippets run in dry-run mode in a test.
 6. A browser test walks the M2 and M4 demonstrations from sign-in to sign-out.
+
+
+**Carried from T57 review:** (1) the compiler emits `access.grant.*` steps carrying the instance's `vpn_gateway` connection reference (T56 carry B, second half; M3 needs it); (2) the workflow populates `WorkloadContext.connections` from the instance's scenario, replacing `IacRealiser.default_connection`; (3) add NIC-to-port-group attachment to the plan attribute allow-list so uplink and route rules are checked at plan time, not only on read-back. Treat `src/cyberrange/compiler/`, `src/cyberrange/workflow/`, `src/cyberrange/iac/` and the matching `tests/` paths as within Owns for these, with a test each.
