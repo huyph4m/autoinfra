@@ -24,8 +24,9 @@ export default defineConfig({
   },
   projects: [
     {
-      name: 'shell',
-      testDir: 'e2e/shell',
+      name: 'app',
+      testDir: 'e2e',
+      testMatch: ['*/*.spec.ts'],
       use: {
         baseURL: 'http://127.0.0.1:8766',
       },
