@@ -1840,6 +1840,8 @@ Acceptance:
 4. The container runs as non-root with a read-only root filesystem apart from declared volumes (database files, blob store, engine state).
 5. Backup then restore into a fresh installation reproduces scenarios, definitions, users and library entries, and the audit chain verifies.
 
+
+**Carried from T55 review (b):** knowledge asset downloads re-hash the whole blob on every request, including each range request (O(size) per request on a 500 MB video). Add a verified marker keyed on digest, size, mtime and inode (or per-chunk hashes) so a range read verifies only what it serves, plus a per-user download rate limit, with tests including a tampered blob still detected. Treat `src/cyberrange/knowledge/` and `tests/knowledge/` as within Owns for this fix.
 ---
 
 ## T59 — Dashboard read models and API
