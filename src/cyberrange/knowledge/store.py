@@ -93,6 +93,10 @@ class KnowledgeStore(Protocol):
 
     def upload(self, upload_id: str) -> Upload: ...
 
+    def uploads_for(self, tenant: str) -> tuple[Upload, ...]:
+        """The tenant's uploads in progress, oldest first (by creation time, then ID)."""
+        ...
+
     def update_upload(self, upload: Upload, *, expected_received: int) -> None: ...
 
     def delete_upload(self, upload_id: str) -> None: ...
@@ -281,6 +285,11 @@ class InMemoryKnowledgeStore:
         if found is None:
             raise _asset_not_found()
         return found
+
+    def uploads_for(self, tenant: str) -> tuple[Upload, ...]:
+        with self._lock:
+            found = [u for u in self._uploads.values() if u.tenant == tenant]
+        return tuple(sorted(found, key=lambda u: (u.created_at, u.id)))
 
     def update_upload(self, upload: Upload, *, expected_received: int) -> None:
         with self._lock:
@@ -671,6 +680,16 @@ class SqliteKnowledgeStore:
         if row is None:
             raise _asset_not_found()
         return self._load_upload(row)
+
+    def uploads_for(self, tenant: str) -> tuple[Upload, ...]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, tenant, declared_size, received, document FROM kc_uploads "
+                "WHERE tenant = ?",
+                (tenant,),
+            ).fetchall()
+        found = [self._load_upload(row) for row in rows]
+        return tuple(sorted(found, key=lambda u: (u.created_at, u.id)))
 
     def update_upload(self, upload: Upload, *, expected_received: int) -> None:
         with self._lock, self._tx():

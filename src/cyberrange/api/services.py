@@ -845,6 +845,8 @@ def _build_services(
             max_video_bytes=settings.knowledge_max_video_bytes,
             max_attachment_bytes=settings.knowledge_max_attachment_bytes,
             tenant_quota_bytes=settings.knowledge_tenant_quota_bytes,
+            upload_ttl_seconds=settings.knowledge_upload_ttl_seconds,
+            max_uploads_per_tenant=settings.knowledge_max_uploads_per_tenant,
         ),
     )
     late_library.bind(knowledge)
