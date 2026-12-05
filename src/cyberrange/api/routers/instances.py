@@ -427,6 +427,7 @@ def _load(g: Gate, raw: str) -> tuple[Instance, Any]:
     exactly the answer a missing instance gets (invariant 16: no hint it exists)."""
     instance, reservation = _load_raw(g, raw)
     if not _may_view(g, instance, reservation):
+        g.s.instances.audit_denied_view(g.principal.tenant, instance.id, actor=g.principal.id)
         raise _hidden()
     return instance, reservation
 
@@ -680,6 +681,7 @@ def instance_access(instance_id: str, g: GateDep) -> AccessView:
         return _access_view(g.s.instances.access_details(tenant, instance.id))
     own = g.s.instances.access_details(tenant, instance.id, identity=g.principal.id)
     if not viewable and not own.grants:
+        g.s.instances.audit_denied_view(g.principal.tenant, instance.id, actor=g.principal.id)
         raise _hidden()  # not a viewer and no grant of their own: no hint it exists
     g.require(
         Action.RANGE_CONNECT,

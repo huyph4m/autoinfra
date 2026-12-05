@@ -104,6 +104,8 @@ videos and attachments to entries the caller may edit (T55)."""
 KNOWLEDGE_MANAGE = "knowledge.manage"
 """Curate the library: publish to the platform audience, and unpublish, re-share and change any
 entry of the caller's own tenant (T55)."""
+DASHBOARD_VIEW = "dashboard.view"
+"""Read the live operations dashboard summary and its change stream (T59)."""
 
 
 def _service_spec(
@@ -243,6 +245,11 @@ _SPECS: tuple[PermissionSpec, ...] = (
         "Curate the library: publish to the platform audience; unpublish, re-share and "
         "change any entry of the caller's tenant.",
     ),
+    _service_spec(
+        "dashboard",
+        DASHBOARD_VIEW,
+        "Read the live operations dashboard summary and its change stream.",
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -295,7 +302,8 @@ def _perms(*actions: Action) -> frozenset[str]:
     return frozenset(permission_for(a) for a in actions)
 
 
-_VIEWER = _perms(Action.CATALOG_VIEW, Action.TOPOLOGY_VIEW, Action.TESTCASE_VIEW)
+_DASHBOARD_VIEW = frozenset({DASHBOARD_VIEW})
+_VIEWER = _perms(Action.CATALOG_VIEW, Action.TOPOLOGY_VIEW, Action.TESTCASE_VIEW) | _DASHBOARD_VIEW
 
 _DEFINITION_MANAGE = frozenset({DEFINITION_MANAGE})
 _CONNECTION_USE = frozenset({CONNECTION_USE})
@@ -337,14 +345,27 @@ topology and POC approvals stay with the range approver roles."""
 
 RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
     {
-        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE | _KNOWLEDGE_PUBLISH,
+        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE
+        | _CONNECTION_USE
+        | _KNOWLEDGE_PUBLISH
+        | _DASHBOARD_VIEW,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
-        # The roles that launch ranges select connections for a launch (T46), read the
-        # library (T55) and view VPN sessions (T56).
-        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW | _KNOWLEDGE_VIEW,
-        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW | _KNOWLEDGE_VIEW,
+        # The roles that launch and observe ranges select connections for a launch (T46),
+        # read the library (T55), view VPN sessions (T56) and read the dashboard (T59).
+        Role.TRAINER: _CONNECTION_USE
+        | _INTEGRATION_VIEW
+        | _VPN_VIEW
+        | _KNOWLEDGE_VIEW
+        | _DASHBOARD_VIEW,
+        Role.RANGE_OPERATOR: _CONNECTION_USE
+        | _INTEGRATION_VIEW
+        | _VPN_VIEW
+        | _KNOWLEDGE_VIEW
+        | _DASHBOARD_VIEW,
+        Role.EVALUATOR: _DASHBOARD_VIEW,
+        Role.AUDITOR: _DASHBOARD_VIEW,
         # A tenant administrator administers its own tenant's users, role assignments and
-        # connections.
+        # connections, curates its library, and reads its tenant's dashboard.
         Role.TENANT_ADMIN: frozenset(
             {
                 USER_MANAGE,
@@ -359,6 +380,7 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
                 KNOWLEDGE_VIEW,
                 KNOWLEDGE_PUBLISH,
                 KNOWLEDGE_MANAGE,
+                DASHBOARD_VIEW,
             }
         ),
     }

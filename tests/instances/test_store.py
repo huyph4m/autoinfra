@@ -149,3 +149,57 @@ def test_a_tampered_sqlite_row_is_refused_not_trusted(tmp_path: Path) -> None:
         reopened.get("ins_000001")
     assert raised.value.code == "instance_corrupt"
     reopened.close()
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_event_log_retention_is_bounded_per_instance_and_keeps_monotonic_seq(
+    backend: str, tmp_path: Path
+) -> None:
+    from cyberrange.domain import DomainValidationError
+
+    for invalid in (0, -5):
+        with pytest.raises(DomainValidationError) as bad:
+            if backend == "memory":
+                InMemoryInstanceStore(max_events=invalid)
+            else:
+                SqliteInstanceStore(tmp_path / f"bad-{invalid}.db", max_events=invalid)
+        assert bad.value.code == "invalid_max_events"
+
+    capped: InstanceStore = (
+        InMemoryInstanceStore(max_events=4)
+        if backend == "memory"
+        else SqliteInstanceStore(tmp_path / "bounded.db", max_events=4)
+    )
+    try:
+        capped.add(make(1))
+        capped.add(make(2))
+        for n in range(1, 4):
+            capped.append_event(
+                "ins_000002", at=DEFAULT_EPOCH, kind=EventKind.STEP, name=f"other-{n}"
+            )
+        for n in range(1, 10):
+            ev = capped.append_event(
+                "ins_000001", at=DEFAULT_EPOCH, kind=EventKind.STEP, name=f"step-{n}"
+            )
+            assert ev.seq == n
+
+        kept = capped.events("ins_000001", limit=100)
+        assert [e.seq for e in kept] == [6, 7, 8, 9]
+        assert [e.name for e in kept] == ["step-6", "step-7", "step-8", "step-9"]
+        assert [e.seq for e in capped.events("ins_000001", after=7)] == [8, 9]
+        assert capped.events("ins_000001", after=9) == ()
+        # Evicting on ins_000001 never drops another instance's event log.
+        assert [e.seq for e in capped.events("ins_000002")] == [1, 2, 3]
+    finally:
+        capped.close()
+
+    if backend == "sqlite":
+        reopened = SqliteInstanceStore(tmp_path / "bounded.db", max_events=4)
+        try:
+            nxt = reopened.append_event(
+                "ins_000001", at=DEFAULT_EPOCH, kind=EventKind.STEP, name="step-10"
+            )
+            assert nxt.seq == 10
+            assert [e.seq for e in reopened.events("ins_000001", limit=100)] == [7, 8, 9, 10]
+        finally:
+            reopened.close()

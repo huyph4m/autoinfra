@@ -194,3 +194,57 @@ def test_expiring_within_includes_overdue_but_not_archived(stack: Stack) -> None
         s.instance.id
         for s in stack.instances.list_instances(TENANT, expiring_within=timedelta(days=9))
     } == {far}
+
+
+def test_audit_denied_view_records_denied_read_for_same_tenant_hidden_instance(
+    stack: Stack,
+) -> None:
+    iid = stack.launched()
+    stack.instances.audit_denied_view(TENANT, iid, actor="trainee-1")
+    events = stack.services.audit.query(tenant=TENANT, action="instance.access_denied")
+    assert len(events) == 1
+    recorded = events[0].event
+    assert recorded.actor == "trainee-1"
+    assert recorded.subject_id == iid
+    assert recorded.outcome.value == "denied"
+    assert recorded.details == {"reason": "not_visible"}
+
+
+def test_list_instances_and_list_visible_use_constant_store_calls(stack: Stack) -> None:
+    sid = stack.scenario()
+    for idx in range(7):
+        iid = stack.launched(scenario_id=sid, win=window(start_hours=1 + idx * 5))
+        if idx < 2:
+            stack.instances.teardown(TENANT, iid, actor=OWNER.id)
+
+    calls: list[str] = []
+
+    class CountingProxy:
+        def __init__(self, name: str, inner: object) -> None:
+            self._name = name
+            self._inner = inner
+
+        def __getattr__(self, attr: str) -> object:
+            target = getattr(self._inner, attr)
+            if not callable(target):
+                return target
+
+            def wrapped(*args: object, **kwargs: object) -> object:
+                calls.append(f"{self._name}.{attr}")
+                return target(*args, **kwargs)
+
+            return wrapped
+
+    inst_svc = stack.instances
+    inst_svc._store = CountingProxy("instances", inst_svc._store)
+    inst_svc._reservations = CountingProxy("reservations", inst_svc._reservations)
+    inst_svc._workflow = CountingProxy("workflow", inst_svc._workflow)
+
+    listed = inst_svc.list_instances(TENANT)
+    assert len(listed) == 7
+    assert calls == ["instances.list", "reservations.list", "workflow.list_ranges"]
+
+    calls.clear()
+    visible = inst_svc.list_visible(OWNER, stack.services.policy)
+    assert len(visible) == 7
+    assert calls == ["instances.list", "reservations.list", "workflow.list_ranges"]

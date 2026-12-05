@@ -249,6 +249,38 @@ def test_a_user_who_cannot_view_gets_the_answer_a_missing_instance_gets(env: Env
     assert api.get(f"/instances/{iid}", AUTHOR).status_code == 200
 
 
+def test_same_tenant_denied_view_404_is_audited_without_changing_the_404_response(
+    env: Env,
+) -> None:
+    api = env.api
+    iid = launched(api, approved_scenario(api))["id"]
+    before = len(env.services.audit.query(tenant=AUTHOR.tenant, action="instance.access_denied"))
+
+    for suffix in ("", "/status", "/events", "/executions", "/access"):
+        hidden = api.get(f"/instances/{iid}{suffix}", TRAINER)
+        absent = api.get(f"/instances/ins_999999{suffix}", TRAINER)
+        assert hidden.status_code == absent.status_code == 404
+        assert hidden.json()["code"] == absent.json()["code"] == "instance_not_found"
+        assert hidden.json()["details"] == absent.json()["details"] == {}
+
+    denials = env.services.audit.query(tenant=AUTHOR.tenant, action="instance.access_denied")
+    assert len(denials) - before == 5
+    for rec in denials[before:]:
+        assert rec.event.actor == TRAINER.id
+        assert rec.event.subject_id == iid
+        assert rec.event.outcome.value == "denied"
+        assert rec.event.details == {"reason": "not_visible"}
+
+    # Missing instances and cross-tenant callers do not add denied-view events in the owner tenant.
+    count_after_same_tenant = len(denials)
+    assert api.get("/instances/ins_999999", TRAINER).status_code == 404
+    assert api.get(f"/instances/{iid}", OTHER_ADMIN).status_code == 404
+    assert (
+        len(env.services.audit.query(tenant=AUTHOR.tenant, action="instance.access_denied"))
+        == count_after_same_tenant
+    )
+
+
 def test_launch_is_refused_before_allocation_with_the_reason(env: Env) -> None:
     api = env.api
     scenario = approved_scenario(api)

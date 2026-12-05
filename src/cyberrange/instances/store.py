@@ -24,6 +24,15 @@ from cyberrange.instances.errors import InstanceNotFoundError
 from cyberrange.instances.models import EventKind, Instance, InstanceEvent
 
 _IDENTITY = ("id", "tenant", "owner", "scenario_id", "reservation_id", "created_at", "created_by")
+DEFAULT_MAX_EVENTS = 1000
+"""Per-instance event log retention cap (carried from T53 review): older events are pruned while
+per-instance sequence numbers stay strictly monotonic."""
+
+
+def _validate_max_events(max_events: int) -> int:
+    if isinstance(max_events, bool) or not isinstance(max_events, int) or max_events < 1:
+        raise DomainValidationError("max_events must be an integer >= 1", code="invalid_max_events")
+    return max_events
 
 
 @runtime_checkable
@@ -96,9 +105,12 @@ def _sort_key(instance: Instance) -> tuple[object, str]:
 class InMemoryInstanceStore:
     """Thread-safe in-memory store."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_events: int = DEFAULT_MAX_EVENTS) -> None:
+        self._max_events = _validate_max_events(max_events)
         self._items: dict[str, Instance] = {}
+        self._by_reservation: dict[str, str] = {}
         self._events: dict[str, list[InstanceEvent]] = defaultdict(list)
+        self._last_seq: dict[str, int] = defaultdict(int)
         self._lock = threading.RLock()
 
     def add(self, instance: Instance) -> Instance:
@@ -115,7 +127,14 @@ class InMemoryInstanceStore:
                 )
                 if first is not None:
                     return first
+            if instance.reservation_id in self._by_reservation:
+                raise ConflictError(
+                    f"reservation {instance.reservation_id} already has an instance",
+                    code="instance_reservation_exists",
+                    details={"reservation_id": instance.reservation_id},
+                )
             self._items[instance.id] = instance
+            self._by_reservation[instance.reservation_id] = instance.id
             return instance
 
     def get(self, instance_id: str) -> Instance:
@@ -145,9 +164,8 @@ class InMemoryInstanceStore:
 
     def find_by_reservation(self, reservation_id: str) -> Instance | None:
         with self._lock:
-            return next(
-                (i for i in self._items.values() if i.reservation_id == reservation_id), None
-            )
+            iid = self._by_reservation.get(reservation_id)
+            return None if iid is None else self._items.get(iid)
 
     def find_by_key(self, *, tenant: str, owner: str, key: str) -> Instance | None:
         with self._lock:
@@ -171,24 +189,29 @@ class InMemoryInstanceStore:
     ) -> InstanceEvent:
         with self._lock:
             log = self._events[instance_id]
+            seq = self._last_seq[instance_id] + 1
             event = InstanceEvent.parse(
                 {
                     "instance_id": instance_id,
-                    "seq": len(log) + 1,
+                    "seq": seq,
                     "at": at,
                     "kind": kind,
                     "name": name,
                     "data": data or {},
                 }
             )
+            self._last_seq[instance_id] = seq
             log.append(event)
+            if len(log) > self._max_events:
+                del log[: len(log) - self._max_events]
             return event
 
     def events(
         self, instance_id: str, *, after: int = 0, limit: int = 500
     ) -> tuple[InstanceEvent, ...]:
         with self._lock:
-            return tuple(self._events.get(instance_id, [])[after : after + limit])
+            log = self._events.get(instance_id, ())
+            return tuple(e for e in log if e.seq > after)[:limit]
 
     def close(self) -> None:
         return None
@@ -221,7 +244,8 @@ _COLUMNS = "id, tenant, owner, scenario_id, reservation_id, document"
 class SqliteInstanceStore:
     """Durable store on stdlib ``sqlite3``; safe to reopen and to share between threads."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, max_events: int = DEFAULT_MAX_EVENTS) -> None:
+        self._max_events = _validate_max_events(max_events)
         self._lock = threading.RLock()
         self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         with self._lock:
@@ -382,6 +406,11 @@ class SqliteInstanceStore:
                     "INSERT INTO instance_events (instance_id, seq, document) VALUES (?, ?, ?)",
                     (instance_id, event.seq, event.model_dump_json()),
                 )
+                if event.seq > self._max_events:
+                    self._db.execute(
+                        "DELETE FROM instance_events WHERE instance_id = ? AND seq <= ?",
+                        (instance_id, event.seq - self._max_events),
+                    )
             except BaseException:
                 self._db.execute("ROLLBACK")
                 raise

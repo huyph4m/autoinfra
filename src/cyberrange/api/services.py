@@ -93,6 +93,14 @@ from cyberrange.connections import (
     ConnectionService,
     build_connection_service,
 )
+from cyberrange.dashboard import (
+    DashboardHealthSink,
+    DashboardService,
+    DashboardStore,
+    InMemoryDashboardStore,
+    ObservedAuditStore,
+    SqliteDashboardStore,
+)
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
@@ -271,6 +279,8 @@ class Services:
     knowledge: KnowledgeService
     """The knowledge center (task T55): published scenarios with demo scripts, videos and
     attachments; also the scenario service's library hook."""
+    dashboard: DashboardService
+    """Live operations dashboard summary and change stream (task T59)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -467,9 +477,10 @@ def _build_services(
             closers.append(close)
         return store
 
-    audit: AuditStore = (
+    audit_inner: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
     )
+    audit: AuditStore = ObservedAuditStore(audit_inner)
     # Roles come from stored assignments (task T48) unless a test supplies its own source;
     # a source that also resolves custom roles (``resolve``) feeds the policy engine too.
     role_source = role_source or RbacRoleSource(
@@ -808,12 +819,14 @@ def _build_services(
         resolver=role_source if isinstance(role_source, RoleResolver) else None,
     )
     closers.append(connections.store.close)
+    health_events = DashboardHealthSink()
     integration_health = build_integration_health(
         connections=connections,
         clock=clock,
         ids=ids,
         audit=audit,
         data_dir=root if sqlite else None,
+        events=health_events,
         checks=platform_checks(
             connections=connections, workflow_store=workflow_store, artifacts=artifacts
         ),
@@ -869,16 +882,37 @@ def _build_services(
         environ=os.environ if environ is None else environ,
         target_for=connections.target_as_system,
     )
+    vpn_permissions = CatalogConnectionPermissions(
+        role_source if isinstance(role_source, RoleResolver) else None
+    )
     vpn_sessions = VpnSessionService(
         store=access_store,
         access=access,
         gateway=SessionBridge(vpn_gateway),
-        permissions=CatalogConnectionPermissions(
-            role_source if isinstance(role_source, RoleResolver) else None
-        ),
+        permissions=vpn_permissions,
         clock=clock,
         ids=ids,
         audit=audit,
+    )
+    dashboard_store: DashboardStore = (
+        track(SqliteDashboardStore(root / "dashboard.db")) if sqlite else InMemoryDashboardStore()
+    )
+    dashboard = DashboardService(
+        store=dashboard_store,
+        scenarios=scenarios,
+        instances=instances,
+        vpn_sessions=vpn_sessions,
+        identity=identity,
+        integrations=integration_health,
+        inventory=inventory,
+        reservations=reservations,
+        quotas=quotas,
+        policy=policy,
+        audit=audit,
+        clock=clock,
+        ids=ids,
+        permissions=vpn_permissions,
+        known_tenants=tuple(settings.tenant_quotas.keys()),
     )
 
     return Services(
@@ -929,5 +963,6 @@ def _build_services(
         vpn_gateway=vpn_gateway,
         vpn_sessions=vpn_sessions,
         knowledge=knowledge,
+        dashboard=dashboard,
         _closers=closers,
     )

@@ -126,6 +126,19 @@ class EventRecorder:
                 },
             )
 
+    def range_created(self, record: RangeRecord) -> None:
+        instance = self._store.find_by_reservation(record.reservation_id)
+        if instance is None:
+            return
+        if instance.range_id != record.id or instance.range_state is None:
+            self._store.update(
+                instance.evolve(
+                    range_id=record.id,
+                    range_state=instance.range_state or "draft",
+                    updated_at=self._clock.now(),
+                )
+            )
+
     def transitioned(self, inner: WorkflowStore, record: TransitionRecord) -> None:
         if record.lifecycle != "range":
             return
@@ -135,6 +148,14 @@ class EventRecorder:
         instance = self._store.find_by_reservation(range_record.reservation_id)
         if instance is None:
             return
+        if instance.range_id != record.subject_id or instance.range_state != record.to_state:
+            self._store.update(
+                instance.evolve(
+                    range_id=record.subject_id,
+                    range_state=record.to_state,
+                    updated_at=self._clock.now(),
+                )
+            )
         self._store.append_event(
             instance.id,
             at=self._clock.now(),
@@ -267,6 +288,14 @@ class ObservedWorkflowStore:
 
     def create_range(self, record: RangeRecord) -> None:
         self._inner.create_range(record)
+        recorder = self._recorder
+        if recorder is None:
+            return
+        try:
+            recorder.range_created(record)
+        except Exception:
+            LOG.exception("instance observer failed to record range creation")
+            recorder.failures += 1
 
     def get_range(self, range_id: str) -> RangeRecord | None:
         return self._inner.get_range(range_id)

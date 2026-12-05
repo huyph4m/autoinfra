@@ -327,6 +327,151 @@
         "title": "AccessView",
         "type": "object"
       },
+      "ActiveUserView": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "last_sign_in_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sign In At"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "tenants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tenants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "display_name",
+          "tenants",
+          "last_activity_at",
+          "last_sign_in_at"
+        ],
+        "title": "ActiveUserView",
+        "type": "object"
+      },
+      "ActiveUsersSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveUserView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "window_seconds": {
+            "title": "Window Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "window_seconds",
+          "items"
+        ],
+        "title": "ActiveUsersSummaryView",
+        "type": "object"
+      },
+      "ActivityItemView": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "correlation_id": {
+            "title": "Correlation Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_type": {
+            "title": "Subject Type",
+            "type": "string"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sequence",
+          "id",
+          "timestamp",
+          "actor",
+          "action",
+          "subject_type",
+          "subject_id",
+          "tenant",
+          "outcome",
+          "correlation_id"
+        ],
+        "title": "ActivityItemView",
+        "type": "object"
+      },
       "AddressView": {
         "additionalProperties": false,
         "properties": {
@@ -1059,6 +1204,31 @@
           "traffic_forwarded_when_failed"
         ],
         "title": "BypassTestIn",
+        "type": "object"
+      },
+      "CapacityQuotaSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/SiteCapacityView"
+            },
+            "title": "Sites",
+            "type": "array"
+          },
+          "tenants": {
+            "items": {
+              "$ref": "#/components/schemas/TenantCapacityQuotaView"
+            },
+            "title": "Tenants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tenants",
+          "sites"
+        ],
+        "title": "CapacityQuotaSummaryView",
         "type": "object"
       },
       "CatalogView": {
@@ -1963,6 +2133,230 @@
           }
         },
         "title": "CreateScenarioRequest",
+        "type": "object"
+      },
+      "DashboardIntegrationView": {
+        "additionalProperties": false,
+        "properties": {
+          "availability": {
+            "title": "Availability",
+            "type": "string"
+          },
+          "connection_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Type"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "maintenance": {
+            "title": "Maintenance",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "connection_type",
+          "tenant",
+          "scope",
+          "status",
+          "availability",
+          "reason",
+          "latency_ms",
+          "last_checked_at",
+          "maintenance"
+        ],
+        "title": "DashboardIntegrationView",
+        "type": "object"
+      },
+      "DashboardSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "active_users": {
+            "$ref": "#/components/schemas/ActiveUsersSummaryView"
+          },
+          "capacity_and_quota": {
+            "$ref": "#/components/schemas/CapacityQuotaSummaryView"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "instances": {
+            "$ref": "#/components/schemas/InstancesSummaryView"
+          },
+          "integrations": {
+            "$ref": "#/components/schemas/IntegrationsSummaryView"
+          },
+          "last_seq": {
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "orphaned_resources": {
+            "$ref": "#/components/schemas/OrphanedResourcesSummaryView"
+          },
+          "recent_activity": {
+            "$ref": "#/components/schemas/RecentActivitySummaryView"
+          },
+          "scenarios": {
+            "$ref": "#/components/schemas/ScenariosSummaryView"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeView"
+          },
+          "vpn": {
+            "$ref": "#/components/schemas/VpnSummaryView"
+          }
+        },
+        "required": [
+          "generated_at",
+          "last_seq",
+          "scope",
+          "scenarios",
+          "instances",
+          "vpn",
+          "active_users",
+          "integrations",
+          "capacity_and_quota",
+          "recent_activity",
+          "orphaned_resources"
+        ],
+        "title": "DashboardSummaryView",
+        "type": "object"
+      },
+      "DashboardVpnSessionView": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "connected_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Since"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "reservation_id": {
+            "title": "Reservation Id",
+            "type": "string"
+          },
+          "tenant": {
+            "title": "Tenant",
+            "type": "string"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant",
+          "user",
+          "instance_id",
+          "reservation_id",
+          "connected",
+          "connected_since",
+          "last_seen",
+          "expires_at"
+        ],
+        "title": "DashboardVpnSessionView",
         "type": "object"
       },
       "DecisionRequest": {
@@ -3530,6 +3924,67 @@
         "title": "InstanceView",
         "type": "object"
       },
+      "InstancesSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "integer"
+          },
+          "by_owner": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Owner",
+            "type": "object"
+          },
+          "by_state": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By State",
+            "type": "object"
+          },
+          "expiring_within_24h": {
+            "title": "Expiring Within 24H",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "launching": {
+            "title": "Launching",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "suspended": {
+            "title": "Suspended",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Live (non-archived) instances visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "archived",
+          "running",
+          "launching",
+          "suspended",
+          "failed",
+          "expiring_within_24h",
+          "by_state",
+          "by_owner"
+        ],
+        "title": "InstancesSummaryView",
+        "type": "object"
+      },
       "InstantiateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3780,6 +4235,61 @@
           "can_manage"
         ],
         "title": "IntegrationView",
+        "type": "object"
+      },
+      "IntegrationsSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "degraded": {
+            "title": "Degraded",
+            "type": "integer"
+          },
+          "down": {
+            "title": "Down",
+            "type": "integer"
+          },
+          "healthy": {
+            "title": "Healthy",
+            "type": "integer"
+          },
+          "in_maintenance": {
+            "title": "In Maintenance",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardIntegrationView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "healthy",
+          "degraded",
+          "down",
+          "unknown",
+          "in_maintenance",
+          "by_status",
+          "items"
+        ],
+        "title": "IntegrationsSummaryView",
         "type": "object"
       },
       "InviteRequest": {
@@ -4613,6 +5123,112 @@
         "title": "OriginView",
         "type": "object"
       },
+      "OrphanedResourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "range_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Id"
+          },
+          "reconciled_at": {
+            "format": "date-time",
+            "title": "Reconciled At",
+            "type": "string"
+          },
+          "reservation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reservation Id"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "site",
+          "resource_id",
+          "kind",
+          "name",
+          "reservation_id",
+          "range_id",
+          "tenant",
+          "reconciled_at"
+        ],
+        "title": "OrphanedResourceView",
+        "type": "object"
+      },
+      "OrphanedResourcesSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrphanedResourceView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "last_reconciled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reconciled At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "last_reconciled_at",
+          "items"
+        ],
+        "title": "OrphanedResourcesSummaryView",
+        "type": "object"
+      },
       "PermissionView": {
         "additionalProperties": false,
         "properties": {
@@ -5230,6 +5846,50 @@
         "title": "QuarantineView",
         "type": "object"
       },
+      "QuotaDimensionsView": {
+        "additionalProperties": false,
+        "properties": {
+          "access_grants": {
+            "title": "Access Grants",
+            "type": "integer"
+          },
+          "generator_ports": {
+            "title": "Generator Ports",
+            "type": "integer"
+          },
+          "licenses": {
+            "title": "Licenses",
+            "type": "integer"
+          },
+          "memory_mb": {
+            "title": "Memory Mb",
+            "type": "integer"
+          },
+          "physical_duts": {
+            "title": "Physical Duts",
+            "type": "integer"
+          },
+          "storage_gb": {
+            "title": "Storage Gb",
+            "type": "integer"
+          },
+          "vcpu": {
+            "title": "Vcpu",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vcpu",
+          "memory_mb",
+          "storage_gb",
+          "physical_duts",
+          "generator_ports",
+          "licenses",
+          "access_grants"
+        ],
+        "title": "QuotaDimensionsView",
+        "type": "object"
+      },
       "RangeList": {
         "additionalProperties": false,
         "properties": {
@@ -5389,6 +6049,73 @@
           }
         },
         "title": "ReasonRequest",
+        "type": "object"
+      },
+      "RecentActivitySummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityItemView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "may_view": {
+            "title": "May View",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "may_view",
+          "total",
+          "items"
+        ],
+        "title": "RecentActivitySummaryView",
+        "type": "object"
+      },
+      "RecentScenarioView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tenant": {
+            "title": "Tenant",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tenant",
+          "title",
+          "status",
+          "owner",
+          "updated_at"
+        ],
+        "title": "RecentScenarioView",
         "type": "object"
       },
       "ReconcileView": {
@@ -7293,6 +8020,79 @@
         "title": "ScenarioView",
         "type": "object"
       },
+      "ScenariosSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "recently_changed": {
+            "items": {
+              "$ref": "#/components/schemas/RecentScenarioView"
+            },
+            "title": "Recently Changed",
+            "type": "array"
+          },
+          "recently_changed_count": {
+            "title": "Recently Changed Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_status",
+          "recently_changed_count",
+          "recently_changed"
+        ],
+        "title": "ScenariosSummaryView",
+        "type": "object"
+      },
+      "ScopeView": {
+        "additionalProperties": false,
+        "properties": {
+          "available_tenants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Tenants",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "platform",
+              "tenant"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "mode",
+          "tenant",
+          "available_tenants"
+        ],
+        "title": "ScopeView",
+        "type": "object"
+      },
       "ScorecardView": {
         "additionalProperties": false,
         "properties": {
@@ -7727,6 +8527,70 @@
           "token"
         ],
         "title": "SignedInView",
+        "type": "object"
+      },
+      "SiteCapacityView": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity_memory_mb": {
+            "title": "Capacity Memory Mb",
+            "type": "integer"
+          },
+          "capacity_storage_gb": {
+            "title": "Capacity Storage Gb",
+            "type": "integer"
+          },
+          "capacity_vcpu": {
+            "title": "Capacity Vcpu",
+            "type": "integer"
+          },
+          "free_memory_mb": {
+            "title": "Free Memory Mb",
+            "type": "integer"
+          },
+          "free_storage_gb": {
+            "title": "Free Storage Gb",
+            "type": "integer"
+          },
+          "free_vcpu": {
+            "title": "Free Vcpu",
+            "type": "integer"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "site": {
+            "title": "Site",
+            "type": "string"
+          },
+          "used_memory_mb": {
+            "title": "Used Memory Mb",
+            "type": "integer"
+          },
+          "used_storage_gb": {
+            "title": "Used Storage Gb",
+            "type": "integer"
+          },
+          "used_vcpu": {
+            "title": "Used Vcpu",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site",
+          "provider",
+          "capacity_vcpu",
+          "capacity_memory_mb",
+          "capacity_storage_gb",
+          "used_vcpu",
+          "used_memory_mb",
+          "used_storage_gb",
+          "free_vcpu",
+          "free_memory_mb",
+          "free_storage_gb"
+        ],
+        "title": "SiteCapacityView",
         "type": "object"
       },
       "StatusRequest": {
@@ -8256,6 +9120,55 @@
           "template_version"
         ],
         "title": "TemplateScenarioView",
+        "type": "object"
+      },
+      "TenantCapacityQuotaView": {
+        "additionalProperties": false,
+        "properties": {
+          "active_now": {
+            "$ref": "#/components/schemas/QuotaDimensionsView"
+          },
+          "held_reservations": {
+            "title": "Held Reservations",
+            "type": "integer"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotaDimensionsView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotaDimensionsView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tenant": {
+            "title": "Tenant",
+            "type": "string"
+          },
+          "used": {
+            "$ref": "#/components/schemas/QuotaDimensionsView"
+          }
+        },
+        "required": [
+          "tenant",
+          "held_reservations",
+          "limit",
+          "used",
+          "active_now",
+          "remaining"
+        ],
+        "title": "TenantCapacityQuotaView",
         "type": "object"
       },
       "TestConnectionRequest": {
@@ -9702,6 +10615,38 @@
           "gateway_readable"
         ],
         "title": "VpnSessionView",
+        "type": "object"
+      },
+      "VpnSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "integer"
+          },
+          "gateway_readable": {
+            "title": "Gateway Readable",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardVpnSessionView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "connected",
+          "gateway_readable",
+          "items"
+        ],
+        "title": "VpnSummaryView",
         "type": "object"
       },
       "WindowIn": {
@@ -12920,6 +13865,236 @@
         "summary": "What refers to the connection (scenarios, instances, definitions)",
         "tags": [
           "connections"
+        ]
+      }
+    },
+    "/api/v1/dashboard": {
+      "get": {
+        "operationId": "get_dashboard_summary_api_v1_dashboard_get",
+        "parameters": [
+          {
+            "description": "Platform administrators only: filter figures to a single tenant.",
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Platform administrators only: filter figures to a single tenant.",
+              "title": "Tenant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummaryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Live operations dashboard summary (tenant-scoped; platform admins see all or filter)",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/stream": {
+      "get": {
+        "description": "Delivers every coalesced change after the resume point, then ends; browsers reconnect via\n``EventSource`` with ``Last-Event-ID`` (paced by ``retry: 2000``).",
+        "operationId": "stream_dashboard_api_v1_dashboard_stream_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Platform administrators only: stream updates of a single tenant.",
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Platform administrators only: stream updates of a single tenant.",
+              "title": "Tenant"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Dashboard change stream as server-sent events (resume with Last-Event-ID or `after`)",
+        "tags": [
+          "dashboard"
         ]
       }
     },

@@ -49,12 +49,18 @@ from cyberrange.instances.service import (
     RunGuard,
     SweepReport,
 )
-from cyberrange.instances.store import InMemoryInstanceStore, InstanceStore, SqliteInstanceStore
+from cyberrange.instances.store import (
+    DEFAULT_MAX_EVENTS,
+    InMemoryInstanceStore,
+    InstanceStore,
+    SqliteInstanceStore,
+)
 from cyberrange.instances.sweeper import ExpirySweeper, SweeperThread
 
 __all__ = [
     "APPROVAL_ACTOR",
     "ARCHIVED",
+    "DEFAULT_MAX_EVENTS",
     "LAUNCHING",
     "AccessDetails",
     "AddressDetail",

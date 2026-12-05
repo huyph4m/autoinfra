@@ -57,6 +57,7 @@ from cyberrange.domain import (
     IdPrefix,
     InvariantViolationError,
     NotFoundError,
+    PlatformRole,
     PolicyDeniedError,
     Principal,
     QuotaRequest,
@@ -99,6 +100,7 @@ from cyberrange.inventory import (
     ReservationService,
     ReservationState,
 )
+from cyberrange.policy import Action, PolicyEngine, ResourceContext
 from cyberrange.scenarios import Caller, InstanceRef, ScenarioService
 from cyberrange.topology import RevisionService
 from cyberrange.workflow import (
@@ -359,10 +361,15 @@ class InstanceService:
                 return record
         return None
 
-    def _bind_range(self, instance: Instance, range_id: str) -> Instance:
-        if instance.range_id == range_id:
+    def _bind_range(
+        self, instance: Instance, range_id: str, *, range_state: str | None = None
+    ) -> Instance:
+        wanted_state = range_state if range_state is not None else instance.range_state
+        if instance.range_id == range_id and instance.range_state == wanted_state:
             return instance
-        updated = instance.evolve(range_id=range_id, updated_at=self._clock.now())
+        updated = instance.evolve(
+            range_id=range_id, range_state=wanted_state, updated_at=self._clock.now()
+        )
         self._store.update(updated)
         return updated
 
@@ -377,7 +384,10 @@ class InstanceService:
         if record is None:
             held = self._reservations.get(instance.reservation_id).state
             return LAUNCHING if held is ReservationState.HELD else ARCHIVED
-        return self._lifecycle.range_state(record.id).value
+        state = self._lifecycle.range_state(record.id).value
+        if instance.range_id != record.id or instance.range_state != state:
+            self._bind_range(self._store.get(instance.id), record.id, range_state=state)
+        return state
 
     def _summary(self, instance: Instance) -> InstanceSummary:
         reservation = self._reservations.get(instance.reservation_id)
@@ -390,6 +400,48 @@ class InstanceService:
             expires_at=reservation.reservation.expires_at,
             extensions=reservation.extensions,
         )
+
+    def _batch_summaries(
+        self, instances: Sequence[Instance], *, tenant: str | None
+    ) -> list[tuple[InstanceSummary, ReservationRecord]]:
+        """Resolve summaries for ``instances`` in a fixed budget of store calls (1 reservation
+        list + 1 range list), independent of ``len(instances)``."""
+        if not instances:
+            return []
+        reservations = {r.id: r for r in self._reservations.list(tenant=tenant)}
+        ranges = {
+            r.reservation_id: r
+            for r in self._workflow.list_ranges()
+            if tenant is None or r.tenant == tenant
+        }
+        out: list[tuple[InstanceSummary, ReservationRecord]] = []
+        for instance in instances:
+            reservation = reservations.get(instance.reservation_id)
+            if reservation is None:
+                reservation = self._reservations.get(instance.reservation_id)
+            range_rec = ranges.get(instance.reservation_id)
+            if range_rec is None:
+                state = LAUNCHING if reservation.state is ReservationState.HELD else ARCHIVED
+            elif instance.range_state is not None and instance.range_id == range_rec.id:
+                state = instance.range_state
+            else:
+                state = self._lifecycle.range_state(range_rec.id).value
+                instance = self._bind_range(instance, range_rec.id, range_state=state)
+            window = reservation.reservation.window
+            out.append(
+                (
+                    InstanceSummary(
+                        instance=instance,
+                        state=state,
+                        window_start=window.start,
+                        window_end=window.end,
+                        expires_at=reservation.reservation.expires_at,
+                        extensions=reservation.extensions,
+                    ),
+                    reservation,
+                )
+            )
+        return out
 
     def list_instances(
         self,
@@ -404,11 +456,13 @@ class InstanceService:
         archived and whose expiry (window end plus grace) is at most that far ahead,
         including ones already past it."""
         now = self._clock.now()
+        candidates = [
+            i
+            for i in self._store.list(tenant=tenant, scenario_id=scenario_id)
+            if owner is None or i.owner == owner
+        ]
         found: list[InstanceSummary] = []
-        for instance in self._store.list(tenant=tenant, scenario_id=scenario_id):
-            if owner is not None and instance.owner != owner:
-                continue
-            summary = self._summary(instance)
+        for summary, _ in self._batch_summaries(candidates, tenant=tenant):
             if state is not None and summary.state != state:
                 continue
             if expiring_within is not None and (
@@ -419,6 +473,58 @@ class InstanceService:
                 continue
             found.append(summary)
         return tuple(found)
+
+    def list_visible(
+        self,
+        principal: Principal,
+        policy: PolicyEngine,
+        *,
+        tenant: str | None = None,
+    ) -> tuple[InstanceSummary, ...]:
+        """Every instance visible to ``principal`` (for ``tenant``, or across all tenants when
+        ``tenant`` is ``None`` and ``principal`` is a platform administrator), resolved in a
+        constant number of store calls regardless of instance count."""
+        is_platform_admin = PlatformRole.PLATFORM_ADMIN.value in principal.roles
+        if tenant is None and not is_platform_admin:
+            tenant = principal.tenant
+        if not is_platform_admin and tenant != principal.tenant:
+            return ()
+        instances = self._store.all() if tenant is None else self._store.list(tenant=tenant)
+        now = self._clock.now()
+        visible: list[InstanceSummary] = []
+        for summary, reservation in self._batch_summaries(instances, tenant=tenant):
+            inst = summary.instance
+            if is_platform_admin or principal.id == inst.owner or principal.id in inst.shared_with:
+                visible.append(summary)
+                continue
+            context = ResourceContext(
+                tenant=inst.tenant,
+                resource_type="instance",
+                resource_id=inst.id[:200],
+                reservation=reservation.reservation,
+                reservation_state=reservation.state.value,
+            )
+            if policy.authorize(principal, Action.RANGE_VIEW, context, at=now).allowed:
+                visible.append(summary)
+        return tuple(visible)
+
+    def known_tenants(self) -> tuple[str, ...]:
+        """Distinct tenant identifiers that own at least one instance, sorted."""
+        return tuple(sorted({i.tenant for i in self._store.all()}))
+
+    def audit_denied_view(self, tenant: str, instance_id: str, *, actor: str) -> None:
+        """Audit a denied read when a same-tenant caller lacks view rights on an existing
+        instance (callers still receive the uniform ``instance_not_found`` 404)."""
+        instance = self._get(tenant, instance_id)
+        self._emit(
+            "instance.access_denied",
+            actor=actor,
+            tenant=tenant,
+            subject_id=instance.id,
+            correlation_id=self._correlation(instance),
+            outcome=AuditOutcome.DENIED,
+            details={"reason": "not_visible"},
+        )
 
     def unarchived(self, scenario_id: str, *, tenant: str) -> tuple[InstanceRef, ...]:
         """``InstanceLookup`` for the scenario service: instances of the scenario that are not
@@ -726,7 +832,7 @@ class InstanceService:
         result = self._provisioner.provision(
             plan, actor=actor, idempotency_key=derive_key("instance-provision", instance.id)
         )
-        instance = self._bind_range(instance, result.range.id)
+        instance = self._bind_range(instance, result.range.id, range_state=result.state.value)
         ok = result.state is RangeState.ACTIVE
         self._event(
             instance,
@@ -824,8 +930,12 @@ class InstanceService:
     def _finished(
         self, instance: Instance, actor: str, op: str, result: OperationResult
     ) -> OperationResult:
+        fresh = self._store.get(instance.id)
+        if fresh.range_state != result.state.value:
+            fresh = fresh.evolve(range_state=result.state.value, updated_at=self._clock.now())
+            self._store.update(fresh)
         self._event(
-            instance,
+            fresh,
             EventKind.OPERATION,
             f"{op}_{'succeeded' if result.ok else 'failed'}",
             {
@@ -1012,8 +1122,12 @@ class InstanceService:
             result = self._lifecycle.teardown(record.id, actor=actor, reason=reason)
             archived = result.state is RangeState.ARCHIVED
         fresh = self._get(tenant, instance_id)
-        if archived and fresh.archived_at is None:
-            fresh = fresh.evolve(archived_at=self._clock.now(), updated_at=self._clock.now())
+        if archived and (fresh.archived_at is None or fresh.range_state != ARCHIVED):
+            fresh = fresh.evolve(
+                archived_at=fresh.archived_at or self._clock.now(),
+                range_state=ARCHIVED,
+                updated_at=self._clock.now(),
+            )
             self._store.update(fresh)
         if archived:
             self._plans.delete(fresh.reservation_id)
