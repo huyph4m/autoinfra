@@ -152,10 +152,14 @@ OWN_SUITE = {
     "/users/{user_id}/sessions",  # tests/api/identity (session identity)
     "/connections",  # tests/api/connections (T46: contract run with data and per-role views)
     "/integrations",  # tests/api/integrations (T50: contract run with data)
+    "/vpn/sessions",  # tests/api/vpn (T56: contract run with data)
     "/rbac/roles",
     "/rbac/roles/{role_id}/versions",
     "/rbac/assignments",  # tests/api/rbac (run through check_contract there)
+    "/instances",  # tests/api/instances (T53: filters, pagination, tenancy, per-role views)
+    "/instances/{instance_id}/executions",
     "/scenarios",
+    "/knowledge/entries",  # tests/api/knowledge (T55: contract run with data)
     "/scenarios/{scenario_id}/revisions",  # tests/api/scenarios (check_contract there)
     "/templates",  # tests/api/templates (T51: contract run with data)
 }

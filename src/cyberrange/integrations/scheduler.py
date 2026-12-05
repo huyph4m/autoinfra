@@ -9,6 +9,7 @@ injected; tests call ``tick`` after advancing a ``FixedClock``.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from collections.abc import Callable
 
@@ -18,6 +19,8 @@ from cyberrange.integrations.service import IntegrationHealthService, TickReport
 class HealthScheduler:
     def __init__(self, service: IntegrationHealthService) -> None:
         self.service = service
+        self.last_error: str | None = None
+        """Class name of the last exception :meth:`serve` survived (never its message)."""
 
     def tick(self) -> TickReport:
         pruned = self.service.prune()
@@ -38,9 +41,20 @@ class HealthScheduler:
         stopped: Callable[[], bool],
         sleep: Callable[[float], None],
         period_seconds: float = 5.0,
+        on_error: Callable[[Exception], None] | None = None,
     ) -> None:
+        """Tick until ``stopped``. An exception from any step of a tick (``prune``, ``due``, a
+        store error) never ends the loop: it is handed to ``on_error`` (which must itself not
+        raise; a failing handler is ignored) and the next tick runs after the usual pause, so
+        the health thread cannot die silently."""
         while not stopped():
-            self.tick()
+            try:
+                self.tick()
+            except Exception as exc:
+                self.last_error = type(exc).__name__
+                if on_error is not None:
+                    with contextlib.suppress(Exception):  # a broken handler must not stop the loop
+                        on_error(exc)
             sleep(period_seconds)
 
 

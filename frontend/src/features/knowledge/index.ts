@@ -1,0 +1,5 @@
+export { default as knowledgeFeature } from './register'
+export * from './model/types'
+export * from './model/markdownSafe'
+export * from './model/uploadValidation'
+export * from './api/knowledgeApi'

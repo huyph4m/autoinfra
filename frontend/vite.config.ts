@@ -1,12 +1,16 @@
-import { defineConfig } from 'vitest/config'
-import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
+import vue from '@vitejs/plugin-vue'
+import { defineConfig } from 'vitest/config'
+import { licenseInventoryPlugin } from './scripts/licensePlugin.ts'
 
-// The built app is served by the API under /designer and written next to the Python
-// package that serves it. src/cyberrange/web/static/ is build output and git-ignored.
+const frontendRoot = fileURLToPath(new URL('.', import.meta.url))
+const licensesPath = fileURLToPath(new URL('./LICENSES.json', import.meta.url))
+
+// The unified SPA is served by the FastAPI API at `/` while preserving `/designer` route
+// compatibility (amendment A3, task T49). `src/cyberrange/web/static/` is git-ignored build output.
 export default defineConfig({
-  base: '/designer/',
-  plugins: [vue()],
+  base: '/',
+  plugins: [vue(), licenseInventoryPlugin(licensesPath, frontendRoot)],
   build: {
     outDir: fileURLToPath(new URL('../src/cyberrange/web/static', import.meta.url)),
     emptyOutDir: true,
@@ -17,7 +21,7 @@ export default defineConfig({
     proxy: { '/api': 'http://127.0.0.1:8000' },
   },
   test: {
-    include: ['tests/unit/**/*.test.ts'],
+    include: ['tests/unit/**/*.test.ts', 'src/features/**/*.test.ts'],
     environment: 'node',
   },
 })

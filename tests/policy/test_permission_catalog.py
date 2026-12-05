@@ -18,6 +18,7 @@ from cyberrange.policy import (
     restricted_permissions,
 )
 from cyberrange.policy.catalog import (
+    DASHBOARD_VIEW,
     DEFINITION_APPROVE,
     DEFINITION_MANAGE,
     RANGE_ROLE_PERMISSIONS,
@@ -41,6 +42,12 @@ def test_every_action_maps_to_exactly_one_permission() -> None:
         "connection.manage",
         "integration.view",
         "integration.manage",
+        "vpn.session.view",
+        "vpn.session.revoke",
+        "knowledge.view",
+        "knowledge.publish",
+        "knowledge.manage",
+        DASHBOARD_VIEW,
     }
     assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
@@ -119,10 +126,30 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
     assert holders[DEFINITION_MANAGE] == {PlatformRole.PLATFORM_ADMIN, PlatformRole.SCENARIO_AUTHOR}
     assert holders[DEFINITION_APPROVE] == {PlatformRole.PLATFORM_ADMIN}
     assert {
-        Role.TEMPLATE_OWNER: {DEFINITION_MANAGE, "connection.use"},
+        Role.TEMPLATE_OWNER: {
+            DEFINITION_MANAGE,
+            "connection.use",
+            "knowledge.view",
+            "knowledge.publish",
+            DASHBOARD_VIEW,
+        },
         Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
-        Role.TRAINER: {"connection.use", "integration.view"},
-        Role.RANGE_OPERATOR: {"connection.use", "integration.view"},
+        Role.TRAINER: {
+            "connection.use",
+            "integration.view",
+            "vpn.session.view",
+            "knowledge.view",
+            DASHBOARD_VIEW,
+        },
+        Role.RANGE_OPERATOR: {
+            "connection.use",
+            "integration.view",
+            "vpn.session.view",
+            "knowledge.view",
+            DASHBOARD_VIEW,
+        },
+        Role.EVALUATOR: {DASHBOARD_VIEW},
+        Role.AUDITOR: {DASHBOARD_VIEW},
         Role.TENANT_ADMIN: {
             "user.manage",
             "role.view",
@@ -131,9 +158,21 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "connection.manage",
             "integration.view",
             "integration.manage",
+            "vpn.session.view",
+            "vpn.session.revoke",
+            "knowledge.view",
+            "knowledge.publish",
+            "knowledge.manage",
+            DASHBOARD_VIEW,
         },
     } == RANGE_ROLE_PERMISSIONS
-    assert range_role_permissions(["template_owner"]) == {DEFINITION_MANAGE, "connection.use"}
+    assert range_role_permissions(["template_owner"]) == {
+        DEFINITION_MANAGE,
+        "connection.use",
+        "knowledge.view",
+        "knowledge.publish",
+        DASHBOARD_VIEW,
+    }
     assert range_role_permissions(["security_approver", "trainee"]) == {DEFINITION_APPROVE}
     assert range_role_permissions(["trainee", "viewer", "acme.custom", "bogus"]) == frozenset()
     for role in ("viewer", "knowledge_curator"):
@@ -152,3 +191,56 @@ def test_a_custom_role_can_hold_manage_but_never_approve() -> None:
     with pytest.raises(ValidationError) as err:
         RoleDefinition(id="acme.approver", permissions=(DEFINITION_APPROVE,))
     assert "restricted_permission" in str(err.value)
+
+
+# ------------------------------------------------------- T55: knowledge center permissions
+
+KNOWLEDGE = ("knowledge.view", "knowledge.publish", "knowledge.manage")
+
+
+def test_knowledge_permissions_are_in_the_catalog_and_enforced_by_a_service() -> None:
+    for permission in KNOWLEDGE:
+        spec = PERMISSION_CATALOG[permission]
+        assert spec.area == "knowledge" and spec.description.strip()
+        assert spec.action is None and not spec.restricted  # a custom role may hold them
+        assert actions_for(permission) == ()
+    assert [s.id for s in catalog_by_area()["knowledge"]] == sorted(KNOWLEDGE)
+
+
+def test_knowledge_permissions_are_granted_to_the_documented_roles_only() -> None:
+    holders = {
+        p: {r.value for r, perms in PLATFORM_ROLE_PERMISSIONS.items() if p in perms}
+        for p in KNOWLEDGE
+    }
+    assert holders["knowledge.view"] == {
+        "viewer",
+        "scenario_author",
+        "knowledge_curator",
+        "platform_admin",
+    }
+    assert holders["knowledge.publish"] == {
+        "scenario_author",
+        "knowledge_curator",
+        "platform_admin",
+    }
+    assert holders["knowledge.manage"] == {"knowledge_curator", "platform_admin"}
+    ranges = {
+        p: {r.value for r, perms in RANGE_ROLE_PERMISSIONS.items() if p in perms} for p in KNOWLEDGE
+    }
+    assert ranges["knowledge.view"] == {
+        "template_owner",
+        "trainer",
+        "range_operator",
+        "tenant_admin",
+    }
+    assert ranges["knowledge.publish"] == {"template_owner", "tenant_admin"}
+    assert ranges["knowledge.manage"] == {"tenant_admin"}
+    for role in ("auditor", "evaluator", "security_approver", "vendor_operator"):
+        assert not range_role_permissions([role]) & set(KNOWLEDGE)
+
+
+def test_a_custom_role_can_hold_every_knowledge_permission() -> None:
+    from cyberrange.policy import RoleDefinition
+
+    role = RoleDefinition(id="acme.librarian", permissions=KNOWLEDGE)
+    assert set(role.permissions) == set(KNOWLEDGE)

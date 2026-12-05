@@ -1,0 +1,156 @@
+/**
+ * Public Shell SDK for Wave 3 feature workspaces (`T54`, `T60`–`T64`, `T67`).
+ *
+ * Feature tasks import from `../../shell` (or `@/shell`) and register routes + navigation items
+ * via `frontend/src/features/<area>/register.ts` using `defineFeature(...)` without editing any shared file.
+ */
+
+export {
+  API_BASE,
+  ApiError,
+  CSRF_HEADER,
+  IDEMPOTENCY_HEADER,
+  TENANT_HEADER,
+  type ApiClient,
+  type ApiClientContext,
+  type ListParams,
+  type ListResponse,
+  type ProblemDocument,
+  type QueryParams,
+  type RequestOptions,
+  apiClient,
+  buildQueryString,
+  createApiClient,
+  createIdempotencyKey,
+} from './api/client'
+
+export {
+  type EventSourceFactory,
+  type EventSourceLike,
+  type LiveStreamControls,
+  type LiveStreamEvent,
+  type StreamConnectionState,
+  type UseLiveStreamOptions,
+  type UsePollingOptions,
+  useLiveStream,
+  usePolling,
+} from './api/liveStream'
+
+export {
+  type AuthStatus,
+  type AuthStore,
+  type EffectiveGrantView,
+  type EffectivePermissionsResponse,
+  type EffectivePermissionView,
+  type MeResponse,
+  type SignedInResponse,
+  type UserView,
+  authStore,
+  createAuthStore,
+  sanitizeRedirectPath,
+  useAuth,
+} from './auth/store'
+
+export {
+  FeatureRegistrationError,
+  NAV_GROUP_LABEL_KEYS,
+  NAV_GROUP_ORDER,
+  type FeatureModule,
+  type NavGroup,
+  type NavItemSpec,
+  type ResolvedNavGroup,
+  type RoutePermissionMeta,
+  defineFeature,
+  discoverFeatures,
+  extractNavItems,
+  loadFeaturesFromModules,
+  visibleNavGroups,
+} from './registry'
+
+export {
+  SHELL_FEATURES_KEY,
+  type CreateShellRouterOptions,
+  buildShellRoutes,
+  createShellRouter,
+} from './router'
+
+export {
+  MAX_FREEFORM_STRING_LENGTH,
+  MAX_PATTERN_INPUT,
+  MAX_QUANTIFIERS,
+  MAX_SCHEMA_DEPTH,
+  MAX_SCHEMA_PATTERN_LENGTH,
+  MAX_SCHEMA_PROPERTIES,
+  SUPPORTED_SCHEMA_FORMATS,
+  SUPPORTED_SCHEMA_KEYWORDS,
+  SUPPORTED_SCHEMA_TYPES,
+  UnsupportedSchemaError,
+  type JsonSchemaFormat,
+  type JsonSchemaSubset,
+  type JsonSchemaType,
+  type SchemaValidationIssue,
+  assertSupportedSchema,
+  clonePlain,
+  defaultForItem,
+  extractSchemaDefaults,
+  isSecretRefString,
+  looksLikeSecretMaterial,
+  patternIsSafe,
+  validateAgainstSchema,
+} from './schema/jsonSchema'
+
+export {
+  type LocaleCode,
+  type MessageDictionary,
+  currentLocale,
+  registerMessages,
+  setLocale,
+  t,
+  useI18n,
+} from './i18n/strings'
+
+export {
+  type ConfirmOptions,
+  type ConfirmResult,
+  requestConfirmation,
+  settleConfirmation,
+  useConfirm,
+} from './composables/confirm'
+
+export {
+  type PushToastOptions,
+  type ToastItem,
+  type ToastTone,
+  clearToasts,
+  dismissToast,
+  pushApiErrorToast,
+  pushToast,
+  useToasts,
+} from './composables/toasts'
+
+export { type ShellTheme, applyTheme, toggleTheme, useTheme } from './composables/theme'
+
+export {
+  type DataTableColumn,
+  type TableQueryState,
+  applyClientTableOps,
+  ariaSortFor,
+  nextSortToken,
+  parseSortToken,
+} from './components/dataTableUtils'
+
+export { type BadgeTone, formatBadgeLabel, resolveBadgeTone } from './components/statusMeta'
+
+export { default as ConfirmDialog } from './components/ConfirmDialog.vue'
+export { default as ConfirmHost } from './components/ConfirmHost.vue'
+export { default as DataTable } from './components/DataTable.vue'
+export { default as EmptyState } from './components/EmptyState.vue'
+export { default as ErrorBanner } from './components/ErrorBanner.vue'
+export { default as LoadingState } from './components/LoadingState.vue'
+export { default as ModalDialog } from './components/ModalDialog.vue'
+export { default as SchemaForm } from './components/SchemaForm.vue'
+export { default as ShellIcon } from './components/ShellIcon.vue'
+export { default as ShellLayout } from './components/ShellLayout.vue'
+export { default as SlideDrawer } from './components/SlideDrawer.vue'
+export { default as StatusBadge } from './components/StatusBadge.vue'
+export { default as ToastHost } from './components/ToastHost.vue'

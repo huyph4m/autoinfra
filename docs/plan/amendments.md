@@ -65,3 +65,97 @@ workflow editor:
   of truth, and layout/notes are stored as hints outside the content hash.
 
 Tasks affected: **T17** (rewritten), `pyproject`/repo gains a `frontend/` package.
+
+## A3 — Full-Platform Web Application UI/UX (2026-12-05)
+
+Expands `frontend/` and `src/cyberrange/web/` from the standalone topology designer of
+amendment A2 into a unified, single-origin **Vue 3 + Vue Flow + Vue Router + TypeScript +
+Vite** single-page application (SPA) served by the FastAPI API at `/` while preserving
+`/designer` route compatibility so existing T17 and `tests/web/` suites continue to pass.
+Refines plan §4.1, §8.1, §9, §10, §12 and backlog revision 2 decision D8 so literally every
+platform capability has a cohesive, n8n-inspired enterprise UI/UX:
+
+- **Cohesive enterprise design system & UX standards:**
+  - Single-origin delivery with zero external network requests (`default-src 'none'`;
+    self-only CSP; no external CDNs, fonts, icons or analytics). Original code, styling and
+    inline SVG icons only.
+  - Consistent visual hierarchy, n8n-inspired workspace polish (clean dark/light surface
+    contrast, crisp status/safety-class badges, dense-yet-scannable tables, slide-over
+    inspector drawers, keyboard-first shortcuts, laptop-to-ultrawide responsive layout).
+  - Every interactive control is keyboard-reachable and every screen passes automated WCAG
+    accessibility checks (`@axe-core/playwright`).
+  - Every destructive or high-impact operation passes through a confirmation dialog; every
+    API failure displays its stable machine-readable `code` and a clear human message; stored
+    secrets are write-only (`secret://` references only, never echoed or rendered); menus,
+    routes and actions strictly respect RBAC permissions and tenant scope (invariants 8,
+    13–16).
+- **Complete functional surface across eight integrated areas:**
+  1. **Application Shell, Sign-in, RBAC Navigation, Shared Design System & Component Kit (`T49`):**
+     Persistent left navigation rail (Dashboard, Scenarios, Instances, Knowledge Center,
+     Evaluation & POC Operations, Administration), top context bar (active user, tenant,
+     session state), sign-in/sign-out and expired-session return-to-route flow,
+     permission-gated routes and menu items, automatic feature-module registration under
+     `frontend/src/features/<area>/`, CSRF + `Idempotency-Key` API client, bundled-package
+     licence inventory, and shared kit (searchable/filterable/sortable/paginated data table,
+     JSON-Schema-subset form generator, status badges, confirmation dialog, notifications,
+     empty/loading/error states, live-update stream/polling helper).
+  2. **Live Operations Dashboard (`T64`):**
+     Real-time operational command center backed by `T59` summary and stream endpoints: KPI
+     tiles linking to filtered views for scenarios, instances (running, launching, failed,
+     expiring within 24 h), live VPN sessions, active users, integration-health roll-up,
+     tenant capacity/quota gauges, permission-scoped recent audit activity, reconciliation
+     orphan alerts, and platform-administrator tenant filtering.
+  3. **Scenarios, Templates Gallery & Revisions/Diff/Approval (`T60`):**
+     Scenario catalogue (search, tag, status and owner filters, create, duplicate, archive,
+     restore, delete, YAML/package import and export), interactive **Templates Gallery**
+     browsing `T51` starter and evaluation templates with variable inputs and one-click
+     scenario creation, immutable revision history, readable structural/graph diff viewer,
+     and role-gated submit/approve actions.
+  4. **n8n-style Visual Designer on Node Definitions + In-Canvas Launch & Executions (`T54`, `T61`):**
+     Infinite dotted-grid Vue Flow canvas hosted inside the shell, reading the `T43`
+     node-definition palette, generating node parameter forms from the definition's JSON
+     Schema subset, marking `T44` node/field/port diagnostics inline, saving drafts with
+     optimistic concurrency and layout outside the content hash, and supporting in-canvas
+     launch (window, variables, target connection/site), live per-node step state from the
+     status stream, executions history with step timelines and compensation details, and
+     confirmed in-canvas lifecycle controls (suspend, resume, extend, reset, redeploy failed
+     node, teardown).
+  5. **Scenario Instances, Lifecycle Ops & Access / VPN Config (`T60`):**
+     Fleet instance list and rich instance detail workspace showing live `RangeState`,
+     expiry countdown with threshold warning, per-node readiness and step timeline,
+     confirmed lifecycle operations (launch, extend, suspend, resume, reset, redeploy single
+     failed node, teardown, operator force-clean-up), and access details (copyable
+     endpoints, console references, `secret://` reference indicators without secret values,
+     and WireGuard/OpenVPN configuration download).
+  6. **Knowledge Center (`T62`):**
+     Published scenario library with search and category/product/tag filters, audience and
+     rights sharing dialog (`private`, named users/groups, `tenant`, `platform`; `view`,
+     `use`, `edit`), one-click "Use this scenario" (independent copy opening in the
+     designer) and direct "Launch", XSS-safe Markdown demo script reader and split-pane
+     versioned editor, HTTP-range-seeking video player plus client-side size-checked
+     uploader and external-link display (never server-fetched), attachment list with
+     checksum verification status, and entry version/origin lineage.
+  7. **Administration Suite (`T63`):**
+     Users (invite, edit, enable/disable with last-platform-admin guard, sessions), Roles &
+     Permission Catalog Editor (grouped read-only catalog, custom role builder blocking
+     unheld permissions with explanation, scoped assignments, effective-permission
+     inspector), Connections (type-schema forms, write-only `secret://` credentials, test
+     connection probe status/reason, secret rotation, dependent-usage guard on delete),
+     Integration Health Board (live status, last check, latency, reason, history, "check
+     now", maintenance mode), Node Definitions (package upload, screening report,
+     two-person non-author approval, deprecation including platform-template retirement),
+     VPN Sessions (tenant session list and single-session revocation), and Audit Log Viewer
+     & Export.
+  8. **Evaluation & POC Operations UI (`T67`):**
+     Dedicated operations screens over the merged MVP evaluation and POC REST endpoints
+     (keeping the `runs`, `testcases`, `evidence`, `stimulus`, and `poc` backend packages
+     frozen per decision D6): Test-Case Catalog & Explainable Stimulus Resolver preview
+     (`POST /testcases/{id}/resolve`, surfacing adapter bindings or `needs_authoring` /
+     policy rejections with no silent fallback), Evaluation Runs Console (create from
+     resolved plan, manifest-hash multi-role approval, start, live phase timeline,
+     synchronous **Emergency Stop**, range quarantine/lift), Evidence & Scorecard Inspector
+     (hash-reverified manifest, `EvidenceValidity` badge, scorecard breakdown, verified ZIP
+     export, store-unavailable recovery), and POC Charters, Sessions, Stage Gates, Vendor
+     Access, Bake-offs & Closeout.
+
+Tasks affected: **T49**, **T54**, **T58**, **T60**, **T61**, **T62**, **T63**, **T64**, **T66** (updated); new **T67**.

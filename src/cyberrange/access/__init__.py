@@ -48,7 +48,10 @@ from cyberrange.access.errors import (
     GrantNotActiveError,
     RouteMatrixInvalid,
     RoutePolicyViolation,
+    SessionRevocationFailed,
     TeardownIncompleteError,
+    VpnPermissionError,
+    VpnSessionNotFound,
 )
 from cyberrange.access.keys import KeyMaterial, KeyProvider
 from cyberrange.access.matrix import (
@@ -78,6 +81,14 @@ from cyberrange.access.revoker import ReservationAccessRevoker
 from cyberrange.access.route_policy import AccessPolicy, RouteViolation
 from cyberrange.access.scope import build_scope, grantable_nodes
 from cyberrange.access.service import AccessService
+from cyberrange.access.sessions import (
+    VPN_SESSION_REVOKE,
+    VPN_SESSION_VIEW,
+    PeerObservation,
+    SessionGateway,
+    VpnSession,
+    VpnSessionService,
+)
 from cyberrange.access.store import AccessStore, InMemoryAccessStore, SqliteAccessStore
 from cyberrange.access.tunnel_models import (
     TEARDOWN_ORDER,
@@ -95,6 +106,8 @@ __all__ = [
     "ACCESS_VERSION",
     "TEARDOWN_ORDER",
     "TUNNEL_TRANSITIONS",
+    "VPN_SESSION_REVOKE",
+    "VPN_SESSION_VIEW",
     "AccessDeniedError",
     "AccessError",
     "AccessGrant",
@@ -120,6 +133,7 @@ __all__ = [
     "MatrixValidation",
     "NatDesign",
     "OpenVpnBackend",
+    "PeerObservation",
     "QuarantineRecord",
     "RenderedConfig",
     "ReservationAccessRevoker",
@@ -129,6 +143,8 @@ __all__ = [
     "RouteMatrixInvalid",
     "RoutePolicyViolation",
     "RouteViolation",
+    "SessionGateway",
+    "SessionRevocationFailed",
     "SimulatedAccessAdapter",
     "SiteToSiteService",
     "SqliteAccessStore",
@@ -144,6 +160,10 @@ __all__ = [
     "TunnelValidationReport",
     "ValidationCheck",
     "VpnBackend",
+    "VpnPermissionError",
+    "VpnSession",
+    "VpnSessionNotFound",
+    "VpnSessionService",
     "WireGuardBackend",
     "access_manifest",
     "build_scope",

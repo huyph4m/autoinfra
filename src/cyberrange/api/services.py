@@ -34,6 +34,7 @@ Time and IDs are injected (``clock``, ``ids``): production uses ``SystemClock`` 
 
 from __future__ import annotations
 
+import os
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -46,9 +47,11 @@ from cyberrange.access import (
     InMemoryAccessStore,
     ReservationAccessRevoker,
     SqliteAccessStore,
+    VpnSessionService,
 )
 from cyberrange.access.keys import KeyProvider
 from cyberrange.access.testing import FakeKeyProvider
+from cyberrange.access_gateway import GatewayClient, SessionBridge, build_vpn_gateway
 from cyberrange.adapters import (
     AdapterRegistry,
     CapabilityManifest,
@@ -85,16 +88,31 @@ from cyberrange.catalog import (
     install_starters,
 )
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
-from cyberrange.connections import ConnectionService, build_connection_service
+from cyberrange.connections import (
+    CatalogConnectionPermissions,
+    ConnectionService,
+    build_connection_service,
+)
+from cyberrange.dashboard import (
+    DashboardHealthSink,
+    DashboardService,
+    DashboardStore,
+    InMemoryDashboardStore,
+    ObservedAuditStore,
+    SqliteDashboardStore,
+)
 from cyberrange.domain import (
     ApprovalRecord,
     Clock,
     DomainValidationError,
     IdFactory,
     IdPrefix,
+    NotFoundError,
+    Principal,
     QuotaRequest,
     RandomIdFactory,
     Role,
+    RunState,
     SystemClock,
 )
 from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
@@ -105,6 +123,18 @@ from cyberrange.identity import (
     InMemoryUserStore,
     SqliteSessionStore,
     SqliteUserStore,
+)
+from cyberrange.instances import (
+    EventRecorder,
+    ExpirySweeper,
+    InMemoryInstanceStore,
+    InMemoryPlanStore,
+    InstanceService,
+    InstanceStore,
+    LaunchGate,
+    ObservedWorkflowStore,
+    SqliteInstanceStore,
+    SqlitePlanStore,
 )
 from cyberrange.integrations import (
     IntegrationHealthService,
@@ -119,6 +149,14 @@ from cyberrange.inventory import (
     SqliteInventoryStore,
     StaticQuotaLimits,
     sample_inventory,
+)
+from cyberrange.knowledge import (
+    FilesystemBlobStore,
+    InMemoryKnowledgeStore,
+    KnowledgeService,
+    KnowledgeStore,
+    Limits,
+    SqliteKnowledgeStore,
 )
 from cyberrange.poc import (
     BakeOffService,
@@ -229,6 +267,20 @@ class Services:
     catalog with the role source as the custom-role resolver; probing through the mock."""
     integration_health: IntegrationHealthService
     """Health of integrations (task T50); checks run when a scheduler ticks or on demand."""
+    instances: InstanceService
+    """Instances of scenarios (task T53): launch, day-two operations, status and expiry."""
+    instance_sweeper: ExpirySweeper
+    """One expiry pass per ``tick``; a deployment runs ``serve`` on a thread."""
+    vpn_gateway: GatewayClient
+    """The WireGuard gateway the session list reads and revocation acts on: the in-memory
+    simulated gateway unless the owner opted in to a live one (T56, decision D16)."""
+    vpn_sessions: VpnSessionService
+    """VPN sessions across a tenant's instances: tenant-scoped, revocable singly (T56)."""
+    knowledge: KnowledgeService
+    """The knowledge center (task T55): published scenarios with demo scripts, videos and
+    attachments; also the scenario service's library hook."""
+    dashboard: DashboardService
+    """Live operations dashboard summary and change stream (task T59)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -237,6 +289,55 @@ class Services:
         for closer in reversed(self._closers):
             closer()
         self._closers.clear()
+
+
+class _LateInstances:
+    """The scenario service is built before the instance service (which needs it): this is
+    the ``InstanceLookup`` it holds until :meth:`bind`. Unbound, no scenario has instances."""
+
+    def __init__(self) -> None:
+        self._service: InstanceService | None = None
+
+    def bind(self, service: InstanceService) -> None:
+        self._service = service
+
+    def unarchived(self, scenario_id: str, *, tenant: str) -> Any:
+        if self._service is None:
+            return ()
+        return self._service.unarchived(scenario_id, tenant=tenant)
+
+
+class _LateLibrary:
+    """The scenario service is built before the knowledge service (which needs it): this is
+    the ``LibraryLookup`` it holds until :meth:`bind`. Unbound, there is no library (fail
+    closed: every entry is unknown)."""
+
+    def __init__(self) -> None:
+        self._service: KnowledgeService | None = None
+
+    def bind(self, service: KnowledgeService) -> None:
+        self._service = service
+
+    def snapshot(self, entry_id: str, *, principal: Principal) -> Any:
+        if self._service is None:
+            raise NotFoundError("library entry not found", details={})
+        return self._service.snapshot(entry_id, principal=principal)
+
+
+class _ControllerRuns:
+    """``RunGuard`` over the run controller: runs of a reservation that are not closed."""
+
+    def __init__(self, controller: RunController) -> None:
+        self._controller = controller
+
+    def open_runs(self, tenant: str, reservation_id: str) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                r.id
+                for r in self._controller.list_runs(tenant)
+                if r.reservation_id == reservation_id and r.state is not RunState.CLOSED
+            )
+        )
 
 
 def _bootstrap_approve(clock: Clock, ids: IdFactory) -> Callable[[CapabilityManifest], Any]:
@@ -376,9 +477,10 @@ def _build_services(
             closers.append(close)
         return store
 
-    audit: AuditStore = (
+    audit_inner: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
     )
+    audit: AuditStore = ObservedAuditStore(audit_inner)
     # Roles come from stored assignments (task T48) unless a test supplies its own source;
     # a source that also resolves custom roles (``resolve``) feeds the policy engine too.
     role_source = role_source or RbacRoleSource(
@@ -433,6 +535,8 @@ def _build_services(
         ids=ids,
         audit=audit,
     )
+    late_instances = _LateInstances()
+    late_library = _LateLibrary()
     scenarios = ScenarioService(
         store=track(SqliteScenarioStore(root / "scenarios.db"))
         if sqlite
@@ -443,6 +547,8 @@ def _build_services(
         audit=audit,
         definitions=definitions.lookup,
         templates=templates,
+        instances=late_instances,
+        library=late_library,
     )
 
     inventory = _inventory(settings)
@@ -545,7 +651,8 @@ def _build_services(
         route_matrices=CharterRouteMatrixSource(charters),
         definitions=definitions.lookup,
     )
-    workflow_store = (
+    # Every step and range transition is reported to the instance change stream (T53).
+    workflow_store = ObservedWorkflowStore(
         track(SqliteWorkflowStore(root / "workflow.db")) if sqlite else InMemoryWorkflowStore()
     )
     engine = WorkflowEngine(
@@ -712,17 +819,101 @@ def _build_services(
         resolver=role_source if isinstance(role_source, RoleResolver) else None,
     )
     closers.append(connections.store.close)
+    health_events = DashboardHealthSink()
     integration_health = build_integration_health(
         connections=connections,
         clock=clock,
         ids=ids,
         audit=audit,
         data_dir=root if sqlite else None,
+        events=health_events,
         checks=platform_checks(
             connections=connections, workflow_store=workflow_store, artifacts=artifacts
         ),
     )
     closers.append(integration_health.store.close)
+
+    instance_store: InstanceStore = (
+        track(SqliteInstanceStore(root / "instances.db")) if sqlite else InMemoryInstanceStore()
+    )
+    workflow_store.observe(EventRecorder(instance_store, clock))
+    instances = InstanceService(
+        store=instance_store,
+        scenarios=scenarios,
+        revisions=revisions,
+        compiler=compiler,
+        reservations=reservations,
+        allocations=allocations,
+        lifecycle=lifecycle,
+        workflow=workflow_store,
+        access=access,
+        integrations=integration_health,
+        gate=LaunchGate(policy, quotas),
+        plans=track(SqlitePlanStore(root / "instance-plans.db")) if sqlite else InMemoryPlanStore(),
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        runs=_ControllerRuns(controller),
+    )
+    late_instances.bind(instances)
+    knowledge_store: KnowledgeStore = (
+        track(SqliteKnowledgeStore(root / "knowledge.db")) if sqlite else InMemoryKnowledgeStore()
+    )
+    knowledge = KnowledgeService(
+        store=knowledge_store,
+        blobs=FilesystemBlobStore(settings.knowledge_dir or root / "knowledge"),
+        scenarios=scenarios,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
+        limits=Limits(
+            max_video_bytes=settings.knowledge_max_video_bytes,
+            max_attachment_bytes=settings.knowledge_max_attachment_bytes,
+            tenant_quota_bytes=settings.knowledge_tenant_quota_bytes,
+            upload_ttl_seconds=settings.knowledge_upload_ttl_seconds,
+            max_uploads_per_tenant=settings.knowledge_max_uploads_per_tenant,
+        ),
+    )
+    late_library.bind(knowledge)
+    connections.usage.register(instances.connection_usages)  # type: ignore[attr-defined]
+    vpn_gateway = build_vpn_gateway(
+        clock=clock,
+        environ=os.environ if environ is None else environ,
+        target_for=connections.target_as_system,
+    )
+    vpn_permissions = CatalogConnectionPermissions(
+        role_source if isinstance(role_source, RoleResolver) else None
+    )
+    vpn_sessions = VpnSessionService(
+        store=access_store,
+        access=access,
+        gateway=SessionBridge(vpn_gateway),
+        permissions=vpn_permissions,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
+    dashboard_store: DashboardStore = (
+        track(SqliteDashboardStore(root / "dashboard.db")) if sqlite else InMemoryDashboardStore()
+    )
+    dashboard = DashboardService(
+        store=dashboard_store,
+        scenarios=scenarios,
+        instances=instances,
+        vpn_sessions=vpn_sessions,
+        identity=identity,
+        integrations=integration_health,
+        inventory=inventory,
+        reservations=reservations,
+        quotas=quotas,
+        policy=policy,
+        audit=audit,
+        clock=clock,
+        ids=ids,
+        permissions=vpn_permissions,
+        known_tenants=tuple(settings.tenant_quotas.keys()),
+    )
 
     return Services(
         settings=settings,
@@ -767,5 +958,11 @@ def _build_services(
         role_source=role_source,
         connections=connections,
         integration_health=integration_health,
+        instances=instances,
+        instance_sweeper=ExpirySweeper(instances),
+        vpn_gateway=vpn_gateway,
+        vpn_sessions=vpn_sessions,
+        knowledge=knowledge,
+        dashboard=dashboard,
         _closers=closers,
     )

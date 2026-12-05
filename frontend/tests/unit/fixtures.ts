@@ -1,4 +1,4 @@
-import type { TopologyDoc } from '../../src/model/types'
+import type { TopologyDoc } from '../../src/features/designer/model/types'
 
 export function sample(): TopologyDoc {
   return {

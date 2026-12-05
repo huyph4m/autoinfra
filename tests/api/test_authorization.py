@@ -120,8 +120,12 @@ def test_a_principal_without_the_role_is_forbidden_on_every_route(world: World) 
         if route.filtered_list:
             continue
         response = _send(world, route, TRAINEE)
-        assert response.status_code == 403, (route.method, route.path, response.text)
         body = response.json()
+        if route.view_gated:  # invariant 16: the answer a missing instance gets
+            assert response.status_code == 404, (route.method, route.path, response.text)
+            assert body["code"] == "instance_not_found" and body["details"] == {}
+            continue
+        assert response.status_code == 403, (route.method, route.path, response.text)
         assert body["code"] == "policy_denied" and body["status"] == 403
         assert body["details"]["rule_ids"]
 

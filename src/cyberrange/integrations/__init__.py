@@ -30,6 +30,7 @@ from cyberrange.integrations.service import (
     PreflightDecision,
     Subject,
     TickReport,
+    screen_maintenance_note,
 )
 from cyberrange.integrations.store import HealthStore, InMemoryHealthStore, SqliteHealthStore
 
@@ -65,4 +66,5 @@ __all__ = [
     "is_integration_id",
     "platform_checks",
     "platform_id",
+    "screen_maintenance_note",
 ]
