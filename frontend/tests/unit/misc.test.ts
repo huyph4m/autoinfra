@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { counts, indexDiagnostics, worstSeverity } from '../../src/model/diagnostics'
-import { ImportError, exportJson, exportYaml, parseDocument } from '../../src/model/documents'
-import { History } from '../../src/model/history'
-import { isValidName, uniqueName } from '../../src/model/ids'
-import { defaultsOf, paramProblem } from '../../src/model/params'
-import type { Diagnostic } from '../../src/model/types'
+import { counts, indexDiagnostics, worstSeverity } from '../../src/features/designer/model/diagnostics'
+import { ImportError, exportJson, exportYaml, parseDocument } from '../../src/features/designer/model/documents'
+import { History } from '../../src/features/designer/model/history'
+import { isValidName, uniqueName } from '../../src/features/designer/model/ids'
+import { defaultsOf, paramProblem } from '../../src/features/designer/model/params'
+import type { Diagnostic } from '../../src/features/designer/model/types'
 import { sample } from './fixtures'
 
 describe('history', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { autoLayout } from '../../src/model/layout'
-import { contentKey, graphToTopology, isComponent, isNote, topologyToGraph } from '../../src/model/mapping'
+import { autoLayout } from '../../src/features/designer/model/layout'
+import { contentKey, graphToTopology, isComponent, isNote, topologyToGraph } from '../../src/features/designer/model/mapping'
 import { sample } from './fixtures'
 
 describe('graph <-> topology mapping', () => {
