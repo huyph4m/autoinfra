@@ -26,7 +26,8 @@ export default defineConfig({
     {
       name: 'app',
       testDir: 'e2e',
-      testMatch: ['*/*.spec.ts'],
+      testMatch: ['**/*.spec.ts'],
+      testIgnore: ['designer.spec.ts', 'screenshots.spec.ts'],
       use: {
         baseURL: 'http://127.0.0.1:8766',
       },
