@@ -185,8 +185,10 @@ On the local macOS development host (untracked environment outside VCS):
 
 Work is delivered as tasks from `docs/tasks/BACKLOG.md` through the Antigravity swarm
 workflow (`docs/process.md`): **Coordinator (Orchestrator)** on `gemini-4-neon-high`
-dispatches **Worker** agents (`gemini-4-carbon-high`, `workspace:"share"`) on isolated
-worktrees/branches, verified by an independent **Reviewer** agent (`gemini-4-carbon-high`)
+dispatches **Worker** agents (`worker_heavy` on `claude-opus-5-5-medium`, max 2 parallel;
+`worker_fast` on `gemini-4-carbon-medium`, `workspace:"share"`) on isolated
+worktrees/branches per the Worker Model Routing Policy in `GEMINI.md` / `docs/process.md`,
+verified by an independent **Reviewer** agent (`claude-sonnet-5-5-medium`)
 inheriting `.claude/agents/` (mirrored in `.agents/agents/`), then reviewed and merged
 `--no-ff` by the coordinator. Read `docs/process.md` before starting or reviewing a task.
 Workers touch only the paths their task owns; shared files (`pyproject.toml`, `CLAUDE.md`,

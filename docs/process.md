@@ -8,9 +8,26 @@ Canonical role descriptions and 5-step rules live in `.claude/agents/worker.md` 
 
 | Role | Model | Does | Does not |
 |---|---|---|---|
-| Coordinator (Orchestrator) | Gemini 4 Neon High (`gemini-4-neon-high`) | Spawns swarm worktrees, dispatches workers and reviewers, performs final review, merges `--no-ff` into `agy/cyber-range-mvp`, updates the backlog | Skip the reviewer; merge a `CHANGES_REQUESTED` branch |
-| Worker | Gemini 4 Carbon High (`gemini-4-carbon-high`) | Inherits `.claude/agents/worker.md` (`.agents/agents/worker.md`); implements one task on its task branch inside its `workspace:"share"` worktree, with tests, and commits | Touch paths outside the task's "Owns" list; merge; edit the backlog; push to remote |
-| Reviewer | Gemini 4 Carbon High (`gemini-4-carbon-high`) | Inherits `.claude/agents/reviewer.md` (`.agents/agents/reviewer.md`); independently verifies the author's worktree and task branch against its spec and `CLAUDE.md` / `GEMINI.md`; writes a verdict | Edit source or test code; approve with failing gates |
+| Coordinator (Orchestrator) | Gemini 4 Neon High (`gemini-4-neon-high`) | Spawns swarm worktrees, dispatches workers per the Worker Model Routing Policy and reviewers, performs final review, merges `--no-ff` into `agy/cyber-range-mvp`, updates the backlog | Skip the reviewer; merge a `CHANGES_REQUESTED` branch |
+| Worker (`worker_heavy` / `worker_fast`) | `worker_heavy`: Claude Opus 5.5 Medium (`claude-opus-5-5-medium`, max 2 parallel) · `worker_fast`: Gemini 4 Carbon Medium (`gemini-4-carbon-medium`) | Inherits `.claude/agents/worker.md` (`.agents/agents/worker.md`); implements one task on its task branch inside its `workspace:"share"` worktree, with tests, and commits | Touch paths outside the task's "Owns" list; merge; edit the backlog; push to remote |
+| Reviewer | Claude Sonnet 5.5 Medium (`claude-sonnet-5-5-medium`) | Inherits `.claude/agents/reviewer.md` (`.agents/agents/reviewer.md`); independently verifies the author's worktree and task branch against its spec and `CLAUDE.md` / `GEMINI.md`; writes a verdict | Edit source or test code; approve with failing gates |
+
+## Worker Model Routing Policy
+
+When delegating subtasks to workers, route based on task complexity and current quota balance (~65% Claude Opus / ~35% Gemini Carbon):
+
+1. **Assign to `worker_heavy` (Claude Opus 5.5 Medium — `claude-opus-5-5-medium`) when:**
+   - The task spans 3+ files, involves architectural refactoring, complex state/async logic, or subtle bug root-cause analysis.
+   - A previous subtask failed verification from the Reviewer (`Claude Sonnet 5.5 Medium`).
+   - Tasks require deep reasoning where avoiding multi-turn retries saves overall quota.
+
+2. **Assign to `worker_fast` (Gemini 4 Carbon Medium — `gemini-4-carbon-medium`) when:**
+   - The task is isolated to 1–2 files with clear specs (boilerplate, CRUD endpoints, UI styling, unit tests, type definitions, or documentation).
+   - Running quick mechanical edits or formatting passes.
+
+3. **Quota Protection Rule:**
+   - Never run more than 2 `worker_heavy` agents in parallel to preserve the 5-hour rolling limit.
+   - If either worker tier hits a rate limit or 429 error, immediately reroute pending subtasks to the other worker tier.
 
 Active integration branch: **`agy/cyber-range-mvp`** (branched from `claude/cyber-range-mvp` at `d06cac5`).
 
