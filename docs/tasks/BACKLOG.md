@@ -1402,20 +1402,20 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T46 | Connections, secret references, adapter connection and health probe | H-T30, H-T06 adj. | M1 | T45 | TR-8 TR-10 | merged |
 | T47 | Scenario service | H-T26 | M1 | T44 T45 | TR-3 | merged |
 | T48 | Role and permission management | H-T29 | M1 | T41 T45 | TR-9 | merged |
-| T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | in_progress |
+| T49 | Web application shell and sign-in | H-T34 | M2 | T45 | TR-2 | merged |
 | T50 | Integration health | H-T31 | M2 | T46 | TR-10 | merged |
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | merged |
 | T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | merged |
 | T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | merged |
-| T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | pending |
+| T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | in_progress |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | merged |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | merged |
 | T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | in_progress |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | in_progress |
-| T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | pending |
+| T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | in_progress |
 | T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | pending |
-| T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | pending |
+| T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | in_progress |
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | pending |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | pending |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
@@ -1662,7 +1662,7 @@ Acceptance:
 ## T49 — Web application shell and sign-in
 
 **From:** H-T34. Decision D8; amendment A3.
-**Owns:** `frontend/` project files (package manifest, lock file, build/lint/test config), `frontend/src/shell/`, `frontend/src/main.ts`, `frontend/src/App.vue`, `frontend/e2e/shell/`, `src/cyberrange/web/`, `tests/web/shell/`; moving the existing designer under `frontend/src/features/designer/` without behaviour change.
+**Owns:** `frontend/` project files (package manifest, lock file, build/lint/test config), `frontend/src/shell/`, `frontend/src/main.ts`, `frontend/src/App.vue`, `frontend/e2e/shell/`, `src/cyberrange/web/`, `tests/web/shell/`; moving the existing designer under `frontend/src/features/designer/` without behaviour change; widened by the orchestrator: `tests/web/test_designer_contract.py` (designer path update), `frontend/tests/unit/` (import updates + shell unit tests), `frontend/e2e/serve.py` (session-based E2E server support).
 **Depends:** T45
 
 **Approved front-end dependencies (added before dispatch on `task/setup-agy-memory-ui-plan`):**
