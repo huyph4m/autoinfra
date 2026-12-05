@@ -875,6 +875,7 @@ def use_entry(
     def work() -> UsedView:
         created = g.s.scenarios.create_from_library(
             Caller.of(g.principal),
+            principal=g.principal,
             entry_id=eid,
             title=body.title,
             project=body.project,
@@ -933,6 +934,7 @@ def launch_entry(
         def copy() -> UsedView:
             created = scenarios.create_from_library(
                 caller,
+                principal=g.principal,
                 entry_id=eid,
                 title=body.title,
                 project=body.project,

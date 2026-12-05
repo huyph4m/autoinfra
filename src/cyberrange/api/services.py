@@ -100,6 +100,7 @@ from cyberrange.domain import (
     IdFactory,
     IdPrefix,
     NotFoundError,
+    Principal,
     QuotaRequest,
     RandomIdFactory,
     Role,
@@ -307,10 +308,10 @@ class _LateLibrary:
     def bind(self, service: KnowledgeService) -> None:
         self._service = service
 
-    def snapshot(self, entry_id: str, *, tenant: str, user: str) -> Any:
+    def snapshot(self, entry_id: str, *, principal: Principal) -> Any:
         if self._service is None:
             raise NotFoundError("library entry not found", details={})
-        return self._service.snapshot(entry_id, tenant=tenant, user=user)
+        return self._service.snapshot(entry_id, principal=principal)
 
 
 class _ControllerRuns:

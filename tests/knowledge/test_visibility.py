@@ -90,7 +90,7 @@ def read_paths(
         "assets": lambda: service.assets(who, eid),
         "open_asset": lambda: service.open_asset(who, eid, asset_id).handle.close(),
         "list": lambda: [r for r in service.list(who) if r.entry.id == eid] or _gone(),
-        "snapshot": lambda: service.snapshot(eid, tenant=who.tenant, user=who.id),
+        "snapshot": lambda: service.snapshot(eid, principal=who),
     }
 
 
@@ -244,4 +244,4 @@ def test_a_platform_entry_is_never_editable_by_other_tenants_and_is_listed_there
         world.service.set_script(ZED, detail.entry.id, "# no")
     with pytest.raises(PolicyDeniedError):
         world.service.unpublish(ZADMIN, detail.entry.id)  # manage is per tenant
-    assert world.service.snapshot(detail.entry.id, tenant="globex", user="zed").title
+    assert world.service.snapshot(detail.entry.id, principal=ZED).title

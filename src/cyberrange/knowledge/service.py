@@ -707,21 +707,19 @@ class KnowledgeService:
 
     # ================================================================== use
 
-    def snapshot(
-        self, entry_id: str, *, tenant: str, user: str, principal: Principal | None = None
-    ) -> LibrarySnapshot:
+    def snapshot(self, entry_id: str, *, principal: Principal) -> LibrarySnapshot:
         """The scenario service's library hook (:class:`~cyberrange.scenarios.LibraryLookup`):
-        the current snapshot of a *published* entry if ``user`` of ``tenant`` holds the *use*
-        right through the entry's audience; otherwise ``EntryNotFoundError`` (an entry the
-        caller may not use is indistinguishable from none). The pinned digest is re-checked.
-        When ``principal`` is given it must also hold ``knowledge.view`` (nobody copies an
-        entry they cannot list); without it only the audience is checked."""
+        the current snapshot of a *published* entry if ``principal`` holds ``knowledge.view``
+        and the *use* right through the entry's audience; otherwise ``EntryNotFoundError`` (an
+        entry the caller may not use is indistinguishable from none). The pinned digest is
+        re-checked. Fails closed: there is no unchecked path."""
         try:
             entry = self._store.get_entry(entry_id)
         except EntryNotFoundError:
             raise EntryNotFoundError("library entry not found", details={}) from None
+        tenant, user = principal.tenant, principal.id
         held = self.audience_right(tenant, user, entry)
-        if principal is not None and not self._holds(principal, KNOWLEDGE_VIEW):
+        if not self._holds(principal, KNOWLEDGE_VIEW):
             held = None  # the same answer as an entry the audience does not reach
         if not entry.published or held is None or not held.covers(Right.USE):
             raise EntryNotFoundError("library entry not found", details={})

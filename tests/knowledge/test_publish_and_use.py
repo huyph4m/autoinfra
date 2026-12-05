@@ -99,7 +99,7 @@ def test_the_entry_pins_the_revision_digest_and_ignores_later_source_changes(
     again = world.service.get(ALICE, detail.entry.id)
     assert again.version.revision_digest == revision.content_hash
     assert len(again.version.topology.nodes) == 1
-    snapshot = world.service.snapshot(detail.entry.id, tenant="acme", user="alice")
+    snapshot = world.service.snapshot(detail.entry.id, principal=ALICE)
     assert snapshot.topology.compute_hash() == revision.content_hash
 
 
@@ -142,8 +142,10 @@ def test_a_new_version_can_repin_the_latest_revision_and_old_versions_stay(world
 
 def test_use_creates_an_independent_scenario_with_the_origin_recorded(world: World) -> None:
     detail = world.publish(ALICE)
-    snapshot = world.service.snapshot(detail.entry.id, tenant="acme", user="bob")
-    copy = world.scenarios.create_from_library(Caller.of(BOB), entry_id=detail.entry.id)
+    snapshot = world.service.snapshot(detail.entry.id, principal=BOB)
+    copy = world.scenarios.create_from_library(
+        Caller.of(BOB), principal=BOB, entry_id=detail.entry.id
+    )
     assert copy.owner == "bob" and copy.title == METADATA["title"]
     assert copy.origin == Origin(
         kind="library_entry", id=detail.entry.id, topology_hash=snapshot.topology.compute_hash()
@@ -168,9 +170,9 @@ def test_view_only_audience_cannot_use(world: World) -> None:
         ALICE, sharing=EntrySharing(audience=EntryAudience.TENANT, right=Right.VIEW)
     )
     with pytest.raises(EntryNotFoundError):
-        world.service.snapshot(detail.entry.id, tenant="acme", user="bob")
+        world.service.snapshot(detail.entry.id, principal=BOB)
     with pytest.raises(EntryNotFoundError):
-        world.scenarios.create_from_library(Caller.of(BOB), entry_id=detail.entry.id)
+        world.scenarios.create_from_library(Caller.of(BOB), principal=BOB, entry_id=detail.entry.id)
     with pytest.raises(PolicyDeniedError) as err:
         world.service.use_right(BOB, detail.entry.id)
     assert err.value.code == "library_right_required"
@@ -180,15 +182,15 @@ def test_view_only_audience_cannot_use(world: World) -> None:
 def test_unpublishing_hides_the_entry_but_keeps_copies_and_their_origin(world: World) -> None:
     detail = world.publish(ALICE)
     eid = detail.entry.id
-    copy = world.scenarios.create_from_library(Caller.of(BOB), entry_id=eid)
+    copy = world.scenarios.create_from_library(Caller.of(BOB), principal=BOB, entry_id=eid)
     hidden = world.service.unpublish(ALICE, eid)
     assert not hidden.entry.published
     # hidden from new use, everywhere, even for the owner's own use
-    for user in ("bob", "alice"):
+    for who in (BOB, ALICE):
         with pytest.raises(EntryNotFoundError):
-            world.service.snapshot(eid, tenant="acme", user=user)
+            world.service.snapshot(eid, principal=who)
     with pytest.raises(EntryNotFoundError):
-        world.scenarios.create_from_library(Caller.of(BOB), entry_id=eid)
+        world.scenarios.create_from_library(Caller.of(BOB), principal=BOB, entry_id=eid)
     with pytest.raises(EntryNotFoundError):
         world.service.get(BOB, eid)
     assert world.service.list(BOB) == ()
@@ -200,7 +202,7 @@ def test_unpublishing_hides_the_entry_but_keeps_copies_and_their_origin(world: W
     with pytest.raises(EntryStateError):
         world.service.unpublish(ALICE, eid)
     assert world.service.republish(ALICE, eid).entry.published
-    assert world.service.snapshot(eid, tenant="acme", user="bob").entry_id == eid
+    assert world.service.snapshot(eid, principal=BOB).entry_id == eid
 
 
 def test_every_state_change_is_audited_with_the_actor_and_the_entry(world: World) -> None:

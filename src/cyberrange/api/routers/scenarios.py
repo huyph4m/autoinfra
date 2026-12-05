@@ -366,6 +366,7 @@ def create_scenario(
         elif body.library_entry_id is not None:
             created = svc.create_from_library(
                 caller,
+                principal=g.principal,
                 entry_id=body.library_entry_id,
                 title=body.title,
                 project=body.project,

@@ -185,8 +185,8 @@ def build(tmp_path: Path, kind: str, *, limits: Limits | None = None) -> World:
     late: dict[str, Any] = {}
 
     class Library:
-        def snapshot(self, entry_id: str, *, tenant: str, user: str) -> Any:
-            return late["service"].snapshot(entry_id, tenant=tenant, user=user)
+        def snapshot(self, entry_id: str, *, principal: Principal) -> Any:
+            return late["service"].snapshot(entry_id, principal=principal)
 
     scenarios = ScenarioService(
         store=InMemoryScenarioStore()
