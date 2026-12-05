@@ -17,8 +17,9 @@ from cyberrange.domain import LinkType, NodeType, Plane, PortType
 from cyberrange.topology import compat
 
 ROOT = Path(__file__).resolve().parents[2]
-CLIENT = ROOT / "frontend" / "src" / "api" / "client.ts"
-RULES = ROOT / "frontend" / "src" / "model" / "compat-rules.json"
+DESIGNER_SRC = ROOT / "frontend" / "src" / "features" / "designer"
+CLIENT = DESIGNER_SRC / "api" / "client.ts"
+RULES = DESIGNER_SRC / "model" / "compat-rules.json"
 OPENAPI = ROOT / "docs" / "openapi.json"
 FRONTEND_SRC = ROOT / "frontend" / "src"
 
@@ -106,9 +107,9 @@ def test_default_planes_in_sync_with_the_domain() -> None:
 
 
 def _listed(name: str) -> list[str]:
-    source = (FRONTEND_SRC / "model" / "types.ts").read_text()
+    source = (DESIGNER_SRC / "model" / "types.ts").read_text()
     block = re.search(rf"export const {name} = \[(.*?)\] as const", source, re.S)
-    assert block, f"{name} is not exported by frontend/src/model/types.ts"
+    assert block, f"{name} is not exported by frontend/src/features/designer/model/types.ts"
     return re.findall(r"'([a-z0-9_]+)'", block.group(1))
 
 
@@ -125,14 +126,14 @@ def test_frontend_vocabularies_match_the_domain_enums() -> None:
 
 
 def test_icon_set_covers_every_node_type() -> None:
-    icons = (FRONTEND_SRC / "components" / "Icon.vue").read_text()
+    icons = (DESIGNER_SRC / "components" / "Icon.vue").read_text()
     missing = [t.value for t in NodeType if f"{t.value}:" not in icons]
     assert not missing, f"no icon for node types: {missing}"
 
 
 @pytest.mark.parametrize("name", ["compat-rules.json"])
 def test_rules_file_is_valid_json(name: str) -> None:
-    assert isinstance(json.loads((FRONTEND_SRC / "model" / name).read_text()), dict)
+    assert isinstance(json.loads((DESIGNER_SRC / "model" / name).read_text()), dict)
 
 
 def test_the_frontend_lists_every_monitor_kind_including_evidence_store() -> None:

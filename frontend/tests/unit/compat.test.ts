@@ -7,8 +7,8 @@ import {
   isCompatible,
   pickLinkType,
   retypeProblem,
-} from '../../src/model/compat'
-import { LINK_TYPES, PORT_TYPES } from '../../src/model/types'
+} from '../../src/features/designer/model/compat'
+import { LINK_TYPES, PORT_TYPES } from '../../src/features/designer/model/types'
 import { sample } from './fixtures'
 
 describe('port/link compatibility', () => {

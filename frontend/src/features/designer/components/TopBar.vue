@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { authStore } from '../../../shell/auth/store'
 import { counts } from '../model/diagnostics'
 import { useDesigner } from '../state/designer'
 import Icon from './Icon.vue'
@@ -52,6 +53,6 @@ function rename(e: Event) {
       <button class="btn primary" :disabled="d.saving || d.validating" data-testid="submit" @click="d.submitForReview()"><Icon name="play" :size="14" /> Submit for review</button>
     </div>
     <button class="icon-btn" title="Keyboard shortcuts" aria-label="Keyboard shortcuts" @click="d.openDialog('shortcuts')"><Icon name="keyboard" /></button>
-    <button class="icon-btn" title="Identity" aria-label="Identity" data-testid="identity" @click="d.openDialog('identity')"><Icon name="user" /></button>
+    <button v-if="authStore.state.nonProductionHeaderMode && !authStore.isAuthenticated.value" class="icon-btn" title="Identity" aria-label="Identity" data-testid="identity" @click="d.openDialog('identity')"><Icon name="user" /></button>
   </header>
 </template>

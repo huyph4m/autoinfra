@@ -2,6 +2,8 @@
 // request stays on the page origin. The MVP's header-based test identity is configurable
 // (stored in this browser only); a production identity provider authenticates by cookie or
 // gateway and needs no headers.
+import { CSRF_HEADER, TENANT_HEADER } from '../../../shell/api/client'
+import { authStore } from '../../../shell/auth/store'
 import type {
   DiagnosticsView,
   DiffView,
@@ -63,13 +65,20 @@ export function currentIdentity(): Identity | null {
   return identity
 }
 
-function headers(extra?: Record<string, string>): Record<string, string> {
+function headers(method: string, extra?: Record<string, string>): Record<string, string> {
   const h: Record<string, string> = { Accept: 'application/json', ...extra }
   if (identity) {
     h['X-Test-Principal'] = identity.principal
     h['X-Test-Tenant'] = identity.tenant
     h['X-Test-Roles'] = identity.roles
     if (identity.projects) h['X-Test-Projects'] = identity.projects
+  } else if (authStore.isAuthenticated.value) {
+    if (authStore.state.activeTenant) {
+      h[TENANT_HEADER] = authStore.state.activeTenant
+    }
+    if (method !== 'GET' && authStore.state.csrfToken) {
+      h[CSRF_HEADER] = authStore.state.csrfToken
+    }
   }
   return h
 }
@@ -79,7 +88,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   const res = await fetch(`${API}${path}${qs}`, {
     method,
     credentials: 'same-origin',
-    headers: headers(body === undefined ? undefined : { 'Content-Type': 'application/json' }),
+    headers: headers(method, body === undefined ? undefined : { 'Content-Type': 'application/json' }),
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {
@@ -88,6 +97,9 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
       problem = (await res.json()) as Partial<Problem>
     } catch {
       /* not a problem document */
+    }
+    if (res.status === 401 && !identity && authStore.isAuthenticated.value) {
+      authStore.handleSessionExpired()
     }
     throw new ApiError(
       res.status,

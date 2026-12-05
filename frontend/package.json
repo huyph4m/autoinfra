@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Topology designer for the cyber range platform (Vue 3 + Vue Flow)",
+  "description": "Unified web application shell and topology designer for the Cyber Range Platform (Vue 3 + Vue Flow + Vue Router)",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
