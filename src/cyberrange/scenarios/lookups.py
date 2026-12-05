@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from cyberrange.domain import CanvasLayout, Topology
+from cyberrange.domain import CanvasLayout, Principal, Topology
 
 
 @dataclass(frozen=True)
@@ -68,9 +68,10 @@ class LibrarySnapshot:
 
 @runtime_checkable
 class LibraryLookup(Protocol):
-    def snapshot(self, entry_id: str, *, tenant: str, user: str) -> LibrarySnapshot:
-        """The entry's snapshot if ``user`` of ``tenant`` may use it; otherwise raise
-        ``NotFoundError`` (an entry the caller may not use is indistinguishable from none)."""
+    def snapshot(self, entry_id: str, *, principal: Principal) -> LibrarySnapshot:
+        """The entry's snapshot if ``principal`` may use it (the audience's use right and the
+        permission to view the library); otherwise raise ``NotFoundError`` (an entry the caller
+        may not use is indistinguishable from none)."""
         ...
 
 

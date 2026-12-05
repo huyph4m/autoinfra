@@ -145,6 +145,25 @@ class Settings(BaseModel):
     instance_sweeper_period_seconds: float = Field(default=30.0, gt=0, le=3600)
     """How often the sweeper looks for instances to warn or expire."""
     audit_page_max: int = Field(default=500, ge=1, le=5000)
+    knowledge_dir: Path | None = None
+    """Where the knowledge center keeps uploaded demo videos and attachments (task T55), as
+    content-addressed files. Default: ``knowledge/`` under ``data_dir`` (or the temporary
+    directory with in-memory storage)."""
+    knowledge_max_video_bytes: int = Field(
+        default=500 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024 * 1024
+    )
+    """Largest uploaded demo video (decision D12: default 500 MB)."""
+    knowledge_max_attachment_bytes: int = Field(
+        default=25 * 1024 * 1024, ge=1024, le=4 * 1024 * 1024 * 1024
+    )
+    knowledge_tenant_quota_bytes: int = Field(
+        default=5 * 1024 * 1024 * 1024, ge=1024, le=1024 * 1024 * 1024 * 1024
+    )
+    """Per-tenant limit on stored plus in-flight knowledge center upload bytes."""
+    knowledge_upload_ttl_seconds: int = Field(default=24 * 60 * 60, ge=60, le=30 * 24 * 3600)
+    """An upload not completed in this time is abandoned and reaped (frees its quota)."""
+    knowledge_max_uploads_per_tenant: int = Field(default=20, ge=1, le=1000)
+    """Uploads in progress at once per tenant."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -161,7 +180,9 @@ class Settings(BaseModel):
         """Read ``CYBERRANGE_STORAGE``, ``_DATA_DIR``, ``_INVENTORY_FILE``, ``_JOB_EXECUTOR``,
         ``_MAX_REQUEST_BYTES``, ``_HEALTH_SCHEDULER`` (``true``/``false``),
         ``_HEALTH_PERIOD_SECONDS``, ``_INSTANCE_SWEEPER``,
-        ``_INSTANCE_SWEEPER_PERIOD_SECONDS``,
+        ``_INSTANCE_SWEEPER_PERIOD_SECONDS``, ``_KNOWLEDGE_DIR``,
+        ``_KNOWLEDGE_MAX_VIDEO_BYTES``, ``_KNOWLEDGE_MAX_ATTACHMENT_BYTES``,
+        ``_KNOWLEDGE_TENANT_QUOTA_BYTES``,
         ``CYBERRANGE_BOOTSTRAP_ADMIN_{LOGIN,DISPLAY_NAME,TENANT,
         PASSWORD_REF}``, ``CYBERRANGE_BOOTSTRAP_ASSIGNMENTS`` (comma-separated
         ``login:role:tenant``) and ``CYBERRANGE_ESXI_REAL_SITES`` (comma-separated site names that
@@ -182,6 +203,15 @@ class Settings(BaseModel):
             ("health_period_seconds", "CYBERRANGE_HEALTH_PERIOD_SECONDS"),
             ("instance_sweeper", "CYBERRANGE_INSTANCE_SWEEPER"),
             ("instance_sweeper_period_seconds", "CYBERRANGE_INSTANCE_SWEEPER_PERIOD_SECONDS"),
+            ("knowledge_dir", "CYBERRANGE_KNOWLEDGE_DIR"),
+            ("knowledge_max_video_bytes", "CYBERRANGE_KNOWLEDGE_MAX_VIDEO_BYTES"),
+            ("knowledge_max_attachment_bytes", "CYBERRANGE_KNOWLEDGE_MAX_ATTACHMENT_BYTES"),
+            ("knowledge_tenant_quota_bytes", "CYBERRANGE_KNOWLEDGE_TENANT_QUOTA_BYTES"),
+            ("knowledge_upload_ttl_seconds", "CYBERRANGE_KNOWLEDGE_UPLOAD_TTL_SECONDS"),
+            (
+                "knowledge_max_uploads_per_tenant",
+                "CYBERRANGE_KNOWLEDGE_MAX_UPLOADS_PER_TENANT",
+            ),
         ):
             if name in env and env[name] != "":
                 values[field] = env[name]

@@ -96,6 +96,14 @@ VPN_SESSION_VIEW = "vpn.session.view"
 """List the VPN sessions of the caller's tenant's instances (T56)."""
 VPN_SESSION_REVOKE = "vpn.session.revoke"
 """Revoke a single VPN session of the caller's tenant (T56)."""
+KNOWLEDGE_VIEW = "knowledge.view"
+"""Browse, search and read the knowledge center entries the caller's audience reaches (T55)."""
+KNOWLEDGE_PUBLISH = "knowledge.publish"
+"""Publish an approved scenario revision as a library entry and add versions, demo scripts,
+videos and attachments to entries the caller may edit (T55)."""
+KNOWLEDGE_MANAGE = "knowledge.manage"
+"""Curate the library: publish to the platform audience, and unpublish, re-share and change any
+entry of the caller's own tenant (T55)."""
 
 
 def _service_spec(
@@ -218,6 +226,23 @@ _SPECS: tuple[PermissionSpec, ...] = (
         VPN_SESSION_REVOKE,
         "Revoke a single VPN session of the tenant.",
     ),
+    _service_spec(
+        "knowledge",
+        KNOWLEDGE_VIEW,
+        "Browse, search and read knowledge center entries the caller's audience reaches.",
+    ),
+    _service_spec(
+        "knowledge",
+        KNOWLEDGE_PUBLISH,
+        "Publish an approved scenario revision as a library entry; add versions, scripts, "
+        "videos and attachments to entries the caller may edit.",
+    ),
+    _service_spec(
+        "knowledge",
+        KNOWLEDGE_MANAGE,
+        "Curate the library: publish to the platform audience; unpublish, re-share and "
+        "change any entry of the caller's tenant.",
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -276,18 +301,24 @@ _DEFINITION_MANAGE = frozenset({DEFINITION_MANAGE})
 _CONNECTION_USE = frozenset({CONNECTION_USE})
 _INTEGRATION_VIEW = frozenset({INTEGRATION_VIEW})
 _VPN_VIEW = frozenset({VPN_SESSION_VIEW})
+_KNOWLEDGE_VIEW = frozenset({KNOWLEDGE_VIEW})
+_KNOWLEDGE_PUBLISH = frozenset({KNOWLEDGE_VIEW, KNOWLEDGE_PUBLISH})
+_KNOWLEDGE_CURATE = frozenset({KNOWLEDGE_VIEW, KNOWLEDGE_PUBLISH, KNOWLEDGE_MANAGE})
 
 PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyType(
     {
         # Read-only access to definitions.
-        PlatformRole.VIEWER: _VIEWER,
+        PlatformRole.VIEWER: _VIEWER | _KNOWLEDGE_VIEW,
         # Authors topologies and test cases; submitting is not approving.
         PlatformRole.SCENARIO_AUTHOR: _VIEWER
         | _perms(Action.TOPOLOGY_EDIT, Action.TOPOLOGY_SUBMIT, Action.TESTCASE_AUTHOR)
         | _DEFINITION_MANAGE
-        | _CONNECTION_USE,
-        # Curates test-case and catalog knowledge.
-        PlatformRole.KNOWLEDGE_CURATOR: _VIEWER | _perms(Action.TESTCASE_AUTHOR),
+        | _CONNECTION_USE
+        | _KNOWLEDGE_PUBLISH,
+        # Curates test-case and catalog knowledge, and the library (T55).
+        PlatformRole.KNOWLEDGE_CURATOR: _VIEWER
+        | _perms(Action.TESTCASE_AUTHOR)
+        | _KNOWLEDGE_CURATE,
         # Administers the platform: everything except approver-grade permissions and the
         # actions that reach into a range (those stay with range roles and membership) -
         # plus approval of node definitions, the one approver-grade permission an
@@ -306,11 +337,12 @@ topology and POC approvals stay with the range approver roles."""
 
 RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
     {
-        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE,
+        Role.TEMPLATE_OWNER: _DEFINITION_MANAGE | _CONNECTION_USE | _KNOWLEDGE_PUBLISH,
         Role.SECURITY_APPROVER: frozenset({DEFINITION_APPROVE}),
-        # The roles that launch ranges select connections for a launch (T46).
-        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW,
-        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW,
+        # The roles that launch ranges select connections for a launch (T46), read the
+        # library (T55) and view VPN sessions (T56).
+        Role.TRAINER: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW | _KNOWLEDGE_VIEW,
+        Role.RANGE_OPERATOR: _CONNECTION_USE | _INTEGRATION_VIEW | _VPN_VIEW | _KNOWLEDGE_VIEW,
         # A tenant administrator administers its own tenant's users, role assignments and
         # connections.
         Role.TENANT_ADMIN: frozenset(
@@ -324,6 +356,9 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
                 INTEGRATION_MANAGE,
                 VPN_SESSION_VIEW,
                 VPN_SESSION_REVOKE,
+                KNOWLEDGE_VIEW,
+                KNOWLEDGE_PUBLISH,
+                KNOWLEDGE_MANAGE,
             }
         ),
     }

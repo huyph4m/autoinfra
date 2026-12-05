@@ -53,7 +53,10 @@ class Route:
             path = path.replace("{scenario}", _scenario_id(w))
         if "{instance}" in path:
             path = path.replace("{instance}", _instance_id(w))
-        path = path.replace("{node}", "dut")
+        if "{entry}" in path:
+            path = path.replace("{entry}", _entry_id(w))
+        path = path.replace("{asset}", _NO_ASSET).replace("{upload}", _NO_ASSET)
+        path = path.replace("{node}", "dut").replace("{number}", "1")
         return path
 
 
@@ -131,11 +134,77 @@ def _instance_id(w: World) -> str:
     return w.ids["instance"]
 
 
+_NO_ASSET = "ast_999999"  # never exists: a 404 for a member, a 403 for a caller without rights
+
+
+def _entry_id(w: World) -> str:
+    """The ID of a private tenant-a library entry owned by AUTHOR (published once)."""
+    if "entry" not in w.ids:
+        scenario = w.api.post(
+            "/scenarios", AUTHOR, {"title": "Entry sweep", "topology": w.document}
+        )
+        assert scenario.status_code == 201, scenario.text
+        sid = scenario.json()["id"]
+        assert w.api.post(f"/scenarios/{sid}/submit", AUTHOR, {}).status_code == 200
+        assert w.api.post(f"/scenarios/{sid}/approve", AUTHOR, {}).status_code == 200
+        made = w.api.post(
+            "/knowledge/entries",
+            AUTHOR,
+            {"scenario_id": sid, "title": "Sweep entry", "category": "detection"},
+        )
+        assert made.status_code == 201, made.text
+        w.ids["entry"] = made.json()["id"]
+    return w.ids["entry"]
+
+
 def _doc(w: World) -> dict[str, Any]:
     return {"topology": w.document}
 
 
 ROUTES: tuple[Route, ...] = (
+    # knowledge center
+    Route("GET", "/knowledge/entries", resource=False, filtered_list=True),
+    Route(
+        "POST",
+        "/knowledge/entries",
+        lambda w: {"scenario_id": "scn_999999", "title": "T", "category": "detection"},
+        resource=False,
+    ),
+    Route("GET", "/knowledge/entries/{entry}"),
+    Route("GET", "/knowledge/entries/{entry}/versions"),
+    Route("GET", "/knowledge/entries/{entry}/versions/{number}"),
+    Route("POST", "/knowledge/entries/{entry}/versions", lambda w: {"title": "T", "category": "x"}),
+    Route("PUT", "/knowledge/entries/{entry}/sharing", lambda w: {"audience": "tenant"}),
+    Route("POST", "/knowledge/entries/{entry}/unpublish", lambda w: {}),
+    Route("POST", "/knowledge/entries/{entry}/republish", lambda w: {}),
+    Route("PUT", "/knowledge/entries/{entry}/script", lambda w: {"markdown": "# x"}),
+    Route("GET", "/knowledge/entries/{entry}/script"),
+    Route("GET", "/knowledge/entries/{entry}/script/versions"),
+    Route("GET", "/knowledge/entries/{entry}/script/versions/{number}"),
+    Route("PUT", "/knowledge/entries/{entry}/video", lambda w: {"url": "https://v.example.org/x"}),
+    Route("DELETE", "/knowledge/entries/{entry}/video"),
+    Route(
+        "POST",
+        "/knowledge/entries/{entry}/uploads",
+        lambda w: {
+            "kind": "attachment",
+            "name": "a.pdf",
+            "declared_type": "application/pdf",
+            "size": 10,
+        },
+    ),
+    Route("PUT", "/knowledge/uploads/{upload}", params=lambda w: {"offset": "0"}),
+    Route("POST", "/knowledge/uploads/{upload}/complete", lambda w: {}),
+    Route("DELETE", "/knowledge/uploads/{upload}"),
+    Route("GET", "/knowledge/entries/{entry}/assets"),
+    Route("GET", "/knowledge/entries/{entry}/assets/{asset}"),
+    Route("DELETE", "/knowledge/entries/{entry}/assets/{asset}"),
+    Route("POST", "/knowledge/entries/{entry}/use", lambda w: {}),
+    Route(
+        "POST",
+        "/knowledge/entries/{entry}/launch",
+        lambda w: {"window": window(w.env, days=6)},
+    ),
     # scenarios
     Route("GET", "/scenarios", resource=False),
     Route("POST", "/scenarios", lambda w: {"title": "Table scenario"}, resource=False),
