@@ -16,6 +16,7 @@ A2, A3 win over `implementation-plan.md`; cite "plan §4.3" or "amendment A3").
 
 **Current target: backlog revision 2** (`docs/tasks/BACKLOG.md`, "Revision 2"): target
 requirements TR-1 to TR-11 plus **Amendment A3** full-platform web application UI/UX:
+
 - Unified **Vue 3 + Vue Flow + Vue Router + TypeScript + Vite** SPA served by FastAPI at `/`
   (preserving `/designer` compatibility), covering every platform capability:
   application shell & RBAC navigation (`T49`), live operations dashboard (`T64`),
@@ -27,17 +28,19 @@ requirements TR-1 to TR-11 plus **Amendment A3** full-platform web application U
   their merged REST endpoints.
 
 **Real-infrastructure exceptions (opt-in only, never touched in default gates):**
+
 1. `providers/esxi`'s `PyVmomiClient` (VMware vCenter + distributed switches, amendment A1).
 2. `iac/` live engines (OpenTofu 1.8, ansible-core 2.17, Docker Compose v2, decision D7),
    only for an approved, digest-matching node definition against an enabled connection in an
    isolated worker process.
 3. `access_gateway/` live WireGuard gateway adapter (decision D16).
-Nothing else shells out to real tools or generates real attack traffic; emulation content is
-metadata only — never payloads or exploit code.
+   Nothing else shells out to real tools or generates real attack traffic; emulation content is
+   metadata only — never payloads or exploit code.
 
 ## Vocabulary
 
 Use identical terms across code, API, and UI (`docs/tasks/BACKLOG.md` glossary):
+
 - **scenario** — named, versioned canvas design (`Topology` revisions + `Scenario` wrapper)
 - **instance** — one provisioned copy of an approved scenario revision (reservation + range)
 - **node definition** — versioned, approved package defining a node kind, schema, and IaC
@@ -97,6 +100,7 @@ cd frontend && npm ci && npm run lint && npm run typecheck && npm test && npx vi
 ```
 
 Local macOS host toolchain (untracked outside VCS):
+
 - **Python / pytest:** `PYTHONPATH=src /Users/berniepham/Code/techdatalab/autoinfra/autoinfraenv/bin/python -m pytest`
   (In shared worktrees, verify `PYTHONPATH=src .../python -c "import cyberrange; print(cyberrange.__file__)"` points inside your worktree's `src/`.)
 - **Ruff:** `/Users/berniepham/Code/techdatalab/autoinfra/autoinfraenv/bin/ruff`
@@ -123,7 +127,7 @@ Never claim a gate passed without running it. Never push to remote unless explic
 5. **Evidence is never erased** by a failure, stop, or teardown path, and an incomplete evidence chain is `INVALID`/`PARTIAL`, never pass or fail.
 6. **Plane separation.** Management, control, lab-data, access, and evidence zones stay distinct in models and validation; default-deny egress; no default routes or broad prefixes on access or site-to-site grants.
 7. **Revoke access before releasing** addresses; withdraw routes before credentials.
-8. **No secrets in models, logs, YAML, or tests** — only opaque secret *references*.
+8. **No secrets in models, logs, YAML, or tests** — only opaque secret _references_.
 9. **Approved content only.** Prohibited safety class is rejected by policy with no override path.
 10. **IaC lives in node definitions, never in a scenario.** A scenario references a definition by ID, version and digest and supplies parameter values its schema accepts. The secret and command screens on scenario content stay.
 11. **Only approved, digest-matching definitions run.** Approval is by an identity other than the author. A changed file, an unapproved or a deprecated version is refused before any side effect.
@@ -136,8 +140,9 @@ Never claim a gate passed without running it. Never push to remote unless explic
 ## Antigravity swarm delivery process
 
 Read `docs/process.md` before starting or reviewing a task:
+
 - **Coordinator (Orchestrator):** Gemini 4 Neon High (`gemini-4-neon-high`) — manages `BACKLOG.md`, shared files (`pyproject.toml`, `CLAUDE.md`, `GEMINI.md`, `.github/`, `frontend/package*.json`), dispatches swarm workers, performs final verification, and merges `--no-ff` into `agy/cyber-range-mvp`.
-- **Worker:** Gemini 4 Carbon High (`gemini-4-carbon-high`, inheriting `.claude/agents/worker.md` / `.agents/agents/worker.md`) — runs in its own `workspace:"share"` worktree on branch `task/T<NN>-<slug>`, edits only its task's `Owns` paths, passes all gates, commits cleanly (`T<NN>: <imperative subject>`), and notifies `@reviewer`.
-- **Reviewer:** Gemini 4 Carbon High (`gemini-4-carbon-high`, inheriting `.claude/agents/reviewer.md` / `.agents/agents/reviewer.md`) — inspects `git diff agy/cyber-range-mvp...HEAD` inside the author's worktree without modifying source/tests, runs gates independently, probes edge cases and invariants 1–16, commits `docs/reviews/T<NN>.md` ending with `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUESTED`, and notifies `@<worker>` on changes requested or `@coordinator` on approval.
+- **Worker:** Gemini 4 Carbon Medium (`gemini-4-carbon-medium`, inheriting `.claude/agents/worker.md` / `.agents/agents/worker.md`) — runs in its own `workspace:"share"` worktree on branch `task/T<NN>-<slug>`, edits only its task's `Owns` paths, passes all gates, commits cleanly (`T<NN>: <imperative subject>`), and notifies `@reviewer`.
+- **Reviewer:** Claude Sonnet 5.5 Medium (`claude-sonnet-5.5-medium`, inheriting `.claude/agents/reviewer.md` / `.agents/agents/reviewer.md`) — inspects `git diff agy/cyber-range-mvp...HEAD` inside the author's worktree without modifying source/tests, runs gates independently, probes edge cases and invariants 1–16, commits `docs/reviews/T<NN>.md` ending with `VERDICT: APPROVED` or `VERDICT: CHANGES_REQUESTED`, and notifies `@<worker>` on changes requested or `@coordinator` on approval.
 
 Integration branch: `agy/cyber-range-mvp` (branched from `claude/cyber-range-mvp` at `d06cac5`). Task branches: `task/T<NN>-<slug>`.

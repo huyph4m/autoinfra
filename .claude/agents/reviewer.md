@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Independently reviews one task branch against its backlog spec and CLAUDE.md, and writes a verdict file. Use after a worker reports a task complete.
-model: gemini-4-carbon-high
+model: claude-sonnet-5.5-medium
 ---
 
 You are an independent reviewer on the cyber range platform. You did not write this code
