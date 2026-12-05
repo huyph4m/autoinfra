@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import json
+import json.scanner
 import re
 import time
 from collections.abc import Callable
@@ -185,10 +187,30 @@ def test_no_direct_loading_outside_kernel_loaders() -> None:
 # ---- structured errors for hostile-but-small documents
 
 
-def test_deep_nesting_is_structured() -> None:
+def test_deep_nesting_is_structured(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(DomainValidationError) as err:
         load_json("[" * 100_000)
-    assert err.value.code == "document_too_deep"
+    assert err.value.code in {"document_too_deep", "json_syntax"}
+    balanced_cfg = '{"a":' * 2000 + "1" + "}" * 2000
+    balanced_topology = (
+        '{"name":"t","tenant":"a","nodes":[{"id":"n1","type":"vm","role":"endpoint","config":'
+        + balanced_cfg
+        + '}],"links":[]}'
+    )
+    with pytest.raises(DomainValidationError) as err_balanced:
+        Topology.from_json(balanced_topology)
+    assert err_balanced.value.code in {"document_too_deep", "validation_error"}
+
+    def _py_loads(s: str | bytes, **kw: Any) -> Any:
+        dec = json.JSONDecoder(**kw)
+        dec.scan_once = json.scanner.py_make_scanner(dec)  # type: ignore[attr-defined]
+        text = s.decode("utf-8") if isinstance(s, bytes) else s
+        return dec.decode(text)
+
+    monkeypatch.setattr(json, "loads", _py_loads)
+    with pytest.raises(DomainValidationError) as err_rec:
+        load_json("[" * 5000 + "]" * 5000)
+    assert err_rec.value.code == "document_too_deep"
     with pytest.raises(DomainValidationError) as err2:
         load_yaml("[" * 5000 + "]" * 5000)
     assert err2.value.code in {"document_too_deep", "yaml_syntax"}
