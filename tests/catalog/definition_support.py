@@ -17,6 +17,7 @@ from cyberrange.catalog import (
 )
 from cyberrange.domain import (
     FixedClock,
+    PlatformRole,
     Principal,
     RecordingAuditSink,
     SequentialIdFactory,
@@ -39,6 +40,7 @@ class RolePermissionMap:
         self.by_role = {
             AUTHOR_ROLE: {PERMISSION_MANAGE},
             APPROVER_ROLE: {PERMISSION_APPROVE},
+            PlatformRole.PLATFORM_ADMIN.value: {PERMISSION_MANAGE, PERMISSION_APPROVE},
             READER_ROLE: set(),
         }
 
@@ -53,6 +55,7 @@ def who(identity: str, role: str = AUTHOR_ROLE, tenant: str = TENANT) -> Princip
 AUTHOR = who("author-1")
 OTHER_AUTHOR = who("author-2")
 APPROVER = who("approver-1", APPROVER_ROLE)
+PLATFORM_ADMIN = who("admin-1", PlatformRole.PLATFORM_ADMIN.value)
 READER = who("reader-1", READER_ROLE)
 OTHER_TENANT_AUTHOR = who("author-9", tenant=OTHER_TENANT)
 OTHER_TENANT_APPROVER = who("approver-9", APPROVER_ROLE, OTHER_TENANT)
