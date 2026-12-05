@@ -408,6 +408,12 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/vpn/sessions", resource=False, filtered_list=True),
     Route("GET", "/vpn/sessions/{vpn_session}"),
     Route("POST", "/vpn/sessions/{vpn_session}/revoke", lambda w: {"reason": "sweep"}),
+    # operations dashboard (T59): dashboard.view reads summary and stream
+    Route("GET", "/dashboard", resource=False),
+    Route("GET", "/dashboard/stream", resource=False),
+    # dashboard (T59): dashboard.view reads summary and stream (tenant-scoped)
+    Route("GET", "/dashboard", resource=False),
+    Route("GET", "/dashboard/stream", resource=False),
     # roles and assignments (T48): role.view reads, role.manage changes custom roles,
     # role.assign assigns. Absent objects stand in for the ids: a foreign or missing object is
     # the same 404. The caller's own /auth/me/effective-permissions is a session route.

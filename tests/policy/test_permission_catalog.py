@@ -18,6 +18,7 @@ from cyberrange.policy import (
     restricted_permissions,
 )
 from cyberrange.policy.catalog import (
+    DASHBOARD_VIEW,
     DEFINITION_APPROVE,
     DEFINITION_MANAGE,
     RANGE_ROLE_PERMISSIONS,
@@ -46,6 +47,7 @@ def test_every_action_maps_to_exactly_one_permission() -> None:
         "knowledge.view",
         "knowledge.publish",
         "knowledge.manage",
+        DASHBOARD_VIEW,
     }
     assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
@@ -129,6 +131,7 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "connection.use",
             "knowledge.view",
             "knowledge.publish",
+            DASHBOARD_VIEW,
         },
         Role.SECURITY_APPROVER: {DEFINITION_APPROVE},
         Role.TRAINER: {
@@ -136,13 +139,17 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "integration.view",
             "vpn.session.view",
             "knowledge.view",
+            DASHBOARD_VIEW,
         },
         Role.RANGE_OPERATOR: {
             "connection.use",
             "integration.view",
             "vpn.session.view",
             "knowledge.view",
+            DASHBOARD_VIEW,
         },
+        Role.EVALUATOR: {DASHBOARD_VIEW},
+        Role.AUDITOR: {DASHBOARD_VIEW},
         Role.TENANT_ADMIN: {
             "user.manage",
             "role.view",
@@ -156,6 +163,7 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "knowledge.view",
             "knowledge.publish",
             "knowledge.manage",
+            DASHBOARD_VIEW,
         },
     } == RANGE_ROLE_PERMISSIONS
     assert range_role_permissions(["template_owner"]) == {
@@ -163,6 +171,7 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
         "connection.use",
         "knowledge.view",
         "knowledge.publish",
+        DASHBOARD_VIEW,
     }
     assert range_role_permissions(["security_approver", "trainee"]) == {DEFINITION_APPROVE}
     assert range_role_permissions(["trainee", "viewer", "acme.custom", "bogus"]) == frozenset()

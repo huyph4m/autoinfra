@@ -71,6 +71,9 @@ class Instance(DomainModel):
     """The saved connection the launch targeted (an integration ID), if any."""
     reservation_id: Annotated[str, Field(pattern=r"^res_[A-Za-z0-9]{1,64}$")]
     range_id: Annotated[str, Field(pattern=r"^rng_[A-Za-z0-9]{1,64}$")] | None = None
+    range_state: Name | None = None
+    """Latest observed range lifecycle state (maintained by the workflow observer and service
+    operations so bulk listings never need N per-range transition reads)."""
     idempotency_key: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     request_hash: ContentHash
     plan_hash: ContentHash | None = None
