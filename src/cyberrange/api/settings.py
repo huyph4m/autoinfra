@@ -160,6 +160,10 @@ class Settings(BaseModel):
         default=5 * 1024 * 1024 * 1024, ge=1024, le=1024 * 1024 * 1024 * 1024
     )
     """Per-tenant limit on stored plus in-flight knowledge center upload bytes."""
+    knowledge_upload_ttl_seconds: int = Field(default=24 * 60 * 60, ge=60, le=30 * 24 * 3600)
+    """An upload not completed in this time is abandoned and reaped (frees its quota)."""
+    knowledge_max_uploads_per_tenant: int = Field(default=20, ge=1, le=1000)
+    """Uploads in progress at once per tenant."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -203,6 +207,11 @@ class Settings(BaseModel):
             ("knowledge_max_video_bytes", "CYBERRANGE_KNOWLEDGE_MAX_VIDEO_BYTES"),
             ("knowledge_max_attachment_bytes", "CYBERRANGE_KNOWLEDGE_MAX_ATTACHMENT_BYTES"),
             ("knowledge_tenant_quota_bytes", "CYBERRANGE_KNOWLEDGE_TENANT_QUOTA_BYTES"),
+            ("knowledge_upload_ttl_seconds", "CYBERRANGE_KNOWLEDGE_UPLOAD_TTL_SECONDS"),
+            (
+                "knowledge_max_uploads_per_tenant",
+                "CYBERRANGE_KNOWLEDGE_MAX_UPLOADS_PER_TENANT",
+            ),
         ):
             if name in env and env[name] != "":
                 values[field] = env[name]

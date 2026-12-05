@@ -35,6 +35,7 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, BinaryIO, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
@@ -115,6 +116,11 @@ class Limits:
     tenant_quota_bytes: int = 5 * 1024 * 1024 * 1024
     max_chunk_bytes: int = 1024 * 1024
     max_assets_per_entry: int = MAX_ASSETS_PER_ENTRY
+    upload_ttl_seconds: int = 24 * 60 * 60
+    """An upload not completed within this time is abandoned: it is reaped (its declared bytes
+    leave the quota and its staged file is deleted) and continuing it is not found."""
+    max_uploads_per_tenant: int = 20
+    """Uploads in progress at once per tenant."""
 
 
 @dataclass(frozen=True)
@@ -701,16 +707,22 @@ class KnowledgeService:
 
     # ================================================================== use
 
-    def snapshot(self, entry_id: str, *, tenant: str, user: str) -> LibrarySnapshot:
+    def snapshot(
+        self, entry_id: str, *, tenant: str, user: str, principal: Principal | None = None
+    ) -> LibrarySnapshot:
         """The scenario service's library hook (:class:`~cyberrange.scenarios.LibraryLookup`):
         the current snapshot of a *published* entry if ``user`` of ``tenant`` holds the *use*
         right through the entry's audience; otherwise ``EntryNotFoundError`` (an entry the
-        caller may not use is indistinguishable from none). The pinned digest is re-checked."""
+        caller may not use is indistinguishable from none). The pinned digest is re-checked.
+        When ``principal`` is given it must also hold ``knowledge.view`` (nobody copies an
+        entry they cannot list); without it only the audience is checked."""
         try:
             entry = self._store.get_entry(entry_id)
         except EntryNotFoundError:
             raise EntryNotFoundError("library entry not found", details={}) from None
         held = self.audience_right(tenant, user, entry)
+        if principal is not None and not self._holds(principal, KNOWLEDGE_VIEW):
+            held = None  # the same answer as an entry the audience does not reach
         if not entry.published or held is None or not held.covers(Right.USE):
             raise EntryNotFoundError("library entry not found", details={})
         version = self._store.version(entry.id, entry.current_version)
@@ -932,6 +944,15 @@ class KnowledgeService:
                 raise self._reject(
                     principal, entry.id, cid, "too_many_assets", "the entry holds too many assets"
                 )
+            self._reap_expired(entry.tenant, principal, cid)
+            if len(self._store.uploads_for(entry.tenant)) >= self._limits.max_uploads_per_tenant:
+                raise self._reject(
+                    principal,
+                    entry.id,
+                    cid,
+                    "too_many_uploads",
+                    "too many uploads are in progress; finish or abort one first",
+                )
             self._check_quota(entry.tenant, size)
             upload = Upload(
                 id=self._ids.new_id(IdPrefix.ASSET),
@@ -955,6 +976,27 @@ class KnowledgeService:
             )
             return upload
 
+    def _is_expired(self, upload: Upload) -> bool:
+        ttl = timedelta(seconds=self._limits.upload_ttl_seconds)
+        return upload.created_at + ttl <= self._clock.now()
+
+    def _reap_expired(self, tenant: str, principal: Principal, cid: str) -> None:
+        """Delete the tenant's abandoned uploads (row and staged bytes) and audit each."""
+        for upload in self._store.uploads_for(tenant):
+            if self._is_expired(upload):
+                self._abort(upload)
+                self._emit(
+                    "knowledge.upload.expire",
+                    upload.entry_id,
+                    principal,
+                    cid,
+                    details={
+                        "asset_id": upload.id,
+                        "owner": upload.owner,
+                        "size": upload.declared_size,
+                    },
+                )
+
     def _check_quota(self, tenant: str, extra: int) -> None:
         if self._store.tenant_bytes(tenant) + extra > self._limits.tenant_quota_bytes:
             raise KnowledgeQuotaError(
@@ -969,6 +1011,20 @@ class KnowledgeService:
         except CyberRangeError:
             upload = None
         if upload is None or upload.owner != principal.id or upload.tenant != principal.tenant:
+            raise EntryNotFoundError("library entry not found", details={})
+        if self._is_expired(upload):  # abandoned: gone, whoever asks
+            self._abort(upload)
+            self._emit(
+                "knowledge.upload.expire",
+                upload.entry_id,
+                principal,
+                self._correlation(None),
+                details={
+                    "asset_id": upload.id,
+                    "owner": upload.owner,
+                    "size": upload.declared_size,
+                },
+            )
             raise EntryNotFoundError("library entry not found", details={})
         entry, _ = self._entry(principal, upload.entry_id, Right.EDIT)
         return upload, entry
