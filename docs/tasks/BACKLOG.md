@@ -1415,8 +1415,8 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | merged |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | in_progress |
 | T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | pending |
-| T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | in_progress |
-| T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | pending |
+| T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | merged |
+| T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | in_progress |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | in_progress |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
 | T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | pending |
