@@ -62,6 +62,10 @@ class PlannedChange:
     """``create``, ``update``, ``delete`` or ``keep``."""
     kind: str
     name: str
+    attributes: Mapping[str, Any] = field(default_factory=dict)
+    """Non-secret facts the engine's plan states about the object (``vlan``, ``plane``,
+    ``uplink``, ``destination``...), for the plan-time checks of a provider adapter. Engines
+    list only a short allow-list of scalar attributes here, never state or credentials."""
 
 
 @dataclass(frozen=True)

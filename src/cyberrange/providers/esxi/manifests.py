@@ -41,6 +41,8 @@ COMPUTE_OPERATIONS: tuple[str, ...] = (
     "compute.snapshot.delete",
     "compute.workload.power_on",
     "compute.workload.power_cycle",
+    "compute.workload.suspend",
+    "compute.workload.resume",
     "compute.workload.power_off",
     "compute.workload.delete",
 )
@@ -116,7 +118,7 @@ def esxi_compute_manifest(*, version: str = ESXI_VERSION) -> CapabilityManifest:
             "description": "Clones range VMs from approved vCenter templates onto a cluster, "
             "resource pool and datastore; snapshot/revert for range reset.",
             "operations": list(COMPUTE_OPERATIONS),
-            "capabilities": ["vm.clone", "snapshot", "revert", "power", "reconfigure"],
+            "capabilities": ["vm.clone", "snapshot", "revert", "power", "suspend", "reconfigure"],
             "tool": {
                 "tool_type": "hypervisor",
                 "modes": ["vm"],

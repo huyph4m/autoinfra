@@ -438,7 +438,14 @@ class OpenTofuEngine(_ProcessEngine):
                     if "update" in actions or "create" in actions
                     else "keep"
                 )
-                changes.append(PlannedChange(action, _kind(change["type"]), change["address"]))
+                changes.append(
+                    PlannedChange(
+                        action,
+                        _kind(change["type"]),
+                        change["address"],
+                        _plan_attributes(change["change"].get("after")),
+                    )
+                )
         except (DomainValidationError, ValueError, KeyError, TypeError):
             pass  # a plan we cannot summarise is still applied from the saved plan file
         return tuple(sorted(changes, key=lambda c: (c.name, c.action)))
@@ -509,6 +516,31 @@ class OpenTofuEngine(_ProcessEngine):
             return {str(k): v["value"] for k, v in raw.items() if isinstance(v, dict)}
         except (DomainValidationError, ValueError, KeyError, TypeError):
             return {}
+
+
+_PLAN_ATTRIBUTES = {
+    "name": "name",
+    "vlan_id": "vlan",
+    "uplink": "uplink",
+    "destination": "destination",
+    "plane": "plane",
+    "network_adapter_uplink": "uplink",
+}
+"""Planned-resource attributes surfaced to a provider adapter's plan-time checks (scalars
+only; everything else in a plan, including anything sensitive, stays in the plan file)."""
+
+
+def _plan_attributes(after: Any) -> dict[str, Any]:
+    if not isinstance(after, dict):
+        return {}
+    found: dict[str, Any] = {}
+    for source, target in _PLAN_ATTRIBUTES.items():
+        value = after.get(source)
+        if isinstance(value, bool | int | str) and not (
+            isinstance(value, str) and len(value) > 200
+        ):
+            found[target] = value
+    return found
 
 
 def _tofu_resources(state: Mapping[str, Any]) -> tuple[EngineResource, ...]:
