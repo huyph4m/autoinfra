@@ -1412,12 +1412,12 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | merged |
 | T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | in_progress |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
-| T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | in_progress |
+| T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | merged |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | in_progress |
 | T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | pending |
 | T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | in_progress |
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | pending |
-| T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | pending |
+| T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | in_progress |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
 | T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | pending |
 | T67 | Evaluation & POC operations screens | A3 | M4 | T49 | eval / POC (§6–§7, §9, §10.3–§10.5) | pending |
@@ -1863,7 +1863,7 @@ Acceptance:
 ## T59 — Dashboard read models and API
 
 **From:** H-T33. **Plan:** §12, §13.
-**Owns:** `src/cyberrange/dashboard/`, `tests/dashboard/`, `src/cyberrange/api/routers/dashboard.py`, `tests/api/dashboard/`
+**Owns:** `src/cyberrange/dashboard/`, `tests/dashboard/`, `src/cyberrange/api/routers/dashboard.py`, `tests/api/dashboard/`; widened by the orchestrator: `src/cyberrange/api/routers/instances.py` + `tests/api/instances/` (carried T53 denied-view 404 audit), `src/cyberrange/api/services.py`, `src/cyberrange/policy/catalog.py` (+ `tests/policy/`), `tests/api/routes_table.py`, `docs/openapi.json`
 **Depends:** T40 T50 T53 T56
 
 Scope: one summary endpoint and one stream: scenarios (total, by status, recently changed); instances (by state, running, launching, failed, expiring within 24 h, by owner); VPN connections; active users; integration-health roll-up; capacity and quota per tenant; recent activity from the audit trail; orphaned resources from the last reconciliation. Tenant members see their tenant; platform administrators see all and can filter. Figures come from the owning services' query interfaces, never another package's tables. Bounded, briefly cached queries with event invalidation.
