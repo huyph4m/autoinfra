@@ -80,3 +80,34 @@ def test_receipts_persist_so_idempotency_survives_a_restart(tmp_path: Path) -> N
     again = env2.runner.apply(env.request(binding, "k1"))
     assert again == first
     assert env2.engine.runs == []  # the existing operation was returned; nothing ran
+
+
+def test_filesystem_store_fsyncs_the_directory_after_the_atomic_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from cyberrange.iac import state as state_module
+
+    store = state_module.FilesystemStateStore(tmp_path / "s")
+    events: list[str] = []
+    real_replace, real_fsync = os.replace, os.fsync
+    synced_dirs: list[bool] = []
+
+    def replace(src: object, dst: object) -> None:
+        events.append("replace")
+        real_replace(src, dst)  # type: ignore[arg-type]
+
+    def fsync(fd: int) -> None:
+        import stat
+
+        is_dir = stat.S_ISDIR(os.fstat(fd).st_mode)
+        events.append("fsync-dir" if is_dir else "fsync-file")
+        synced_dirs.append(is_dir)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "fsync", fsync)
+    store.put(StateKey("acme", "res_000001", "web"), b"{}")
+    assert events.index("fsync-dir") > events.index("replace")
+    assert events[-1] == "fsync-dir"

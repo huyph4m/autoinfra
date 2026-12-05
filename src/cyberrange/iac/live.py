@@ -119,7 +119,12 @@ class LiveSettings:
                     "an engine binary must be an absolute path", details={"variable": variable}
                 )
             sha = source.get(ENV_SHA256[engine]) or None
-            if sha is not None and not re.fullmatch(r"[0-9a-f]{64}", sha):
+            if sha is None:
+                raise LiveEngineDisabledError(
+                    "a live run requires the sha256 pin of every configured engine binary",
+                    details={"variable": ENV_SHA256[engine]},
+                )
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
                 raise LiveEngineDisabledError(
                     "a binary digest must be 64 lowercase hex characters",
                     details={"variable": ENV_SHA256[engine]},
@@ -379,8 +384,12 @@ class OpenTofuEngine(_ProcessEngine):
         tfvars = module / "cr.auto.tfvars.json"
         tfvars.write_text(json.dumps(variables, sort_keys=True), encoding="utf-8")
         tfvars.chmod(0o600)
+        # The instance's recorded state is the only state there is: a file already in the
+        # workdir (shipped in a package, or left by an earlier job) is never kept.
         statefile = module / "terraform.tfstate"
-        if job.state is not None and not statefile.exists():
+        (module / "terraform.tfstate.backup").unlink(missing_ok=True)
+        statefile.unlink(missing_ok=True)
+        if job.state is not None:
             statefile.write_bytes(job.state)
             statefile.chmod(0o600)
         env = {
@@ -638,7 +647,13 @@ class AnsibleEngine(_ProcessEngine):
             result = self._run_playbook(job, destroy_playbook)
             self._judge(result, "destroy playbook", self._prior(job))
         else:
-            job.on_line("no destroy playbook: forgetting the recorded run only")
+            # Forgetting the record would report resources removed that were never touched.
+            raise EngineFailure(
+                "the definition has no destroy playbook, so nothing can be removed safely",
+                code="destroy_unsupported",
+                retryable=False,
+                partial=self._prior(job),
+            )
         return EngineOutcome(None, (), {})
 
     @staticmethod

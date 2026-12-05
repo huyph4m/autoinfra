@@ -361,3 +361,64 @@ def test_build_live_engines_names_each_configured_engine(tmp_path: Path) -> None
     assert sorted(engines) == ["compose", "opentofu"]
     assert all(e.live for e in engines.values())
     assert settings.gate.allowed_connections == frozenset({"con_000001"})
+
+
+# ------------------------------------------------------------- T52 review carries (T57)
+
+
+def _job(workdir: Path, state: bytes | None, entry: str = "iac/main.tf") -> Any:
+    from cyberrange.iac.engine import CancelToken, EngineJob
+    from cyberrange.iac.model import IacOperation
+
+    return EngineJob(
+        operation=IacOperation.APPLY,
+        key=StateKey(TENANT, "res_000001", "web"),
+        idempotency_key="k1",
+        engine="opentofu",
+        workdir=workdir,
+        entry_point=entry,
+        variables={},
+        expected_outputs=(),
+        state=state,
+        timeout_seconds=5,
+        on_line=lambda _line: None,
+        cancel=CancelToken(),
+    )
+
+
+@pytest.mark.parametrize("recorded", [None, b'{"recorded": true}'])
+def test_opentofu_prepare_never_keeps_a_state_file_already_in_the_workdir(
+    tmp_path: Path, recorded: bytes | None
+) -> None:
+    (tmp_path / "iac").mkdir()
+    (tmp_path / "iac" / "main.tf").write_text(TF)
+    (tmp_path / "iac" / "terraform.tfstate").write_text('{"shipped": true}')
+    (tmp_path / "iac" / "terraform.tfstate.backup").write_text('{"shipped": true}')
+    engine = OpenTofuEngine(EngineBinary(tmp_path / "tofu", "1.8."))
+    module, _env = engine._prepare(_job(tmp_path, recorded))
+    statefile = module / "terraform.tfstate"
+    if recorded is None:
+        assert not statefile.exists()
+    else:
+        assert statefile.read_bytes() == recorded
+    assert not (module / "terraform.tfstate.backup").exists()
+
+
+def test_ansible_destroy_without_a_destroy_playbook_fails_closed(tmp_path: Path) -> None:
+    env, binary = live_env(tmp_path, "ansible")
+    record = env.publish(
+        body=b"- hosts: all\n  tasks: []\n",
+        files={},  # no site.destroy.yaml
+        engine={"name": "ansible", "entry_point": "iac/site.yaml", "outputs": OUTPUTS},
+        id="acme-ansible-nodestroy",
+    )
+    binding = env.binding(record, "web", context=CONTEXT)
+    conn = target("container_host")
+    applied = env.runner.apply(env.request(binding, "a1"), connection=conn)
+    assert applied.status is IacStatus.SUCCEEDED, applied.error
+    destroyed = env.runner.destroy(env.request(binding, "d1"), connection=conn)
+    assert destroyed.status is not IacStatus.SUCCEEDED
+    assert destroyed.removed == ()
+    assert destroyed.error is not None and destroyed.error.code == "destroy_unsupported"
+    assert env.states.get(StateKey(TENANT, "res_000001", "web")) is not None  # still recorded
+    _ = binary
