@@ -8,6 +8,7 @@ import path needs it.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from cyberrange.adapters import ProviderResource
@@ -72,7 +73,7 @@ class PlanVerifiedEngine:
             node=job.key.node,
             changes=changes,
             inventory=self._inventory(),
-            policy=self._policy,
+            policy=replace(self._policy, tenant=job.key.tenant),
             expected_plane=plane if isinstance(plane, str) else None,
             expected_vlan=vlan if isinstance(vlan, int) and not isinstance(vlan, bool) else None,
         )

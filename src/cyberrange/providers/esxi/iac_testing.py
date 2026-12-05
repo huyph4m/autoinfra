@@ -103,6 +103,7 @@ def make_world(
     policy: NetworkPolicy | None = None,
     holding_network: str | None = None,
     install: bool = True,
+    plan_gate: bool = True,
 ) -> World:
     ids = SequentialIdFactory()
     client = FakeVSphereClient(
@@ -115,7 +116,7 @@ def make_world(
     network_policy = policy or NetworkPolicy(vlans=esxi_config().distributed_switch.range_vlans)
     engine = FakeVCenterEngine(client, ids=ids)
     gate = PlanVerifiedEngine(engine, policy=network_policy, inventory=client.inventory)
-    env = make_env(engines={"simulated": gate})
+    env = make_env(engines={"simulated": gate if plan_gate else engine})
     if install:
         install_vsphere_starters(env.registry, "simulated")
     bindings = StaticBindings()
