@@ -1,5 +1,5 @@
 """Harness for the VPN session routes: two tenants, people with different rights, and live
-grants whose peers are planted on the application's simulated gateway."""
+grants whose peers the access service plants on the application's simulated gateway."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 from cyberrange.access import AccessGrant
 from cyberrange.access.testing import sample_scope
-from cyberrange.access_gateway import PeerSpec, SimulatedGateway
+from cyberrange.access_gateway import SimulatedGateway
 
 from ..core.harness import (  # noqa: F401  (fixtures)
     OTHER_TENANT,
@@ -45,14 +45,8 @@ class Cast:
         scope = scope.evolve(tenant_prefixes={TENANT: ("10.20.0.0/16",)}, client_pool=pool)
         spec = next(s for s in scope.requested_grants if s.principal == identity)
         grant = self.app.services.access.issue_grant(scope, spec, actor="issuer")
-        self.gateway.add_peer(
-            PeerSpec(
-                public_key=grant.public_key,
-                client_address=grant.client_address,
-                routes=grant.route_prefixes,
-                label=f"cyberrange:lab-1:{reservation}:{identity}",
-            )
-        )
+        # issue_grant now plants the peer on the gateway itself (T57, T56 carry A)
+        assert grant.public_key in {p.public_key for p in self.gateway.list_peers()}
         self.grants[identity] = grant
         return grant
 
