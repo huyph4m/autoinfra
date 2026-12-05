@@ -1,7 +1,7 @@
 """The vSphere implementation of the starter switch and VM definitions (task T57).
 
-Same definition IDs, versions and parameter schemas as the simulated starters in
-:mod:`cyberrange.catalog.starters`, so scenarios pin ``switch`` and ``vm`` unchanged; what
+Same definition IDs and parameter schemas as the simulated starters in
+:mod:`cyberrange.catalog.starters`, published as version 1.1.0 beside their 1.0.0; what
 differs is the IaC the definition carries and so its package digest:
 
 * ``implementation="simulated"`` - ``iac/main.vsphere.sim.yaml``, declarative metadata the
@@ -40,6 +40,9 @@ VSPHERE_IDS = ("switch", "vm")
 SIM_ENTRY = "iac/main.vsphere.sim.yaml"
 TOFU_ENTRY = "iac/main.tf"
 PROVIDER_VERSION = "2.9.1"
+VSPHERE_VERSION = "1.1.0"
+"""The version the vSphere implementation is published as: same definition IDs and schemas as
+the simulated starters (1.0.0), different IaC and so a different package digest."""
 
 _SWITCH_OUTPUTS = ("segment_name", "vlan")
 _VM_OUTPUTS = ("console_reference", "credential_reference", "management_address")
@@ -229,6 +232,7 @@ def vsphere_starter_packages(implementation: Implementation) -> tuple[Definition
             "outputs": outputs,
         }
         manifest["status"] = "draft"
+        manifest["version"] = VSPHERE_VERSION
         readme = (
             f"# {spec.name} (vSphere)\n\n{spec.description}\n\n"
             "vSphere implementation: creates this node on the site's vCenter through the "
@@ -251,8 +255,8 @@ def install_vsphere_starters(
     registry: DefinitionRegistry, implementation: Implementation
 ) -> tuple[str, ...]:
     """Register and approve the vSphere switch and VM (platform scope, second identity).
-    Version ``1.0.0`` is taken by the simulated starters in a registry that installed them;
-    use a registry that installs the vSphere pair *instead of* those two."""
+    The vSphere pair is version ``1.1.0``, installed beside the simulated ``1.0.0``
+    starters; a scenario pins the one it means."""
     records = registry.install_builtin(
         vsphere_starter_packages(implementation),
         author=STARTER_AUTHOR,
@@ -267,6 +271,7 @@ __all__ = [
     "STARTER_VERSION",
     "TOFU_ENTRY",
     "VSPHERE_IDS",
+    "VSPHERE_VERSION",
     "Implementation",
     "install_vsphere_starters",
     "vsphere_starter_packages",

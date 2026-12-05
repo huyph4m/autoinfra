@@ -77,6 +77,14 @@ class EsxiAdapter(Adapter):
 
     # -- the IaC path (T57) -----------------------------------------------------------
 
+    def bind_iac(self, iac: IacRealiser, network_policy: NetworkPolicy | None = None) -> None:
+        """Hand definition-backed nodes to an IaC engine (composition time, once)."""
+        if self.iac is not None:
+            raise RuntimeError("an IaC realiser is already bound to this adapter")
+        self.iac = iac
+        if network_policy is not None:
+            self._network_policy = network_policy
+
     def iac_binding(self, call: Call, node: str) -> DefinitionBinding | None:
         """The definition binding the plan gives ``node``, or ``None`` (not engine-realised;
         also ``None`` when no engine is configured at this site)."""
@@ -343,6 +351,23 @@ class EsxiAdapter(Adapter):
 
         visit(resource)
         return order
+
+    def footprint(self, rows: Iterable[ProviderResource]) -> list[ProviderResource]:
+        """The given objects and everything attached to them (what a destroy of them removes)."""
+        found: list[ProviderResource] = []
+        for row in rows:
+            for item in self._dependents(row):
+                if item not in found:
+                    found.append(item)
+        return found
+
+    def record_gone(self, call: Call, footprint: Iterable[ProviderResource]) -> None:
+        """Record as released every object of ``footprint`` that vCenter no longer shows, so the
+        receipt (and the reconciliation that reads it) says what the engine removed."""
+        present = {r.id for r in self.client.inventory()}
+        for item in footprint:
+            if item.id not in present:
+                call.record_released(item)
 
     def _foreign_connections(self, resource: ProviderResource, call: Call) -> list[str]:
         """IDs of objects attached to a port group that belong to another reservation: a

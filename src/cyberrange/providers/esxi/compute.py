@@ -187,6 +187,18 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
             ),
         )
 
+    def bind_iac(
+        self,
+        iac: IacRealiser,
+        network_policy: NetworkPolicy | None = None,
+        *,
+        template_aliases: Mapping[str, str] | None = None,
+        holding_network: str | None = None,
+    ) -> None:
+        super().bind_iac(iac, network_policy)
+        self.templates = TemplateMap(self.client, template_aliases)
+        self._holding_network = holding_network
+
     # -- the IaC path: the engine creates, the adapter scaffolds, resolves and verifies ---
 
     def _realise(self, call: Call, binding: Any) -> None:
@@ -399,6 +411,7 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
         destroy fails, compensate by deleting the machines the receipts record, then let the
         engine finish (it now has less to remove); what neither could remove is reported."""
         assert self.iac is not None
+        footprint = self.footprint(self.recorded_machines(call, node))
         failure: Exception | None = None
         try:
             receipt = self.iac.run(call, binding, apply=False)
@@ -408,6 +421,7 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
             failure = exc
         if failure is None:
             self._require_gone(call, node)
+            self.record_gone(call, footprint)
             return
         removed = self._compensate(call, node)
         for row in removed:
@@ -428,6 +442,7 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
                 operator_action="retry the delete; the engine state still lists the node",
             ) from failure
         self._require_gone(call, node)
+        self.record_gone(call, footprint)
 
     def _require_gone(self, call: Call, node: str) -> None:
         left = [

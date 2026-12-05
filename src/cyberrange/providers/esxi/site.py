@@ -56,6 +56,7 @@ def build_esxi_adapters(
     network_policy: NetworkPolicy | None = None,
     template_aliases: Mapping[str, str] | None = None,
     holding_network: str | None = None,
+    suspend: bool = False,
 ) -> EsxiSite:
     """The ESXi compute, network and telemetry adapters on one client. ``approve`` turns each
     sealed manifest into an approved one (registration requires it); ``receipts`` makes each
@@ -64,7 +65,7 @@ def build_esxi_adapters(
     nodes to an IaC engine (T57) and ``network_policy`` is what the network checks judge
     against (default: the site's VLAN pool, no approved egress); both are optional, and without
     ``iac`` the adapters behave as before. ``template_aliases`` maps image references to the
-    site's template names."""
+    site's template names. ``suspend`` declares suspend and resume on the compute adapter."""
 
     def build(cls: type, manifest: CapabilityManifest, **extra: object) -> Adapter:
         if approve is not None:
@@ -81,7 +82,7 @@ def build_esxi_adapters(
 
     compute = build(
         EsxiComputeAdapter,
-        esxi_compute_manifest(),
+        esxi_compute_manifest(suspend=suspend),
         iac=iac,
         network_policy=network_policy,
         templates=TemplateMap(client, template_aliases),

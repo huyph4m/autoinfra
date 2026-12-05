@@ -14,7 +14,7 @@ from typing import Any
 
 from cyberrange.adapters.testing import approve as approve_manifest
 from cyberrange.catalog import DefinitionRecord
-from cyberrange.catalog.vsphere_starters import install_vsphere_starters
+from cyberrange.catalog.vsphere_starters import VSPHERE_VERSION, install_vsphere_starters
 from cyberrange.compiler import DefinitionBinding
 from cyberrange.domain import SequentialIdFactory, dump_yaml
 from cyberrange.iac.adapter import StaticBindings
@@ -48,7 +48,7 @@ class World:
         return esxi_context(self.env.clock, reservation, correlation, **kw)
 
     def record(self, definition: str) -> DefinitionRecord:
-        found = self.env.store.find(None, definition, "1.0.0")
+        found = self.env.store.find(None, definition, VSPHERE_VERSION)
         assert found is not None
         return found
 
@@ -130,6 +130,7 @@ def make_world(
         iac=realiser,
         network_policy=network_policy,
         holding_network=holding_network,
+        suspend=True,
     )
     return World(
         env=env,

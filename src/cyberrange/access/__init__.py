@@ -45,6 +45,7 @@ from cyberrange.access.errors import (
     AccessDeniedError,
     AccessError,
     CredentialRevocationFailed,
+    GatewayPeerFailed,
     GrantNotActiveError,
     RouteMatrixInvalid,
     RoutePolicyViolation,
@@ -77,6 +78,7 @@ from cyberrange.access.models import (
     ReservationAccessScope,
     TargetRoute,
 )
+from cyberrange.access.peers import GrantPeers
 from cyberrange.access.revoker import ReservationAccessRevoker
 from cyberrange.access.route_policy import AccessPolicy, RouteViolation
 from cyberrange.access.scope import build_scope, grantable_nodes
@@ -121,8 +123,10 @@ __all__ = [
     "DnsPolicy",
     "EmergencyDisconnectResult",
     "FirewallRule",
+    "GatewayPeerFailed",
     "GatewaySettings",
     "GrantNotActiveError",
+    "GrantPeers",
     "GrantStatus",
     "InMemoryAccessStore",
     "InMemoryTunnelBackend",
