@@ -16,7 +16,7 @@ export default defineFeature({
       name: 'designer',
       component: DesignerView,
       meta: {
-        title: 'Topology Designer',
+        title: 'Scenario Designer',
         fullBleed: true,
         requiredPermissions: ['topology.view'],
       },
@@ -26,7 +26,17 @@ export default defineFeature({
       name: 'designer-revision',
       component: DesignerView,
       meta: {
-        title: 'Topology Designer',
+        title: 'Scenario Designer',
+        fullBleed: true,
+        requiredPermissions: ['topology.view'],
+      },
+    },
+    {
+      path: '/designer/:scenarioId',
+      name: 'designer-scenario',
+      component: DesignerView,
+      meta: {
+        title: 'Scenario Designer',
         fullBleed: true,
         requiredPermissions: ['topology.view'],
       },
@@ -36,7 +46,7 @@ export default defineFeature({
       name: 'designer-subroute',
       component: DesignerView,
       meta: {
-        title: 'Topology Designer',
+        title: 'Scenario Designer',
         fullBleed: true,
         requiredPermissions: ['topology.view'],
       },

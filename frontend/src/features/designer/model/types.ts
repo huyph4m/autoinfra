@@ -1,6 +1,7 @@
-// Shapes of the T16 /api/v1 documents the designer reads and writes. Topology documents are
-// kept as open records: the server model is authoritative and fields the designer does not
-// edit must survive a round trip untouched (so the content hash is stable).
+// Shapes of the /api/v1 documents the designer reads and writes (T17 + T43 + T44 + T47 + T51).
+// Topology documents are kept as open records: the server model is authoritative and fields the
+// designer does not edit must survive a round trip untouched (so the content hash is stable).
+import type { JsonSchemaSubset } from '../../../shell'
 
 export const PORT_TYPES = ['data', 'management', 'mirror', 'tunnel', 'access', 'telemetry'] as const
 export type PortType = (typeof PORT_TYPES)[number]
@@ -34,6 +35,12 @@ export const NODE_ROLES = [
   'external_enclave',
 ] as const
 
+export interface NodeDefinitionPin {
+  id: string
+  version: string
+  digest: string
+}
+
 export interface TopoPort {
   id: string
   type: PortType
@@ -44,18 +51,30 @@ export interface TopoPort {
   [k: string]: unknown
 }
 
+export interface TopoHealthCheck {
+  name: string
+  kind: string
+  port?: number | null
+  path?: string | null
+  interval_seconds?: number
+  timeout_seconds?: number
+  [k: string]: unknown
+}
+
 export interface TopoNode {
   id: string
   type: string
   role: string
   plane: Plane
   label?: string
+  definition?: NodeDefinitionPin | null
   component?: string | null
   image?: { name: string; version: string; kind?: string; checksum?: string | null } | null
   ports: TopoPort[]
   placement?: Record<string, unknown>
   config_schema?: string | null
   config?: Record<string, unknown>
+  health_checks?: TopoHealthCheck[]
   control_class?: string | null
   os?: string | null
   range_owned?: boolean
@@ -119,6 +138,7 @@ export interface Diagnostic {
   links: string[]
   ports: string[]
   flow: string | null
+  field?: string | null
 }
 
 export interface DiagnosticsView {
@@ -139,7 +159,59 @@ export interface ParamSpec {
   allowed?: (number | string)[] | null
 }
 
-export interface PaletteEntry {
+/** T43 `/api/v1/definitions/palette` item. */
+export interface DefinitionPaletteEntry {
+  id: string
+  definition_id: string
+  version: string
+  display_name: string
+  category: string
+  kind: string
+  description: string
+  icon?: { path: string; media_type: string } | null
+  keywords: string[]
+  ports: { id: string; type?: PortType; speed_mbps?: number | null; description?: string }[]
+  parameter_schema: JsonSchemaSubset
+  default_resources?: { vcpu?: number; memory_mb?: number; storage_gb?: number }
+  health_checks?: TopoHealthCheck[]
+  pin: NodeDefinitionPin
+  scope: 'platform' | 'tenant' | string
+}
+
+export interface DefinitionPaletteCategory {
+  category: string
+  items: DefinitionPaletteEntry[]
+}
+
+export interface DefinitionPaletteResponse {
+  categories: DefinitionPaletteCategory[]
+  count: number
+}
+
+/** T43 `/api/v1/definitions` item (includes draft, in_review, approved, deprecated versions visible to caller). */
+export interface DefinitionRecordView {
+  id: string
+  definition_id: string
+  version: string
+  display_name: string
+  category: string
+  kind: string
+  description: string
+  status: 'draft' | 'in_review' | 'approved' | 'deprecated' | string
+  visibility: string
+  scope: string
+  digest: string
+  package_digest: string
+  ports: { id: string; type?: PortType; speed_mbps?: number | null; description?: string }[]
+  parameter_schema: JsonSchemaSubset
+  default_resources?: Record<string, unknown>
+  health_checks?: TopoHealthCheck[]
+  deprecation_reason?: string
+  has_icon?: boolean
+}
+
+/** Legacy `/api/v1/catalog/components` entry (for inspecting legacy component-based template nodes). */
+export interface LegacyComponentEntry {
   id: string
   display_name: string
   category: string
@@ -164,9 +236,72 @@ export interface TemplateEntry {
   category: string
   icon: string
   description: string
-  control_class: string | null
+  control_class?: string | null
   safety_class: string
+  definitions?: string[]
   variables: Record<string, ParamSpec>
+}
+
+export interface TemplatePreviewView {
+  template_id: string
+  template_version: number
+  topology_hash: string
+  node_count: number
+  link_count: number
+  topology: TopologyDoc
+  validation: DiagnosticsView
+}
+
+export type ScenarioStatus = 'draft' | 'in_review' | 'approved' | 'archived' | string
+export type ScenarioRight = 'view' | 'use' | 'edit' | string
+
+export interface ScenarioSharingView {
+  audience: 'private' | 'users' | 'tenant' | 'platform' | string
+  right: ScenarioRight
+  users: string[]
+}
+
+export interface ScenarioOriginView {
+  kind: string
+  id: string | null
+  topology_hash: string | null
+}
+
+export interface ScenarioSummary {
+  id: string
+  tenant: string
+  project: string | null
+  owner: string
+  title: string
+  summary: string
+  tags: string[]
+  status: ScenarioStatus
+  restore_status: ScenarioStatus | null
+  version: number
+  layout_version: number
+  topology_id: string
+  sharing: ScenarioSharingView
+  right: ScenarioRight
+  origin: ScenarioOriginView | null
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ScenarioView extends ScenarioSummary {
+  draft_revision_id: string | null
+  latest_approved_revision_id: string | null
+  approved_number: number | null
+  topology_hash: string
+  topology: TopologyDoc
+  layout: Partial<LayoutDoc>
+  validation: DiagnosticsView | null
+}
+
+export interface ScenarioExportView {
+  filename: string
+  content_hash: string
+  package: string
 }
 
 export interface RevisionView {
@@ -181,18 +316,11 @@ export interface RevisionView {
   submitted_at: string
   updated_at: string
   comment: string
+  decided_by?: string | null
+  decided_at?: string | null
+  decision_comment?: string
   topology?: TopologyDoc | null
   validation?: DiagnosticsView | null
-}
-
-export interface TopologySummary {
-  topology_id: string
-  name: string
-  revisions: number
-  latest_revision_id: string
-  latest_status: string
-  latest_approved_number: number | null
-  updated_at: string
 }
 
 export interface DiffChange {
@@ -210,6 +338,17 @@ export interface DiffView {
   is_empty: boolean
   summary: Record<string, number>
   changes: DiffChange[]
+}
+
+export interface InstanceSummary {
+  id: string
+  scenario_id?: string | null
+  revision_id?: string | null
+  reservation_id?: string
+  range_id?: string
+  state: string
+  updated_at?: string
+  created_at?: string
 }
 
 export interface RangeSummary {
@@ -237,7 +376,7 @@ export interface Problem {
 
 // Run monitors (plan 10.4): what stopped or paused a run, and what the run controller did about
 // it. Mirrors the server's `MonitorKind` and `Behaviour`; a drift-guard test
-// (tests/runs/test_t35_frontend_vocabulary.py) fails when either side changes alone.
+// (tests/web/test_designer_contract.py) fails when either side changes alone.
 // `flag_drift` is retired but still appears in records written before T34, so it stays listed.
 export const MONITOR_KINDS = [
   'traffic_path',

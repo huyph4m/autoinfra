@@ -4,30 +4,45 @@ import Icon from './Icon.vue'
 
 const d = useDesigner()
 const rows: [string, string][] = [
-  ['Tab', 'Open or close the node creator'],
-  ['Double-click a node', 'Node details'],
-  ['Click a link label', 'Link details'],
-  ['Ctrl/Cmd + S', 'Save draft'],
+  ['N / Tab (on canvas)', 'Open or close the node definitions palette'],
+  ['C', 'Connect two nodes on the canvas'],
+  ['Enter / Double-click node', 'Open node details & parameter schema form'],
+  ['[ / ]', 'Select previous / next node on the canvas'],
+  ['Arrow keys (+ Shift)', 'Move selected node(s) on grid'],
+  ['Ctrl/Cmd + S', 'Save scenario draft / layout'],
   ['Ctrl/Cmd + Z / Shift+Z', 'Undo / redo'],
-  ['Ctrl/Cmd + C / V / D', 'Copy, paste, duplicate'],
-  ['Ctrl/Cmd + A', 'Select all'],
-  ['Delete / Backspace', 'Delete the selection'],
-  ['Shift + drag', 'Box select'],
-  ['Ctrl/Cmd + click', 'Add to selection'],
-  ['1', 'Fit the view'],
-  ['Esc', 'Close panels and dialogs'],
+  ['Ctrl/Cmd + C / V / D', 'Copy, paste, duplicate selection'],
+  ['Ctrl/Cmd + A', 'Select all nodes'],
+  ['Delete / Backspace', 'Delete selected node(s) or link(s)'],
+  ['1', 'Fit the canvas view'],
+  ['Esc', 'Close active drawer or dialog'],
 ]
 </script>
 
 <template>
   <div class="modal-backdrop" @click.self="d.closeDialog()">
-    <div class="modal" role="dialog" aria-label="Keyboard shortcuts">
+    <div
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard shortcuts"
+      data-testid="shortcuts-dialog"
+    >
       <header>
         <h2>Keyboard shortcuts</h2>
-        <button class="icon-btn" aria-label="Close" @click="d.closeDialog()"><Icon name="close" /></button>
+        <button type="button" class="icon-btn" aria-label="Close" @click="d.closeDialog()">
+          <Icon name="close" />
+        </button>
       </header>
       <table class="keys">
-        <tr v-for="[k, v] in rows" :key="k"><td><kbd>{{ k }}</kbd></td><td>{{ v }}</td></tr>
+        <tbody>
+          <tr v-for="[k, v] in rows" :key="k">
+            <th scope="row" style="text-align: left; font-weight: 500">
+              <kbd>{{ k }}</kbd>
+            </th>
+            <td>{{ v }}</td>
+          </tr>
+        </tbody>
       </table>
     </div>
   </div>

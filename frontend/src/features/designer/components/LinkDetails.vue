@@ -33,7 +33,7 @@ const num = (raw: string) => (raw === '' ? null : Number(raw))
         <h2>Link {{ link.id }}</h2>
         <span class="muted">{{ portTypes.join('  ↔  ') }}</span>
       </div>
-      <button class="icon-btn" title="Close (Esc)" aria-label="Close link details" @click="d.closePanel()"><Icon name="close" /></button>
+      <button type="button" class="icon-btn" title="Close (Esc)" aria-label="Close link details" @click="d.closePanel()"><Icon name="close" /></button>
     </header>
     <div class="scroll">
       <ul v-if="diags.length" class="diag-list">
@@ -60,7 +60,7 @@ const num = (raw: string) => (raw === '' ? null : Number(raw))
         <label class="check"><input type="checkbox" :checked="Boolean(link.inspection_required)" @change="patch((l) => void (l.inspection_required = ($event.target as HTMLInputElement).checked))" />Traffic must be inspected</label>
         <label>Description<input :value="link.description ?? ''" @change="patch((l) => void (l.description = ($event.target as HTMLInputElement).value))" /></label>
       </section>
-      <button class="btn danger" data-testid="delete-link" @click="d.removeLink(link.id)"><Icon name="trash" :size="15" /> Delete link</button>
+      <button type="button" class="btn danger" data-testid="delete-link" @click="d.removeLink(link.id)"><Icon name="trash" :size="15" /> Delete link</button>
     </div>
   </aside>
 </template>
