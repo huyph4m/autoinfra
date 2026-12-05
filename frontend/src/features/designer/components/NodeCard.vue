@@ -36,6 +36,8 @@ const rows = computed(() => Math.max(1, Math.ceil(node.value.ports.length / 2)))
 const diags = computed(() => d.diagIndex.byNode.get(props.id))
 const c = computed(() => counts(diags.value))
 const live = computed(() => d.live[props.id])
+const overlay = computed(() => d.nodeOverlays[props.id] ?? null)
+const failExtra = computed(() => (overlay.value?.state === 'failed' ? 54 : 0))
 
 const linked = computed(() => {
   const s = new Set<string>()
@@ -91,6 +93,7 @@ const cardAriaLabel = computed(() => {
   const parts = [`Node ${title.value}`, subtitle.value]
   if (defBadge.value) parts.push(`definition ${defBadge.value.label}`)
   if (c.value.error > 0) parts.push(`${c.value.error} error(s)`)
+  if (overlay.value) parts.push(`step state ${overlay.value.state}`)
   return parts.join(', ')
 })
 </script>
@@ -107,10 +110,11 @@ const cardAriaLabel = computed(() => {
         selected,
         'has-error': hasVisualError,
         'has-warning': hasVisualWarning,
+        'has-runtime-failure': overlay?.state === 'failed',
         stale: d.diagnosticsStale,
       },
     ]"
-    :style="{ height: `${HEAD + rows * ROW + 10}px` }"
+    :style="{ height: `${HEAD + rows * ROW + 10 + failExtra}px` }"
     :data-testid="`node-${id}`"
     @dblclick.stop="d.openDetails(id)"
     @keydown.enter.self.prevent="d.openDetails(id)"
@@ -147,6 +151,15 @@ const cardAriaLabel = computed(() => {
         :data-testid="`badge-warning-${id}`"
       >
         {{ c.warning }}
+      </span>
+      <span
+        v-if="overlay"
+        class="badge"
+        :class="`b-step-${overlay.state}`"
+        :title="overlay.errorMessage ?? `Node step state: ${overlay.state}`"
+        :data-testid="`node-step-state-${id}`"
+      >
+        {{ overlay.state }}
       </span>
       <span v-if="live" class="badge b-live" :data-testid="`live-${id}`">{{ live }}</span>
       <span v-if="legacyUnapproved" class="badge b-pending" title="Component is not approved">
@@ -207,5 +220,28 @@ const cardAriaLabel = computed(() => {
         +
       </button>
     </template>
+    <div
+      v-if="overlay?.state === 'failed'"
+      class="node-runtime-failure nodrag nopan"
+      :style="{ top: `${HEAD + rows * ROW + 6}px` }"
+      :title="overlay.errorMessage ?? undefined"
+      :data-testid="`node-error-${id}`"
+    >
+      <span class="node-fail-code" :title="overlay.errorMessage ?? undefined">
+        [{{ overlay.errorCode ?? 'step_failed' }}]
+      </span>
+      <button
+        type="button"
+        class="btn small danger node-redeploy-btn nodrag nopan"
+        :disabled="!overlay.canRedeploy"
+        :title="overlay.redeployReason"
+        :aria-label="`Redeploy failed node ${title}`"
+        :data-testid="`redeploy-node-${id}`"
+        @mousedown.stop
+        @click.stop="d.promptLifecycleConfirm('redeploy', id)"
+      >
+        Redeploy
+      </button>
+    </div>
   </div>
 </template>

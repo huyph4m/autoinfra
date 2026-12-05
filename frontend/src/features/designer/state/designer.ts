@@ -2,8 +2,16 @@
 // Authoring runs on T43 node definitions (`/api/v1/definitions/palette`) and saves, validates,
 // submits, diffs, and manages layout hints through the T47 Scenario API (`/api/v1/scenarios/*`).
 import { computed, reactive, ref, shallowRef } from 'vue'
-import { type SchemaValidationIssue, validateAgainstSchema } from '../../../shell'
-import { ApiError, api } from '../api/client'
+import {
+  type EventSourceFactory,
+  type LiveStreamControls,
+  type SchemaValidationIssue,
+  authStore,
+  createIdempotencyKey,
+   useLiveStream,
+  validateAgainstSchema,
+} from '../../../shell'
+import { ApiError, api, currentIdentity, loadIdentity } from '../api/client'
 import { evaluateConnection, retypeProblem } from '../model/compat'
 import type { Decision } from '../model/compat'
 import {
@@ -13,6 +21,19 @@ import {
 } from '../model/definitions'
 import { indexDiagnostics } from '../model/diagnostics'
 import { ImportError, exportJson, exportYaml, parseDocument } from '../model/documents'
+import {
+  type ExecutionDetailProjection,
+  type InstanceActionsEvaluation,
+  type LaunchGateEvaluation,
+  type NodeRuntimeOverlay,
+  type PermissionSnapshot,
+  type ScenarioExecutionRecord,
+  evaluateInstanceActions,
+  evaluateLaunchGate,
+  buildNodeRuntimeOverlays,
+  projectExecutionDetail,
+  sanitizeRuntimeText,
+} from '../model/execution'
 import { History } from '../model/history'
 import { isValidName, slug, uniqueName } from '../model/ids'
 import {
@@ -26,16 +47,25 @@ import {
 } from '../model/mapping'
 import type { GEdge, GNode, Meta } from '../model/mapping'
 import type {
+  ConnectionView,
   DefinitionPaletteCategory,
   DefinitionPaletteEntry,
   DefinitionRecordView,
   Diagnostic,
   DiffView,
+  ExecutionView,
+  InstanceEventView,
+  InstanceStatusView,
+  InstanceView,
+  IntegrationView,
+  LaunchInstancePayload,
   LegacyComponentEntry,
+  NodeStepState,
   PortType,
   RevisionView,
   ScenarioSummary,
   ScenarioView,
+  StepView,
   TemplateEntry,
   TopoLink,
   TopoNode,
@@ -51,7 +81,32 @@ export type Dialog =
   | 'identity'
   | 'shortcuts'
   | 'connect'
+  | 'launch'
   | null
+
+export type LifecycleConfirmKind =
+  | 'suspend'
+  | 'resume'
+  | 'extend'
+  | 'reset'
+  | 'redeploy'
+  | 'teardown'
+  | 'force_cleanup'
+
+export interface PendingLifecycleConfirm {
+  kind: LifecycleConfirmKind
+  instanceId: string
+  instanceTitle: string
+  nodeId?: string
+  title: string
+  message: string
+  confirmLabel: string
+  tone: 'primary' | 'danger'
+  requireText?: string
+  requireReason?: boolean
+  reasonLabel?: string
+  reasonPlaceholder?: string
+}
 
 export interface Toast {
   id: number
@@ -119,6 +174,44 @@ const live = ref<Record<string, string>>({})
 const rangeState = ref<string | null>(null)
 const problemsOpen = ref(false)
 const needsIdentity = ref(false)
+
+// T61 Display-only Launch, SSE Stream, Lifecycle & Executions state (never mutates authoring doc/hash)
+const inspectedApprovedRevisionId = ref<string | null>(null)
+const inspectedApprovedTopology = ref<TopologyDoc | null>(null)
+const connections = ref<ConnectionView[]>([])
+const integrations = ref<IntegrationView[]>([])
+const loadingTargets = ref(false)
+
+const scenarioInstances = ref<InstanceView[]>([])
+const activeInstanceId = ref<string | null>(null)
+const userPinnedInstanceId = ref<string | null>(null)
+const statusByInstance = ref<Record<string, InstanceStatusView>>({})
+const eventsByInstance = ref<Record<string, InstanceEventView[]>>({})
+const executionsByInstance = ref<Record<string, ExecutionView[]>>({})
+const jobReceiptsByExecution = ref<Record<string, Record<string, unknown>>>({})
+
+const streamWorkflowId = ref<string | null>(null)
+const streamNodeStates = ref<Record<string, NodeStepState>>({})
+const streamSteps = ref<StepView[]>([])
+const streamConnectionState = ref<string>('idle')
+
+const executionsOpen = ref(false)
+const executionsInstanceFilter = ref<string>('all')
+const selectedExecutionKey = ref<string | null>(null)
+const opBusy = ref(false)
+const runtimeError = ref<{ code: string; message: string } | null>(null)
+const pendingConfirm = ref<PendingLifecycleConfirm | null>(null)
+const extendDraftLocal = ref<string>('')
+const extendDraftError = ref<string | null>(null)
+
+let customEventSourceFactory: EventSourceFactory | null = null
+let activeStream: LiveStreamControls<InstanceEventView> | null = null
+let activeStreamInstanceId: string | null = null
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+
+export function setDesignerEventSourceFactory(factory: EventSourceFactory | null) {
+  customEventSourceFactory = factory
+}
 
 /** Hook installed by `Canvas.vue` so store actions can fit/focus the viewport. */
 const viewport = shallowRef<{
@@ -218,6 +311,8 @@ function describe(e: unknown): string {
 }
 
 function commit(markStale = true) {
+  inspectedApprovedRevisionId.value = null
+  inspectedApprovedTopology.value = null
   const doc = toDoc()
   history.push(doc)
   recomputeDirty(doc)
@@ -263,6 +358,8 @@ function applyScenarioView(view: ScenarioView, opts: { resetHistory?: boolean; f
   }
   scenario.value = view
   legacyRevision.value = null
+  inspectedApprovedRevisionId.value = null
+  inspectedApprovedTopology.value = null
   conflict.value = null
   inlineFormIssues.value = {}
   applyDoc(mergedDoc, { resetHistory: opts.resetHistory ?? false, saved: true })
@@ -281,6 +378,30 @@ function applyScenarioView(view: ScenarioView, opts: { resetHistory?: boolean; f
   if (opts.fit) setTimeout(() => viewport.value?.fit(), 60)
 }
 
+function resetRuntimeState() {
+  stopInstanceStream()
+  inspectedApprovedRevisionId.value = null
+  inspectedApprovedTopology.value = null
+  scenarioInstances.value = []
+  activeInstanceId.value = null
+  userPinnedInstanceId.value = null
+  statusByInstance.value = {}
+  eventsByInstance.value = {}
+  executionsByInstance.value = {}
+  jobReceiptsByExecution.value = {}
+  streamWorkflowId.value = null
+  streamNodeStates.value = {}
+  streamSteps.value = []
+  executionsOpen.value = false
+  executionsInstanceFilter.value = 'all'
+  selectedExecutionKey.value = null
+  opBusy.value = false
+  runtimeError.value = null
+  pendingConfirm.value = null
+  live.value = {}
+  rangeState.value = null
+}
+
 function newScenario(syncUrl = true) {
   scenario.value = null
   legacyRevision.value = null
@@ -292,8 +413,7 @@ function newScenario(syncUrl = true) {
   everValidated.value = false
   diagnosticsStale.value = false
   validationHash.value = null
-  live.value = {}
-  rangeState.value = null
+  resetRuntimeState()
   meta.value = BLANK_META()
   nodes.value = []
   edges.value = []
@@ -775,6 +895,7 @@ function openDialog(next: Dialog) {
   dialog.value = next
   if (next === 'open') void refreshScenarios()
   if (next === 'revisions' && scenario.value) void refreshRevisions()
+  if (next === 'launch') void loadLaunchTargets()
 }
 
 function closeDialog() {
@@ -1073,11 +1194,14 @@ async function rejectCurrent(comment = ''): Promise<boolean> {
 
 async function loadScenario(scenarioId: string) {
   try {
+    if (scenario.value?.id !== scenarioId) {
+      resetRuntimeState()
+    }
     const view = await api.scenario(scenarioId)
     diff.value = null
     panel.value = null
     applyScenarioView(view, { resetHistory: true, fit: true })
-    await refreshRevisions()
+    await Promise.all([refreshRevisions(), refreshLive()])
   } catch (e) {
     toast('error', describe(e))
   }
@@ -1094,11 +1218,14 @@ async function loadRevision(revisionId: string) {
         ...rev.topology,
         layout: scenario.value.layout ?? rev.topology.layout,
       }
-      applyDoc(merged, { resetHistory: false })
+      applyDoc(merged, { resetHistory: false, saved: rev.status === 'approved' })
+      inspectedApprovedRevisionId.value = rev.status === 'approved' ? rev.id : null
+      inspectedApprovedTopology.value = rev.status === 'approved' ? rev.topology : null
       diagnostics.value = rev.validation?.diagnostics ?? []
       everValidated.value = Boolean(rev.validation)
       diagnosticsStale.value = false
       validationHash.value = rev.validation?.topology_hash ?? null
+      dialog.value = null
       setTimeout(() => viewport.value?.fit(), 60)
       return
     }
@@ -1219,40 +1346,841 @@ function exportAs(kind: 'yaml' | 'json'): string {
   return kind === 'yaml' ? exportYaml(toDoc()) : exportJson(toDoc())
 }
 
-// ---------------------------------------------------------------- live state
+// ---------------------------------------------------------------- T61 launch, live SSE & executions
+
+const INSTANCE_STREAM_EVENT_TYPES = [
+  'launch',
+  'state',
+  'node',
+  'step',
+  'operation',
+  'expiry',
+  'sharing',
+  'access',
+] as const
 
 const RANGE_BADGE: Record<string, string> = {
+  launching: 'provisioning',
   active: 'active',
   provisioning: 'provisioning',
   requested: 'provisioning',
   reserved: 'provisioning',
   suspended: 'suspended',
+  expiring: 'expiring',
+  degraded: 'degraded',
   resetting: 'resetting',
   tearing_down: 'tearing down',
   torn_down: 'torn down',
+  archived: 'torn down',
   failed: 'failed',
+}
+
+const permissionSnapshot = computed<PermissionSnapshot>(() => {
+  const hdr = currentIdentity() ?? loadIdentity()
+  const headerRoles = hdr?.roles
+    ? hdr.roles
+        .split(',')
+        .map((r) => r.trim())
+        .filter(Boolean)
+    : []
+  return {
+    authenticated: authStore.isAuthenticated.value,
+    nonProductionHeaderMode: authStore.state.nonProductionHeaderMode,
+    headerRoles,
+    permissions: authStore.state.permissions,
+    conditionalPermissions: authStore.state.conditionalPermissions,
+  }
+})
+
+const launchGate = computed<LaunchGateEvaluation>(() =>
+  evaluateLaunchGate({
+    scenario: scenario.value,
+    contentDirty: contentDirty.value,
+    inspectedApprovedRevisionId: inspectedApprovedRevisionId.value,
+    permissions: permissionSnapshot.value,
+  }),
+)
+
+const launchTargetTopology = computed<TopologyDoc | null>(() => {
+  if (inspectedApprovedTopology.value) return inspectedApprovedTopology.value
+  return scenario.value?.topology ?? null
+})
+
+const activeInstance = computed<InstanceView | null>(() => {
+  const id = activeInstanceId.value
+  if (!id) return null
+  return scenarioInstances.value.find((i) => i.id === id) ?? null
+})
+
+const activeInstanceStatus = computed<InstanceStatusView | null>(() => {
+  const id = activeInstanceId.value
+  return id ? (statusByInstance.value[id] ?? null) : null
+})
+
+const nodeOverlays = computed<Record<string, NodeRuntimeOverlay>>(() =>
+  buildNodeRuntimeOverlays({
+    topoNodes: topoNodes.value,
+    instance: activeInstance.value,
+    status: activeInstanceStatus.value,
+    streamNodeStates: streamNodeStates.value,
+    streamSteps: streamSteps.value,
+    busy: opBusy.value || Boolean(activeInstanceStatus.value?.operation_in_progress),
+    permissions: permissionSnapshot.value,
+  }),
+)
+
+const instanceActions = computed<InstanceActionsEvaluation>(() =>
+  evaluateInstanceActions(
+    activeInstance.value,
+    opBusy.value || Boolean(activeInstanceStatus.value?.operation_in_progress),
+    permissionSnapshot.value,
+  ),
+)
+
+const scenarioExecutions = computed<ScenarioExecutionRecord[]>(() => {
+  const records: ScenarioExecutionRecord[] = []
+  for (const inst of scenarioInstances.value) {
+    const execs = executionsByInstance.value[inst.id] ?? []
+    for (const ex of execs) {
+      records.push({
+        key: `${inst.id}::${ex.id}`,
+        instanceId: inst.id,
+        instanceTitle: inst.title || inst.id,
+        instanceState: inst.state,
+        revisionId: inst.revision_id,
+        execution: ex,
+      })
+    }
+  }
+  return records.sort((a, b) => {
+    const ta = Date.parse(a.execution.started_at) || 0
+    const tb = Date.parse(b.execution.started_at) || 0
+    if (tb !== ta) return tb - ta
+    return b.execution.id.localeCompare(a.execution.id)
+  })
+})
+
+const filteredScenarioExecutions = computed<ScenarioExecutionRecord[]>(() => {
+  const f = executionsInstanceFilter.value
+  if (!f || f === 'all') return scenarioExecutions.value
+  return scenarioExecutions.value.filter((r) => r.instanceId === f)
+})
+
+const selectedExecutionRecord = computed<ScenarioExecutionRecord | null>(() => {
+  const list = filteredScenarioExecutions.value
+  if (list.length === 0) return null
+  if (selectedExecutionKey.value) {
+    const found = list.find((r) => r.key === selectedExecutionKey.value)
+    if (found) return found
+  }
+  return list[0]
+})
+
+const selectedExecutionDetail = computed<ExecutionDetailProjection | null>(() => {
+  const rec = selectedExecutionRecord.value
+  if (!rec) return null
+  const inst = scenarioInstances.value.find((i) => i.id === rec.instanceId) ?? null
+  const st = statusByInstance.value[rec.instanceId] ?? null
+  const evs = eventsByInstance.value[rec.instanceId] ?? []
+  const receipt =
+    jobReceiptsByExecution.value[rec.execution.id] ??
+    jobReceiptsByExecution.value[`${rec.instanceId}::${rec.execution.kind}`] ??
+    null
+  return projectExecutionDetail({
+    record: rec,
+    instance: inst,
+    topoNodes: topoNodes.value,
+    status: st,
+    events: evs,
+    jobReceipt: receipt,
+  })
+})
+
+function syncLegacyLiveMirror() {
+  const inst = activeInstance.value
+  if (!inst) {
+    rangeState.value = null
+    live.value = {}
+    return
+  }
+  rangeState.value = RANGE_BADGE[inst.state] ?? inst.state
+  const overlays = nodeOverlays.value
+  const map: Record<string, string> = {}
+  for (const [id, ov] of Object.entries(overlays)) {
+    map[id] = ov.lifecycleBadge
+  }
+  live.value = map
+}
+
+function stopInstanceStream() {
+  if (syncTimer !== null) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+  }
+  if (activeStream) {
+    activeStream.stop()
+    activeStream = null
+  }
+  activeStreamInstanceId = null
+  streamConnectionState.value = 'idle'
+}
+
+function appendInstanceEvent(instanceId: string, ev: InstanceEventView) {
+  const existing = eventsByInstance.value[instanceId] ?? []
+  if (existing.some((x) => x.seq === ev.seq)) return
+  const merged = [...existing, ev].sort((a, b) => a.seq - b.seq)
+  eventsByInstance.value = {
+    ...eventsByInstance.value,
+    [instanceId]: merged,
+  }
+}
+
+function applyStreamEventLocally(instanceId: string, ev: InstanceEventView) {
+  appendInstanceEvent(instanceId, ev)
+  if (activeInstanceId.value !== instanceId) return
+
+  const d = ev.data ?? {}
+  const wfId = typeof d.workflow_id === 'string' && d.workflow_id ? d.workflow_id : null
+  if (wfId && streamWorkflowId.value && wfId !== streamWorkflowId.value) {
+    streamNodeStates.value = {}
+    streamSteps.value = []
+  }
+  if (wfId) {
+    streamWorkflowId.value = wfId
+  }
+
+  if (ev.kind === 'node') {
+    const node = typeof d.node === 'string' ? d.node : ''
+    const to = typeof d.to === 'string' ? d.to : ''
+    if (node && ['pending', 'running', 'succeeded', 'failed'].includes(to)) {
+      streamNodeStates.value = {
+        ...streamNodeStates.value,
+        [node]: to as NodeStepState,
+      }
+    }
+  } else if (ev.kind === 'step') {
+    const stepId = typeof d.step_id === 'string' ? d.step_id : ''
+    if (stepId) {
+      const st = typeof d.status === 'string' ? d.status : 'running'
+      const errCode = typeof d.error_code === 'string' ? sanitizeRuntimeText(d.error_code) : null
+      const prevIdx = streamSteps.value.findIndex((s) => s.step_id === stepId)
+      const prev = prevIdx >= 0 ? streamSteps.value[prevIdx] : undefined
+      const updatedStep: StepView = {
+        step_id: stepId,
+        stage: prev?.stage ?? 'workflow',
+        operation: typeof d.operation === 'string' ? d.operation : (prev?.operation ?? 'step'),
+        target: typeof d.node === 'string' ? d.node : (prev?.target ?? null),
+        status: st,
+        attempts: prev?.attempts ?? 1,
+        started_at: prev?.started_at ?? ev.at,
+        updated_at: ev.at,
+        error_code: errCode ?? prev?.error_code ?? null,
+      }
+      const nextSteps = [...streamSteps.value]
+      if (prevIdx >= 0) nextSteps[prevIdx] = updatedStep
+      else nextSteps.push(updatedStep)
+      streamSteps.value = nextSteps
+    }
+  } else if (ev.kind === 'state') {
+    const toState = typeof d.to === 'string' ? d.to : ''
+    if (toState) {
+      scenarioInstances.value = scenarioInstances.value.map((inst) =>
+        inst.id === instanceId ? { ...inst, state: toState } : inst,
+      )
+    }
+  }
+  syncLegacyLiveMirror()
+}
+
+function scheduleInstanceSync(instanceId: string) {
+  if (syncTimer !== null) return
+  syncTimer = setTimeout(() => {
+    syncTimer = null
+    void syncInstanceTelemetry(instanceId)
+  }, 80)
+}
+
+function ensureInstanceStream(instanceId: string | null) {
+  const inst = instanceId ? scenarioInstances.value.find((i) => i.id === instanceId) : null
+  const canStream =
+    Boolean(inst && inst.state !== 'archived') &&
+    (authStore.isAuthenticated.value || customEventSourceFactory !== null)
+
+  if (!canStream || !instanceId) {
+    stopInstanceStream()
+    return
+  }
+  if (activeStream && activeStreamInstanceId === instanceId) {
+    streamConnectionState.value = activeStream.state.value
+    return
+  }
+  stopInstanceStream()
+  activeStreamInstanceId = instanceId
+  const knownEvents = eventsByInstance.value[instanceId] ?? []
+  const initialAfter = knownEvents.length > 0 ? knownEvents[knownEvents.length - 1].seq : 0
+
+  activeStream = useLiveStream<InstanceEventView>({
+    path: `/instances/${encodeURIComponent(instanceId)}/stream`,
+    eventTypes: INSTANCE_STREAM_EVENT_TYPES,
+    initialAfter,
+    immediate: true,
+    reconnectMs: 2000,
+    createEventSource: customEventSourceFactory ?? undefined,
+    checkAuthOnError: customEventSourceFactory === null,
+    onEvent: (frame) => {
+      if (activeStream) streamConnectionState.value = activeStream.state.value
+      if (frame.data && typeof frame.data === 'object' && 'seq' in frame.data) {
+        applyStreamEventLocally(instanceId, frame.data)
+      }
+      scheduleInstanceSync(instanceId)
+    },
+  })
+  streamConnectionState.value = activeStream.state.value
+}
+
+async function syncInstanceTelemetry(instanceId: string, includeEvents = false) {
+  try {
+    const [freshInst, freshStatus, freshExecs] = await Promise.all([
+      api.instance(instanceId),
+      api.instanceStatus(instanceId),
+      api.instanceExecutions(instanceId),
+    ])
+
+    scenarioInstances.value = scenarioInstances.value.some((i) => i.id === instanceId)
+      ? scenarioInstances.value.map((i) => (i.id === instanceId ? freshInst : i))
+      : [freshInst, ...scenarioInstances.value]
+
+    statusByInstance.value = {
+      ...statusByInstance.value,
+      [instanceId]: freshStatus,
+    }
+    executionsByInstance.value = {
+      ...executionsByInstance.value,
+      [instanceId]: freshExecs,
+    }
+
+    if (activeInstanceId.value === instanceId) {
+      const wfStatus = freshStatus.workflow?.status ?? ''
+      const wfTerminal = ['succeeded', 'compensated', 'stopped'].includes(wfStatus)
+      if (
+        wfTerminal ||
+        freshInst.state === 'archived' ||
+        (freshStatus.workflow?.id &&
+          streamWorkflowId.value &&
+          freshStatus.workflow.id !== streamWorkflowId.value)
+      ) {
+        streamWorkflowId.value = freshStatus.workflow?.id ?? null
+        streamNodeStates.value = {}
+        streamSteps.value = []
+      } else if (freshStatus.workflow?.id && !streamWorkflowId.value) {
+        streamWorkflowId.value = freshStatus.workflow.id
+      }
+    }
+
+    if (includeEvents || !eventsByInstance.value[instanceId]?.length) {
+      const afterCursor =
+        eventsByInstance.value[instanceId]?.length
+          ? eventsByInstance.value[instanceId][eventsByInstance.value[instanceId].length - 1].seq
+          : 0
+      const evResp = await api.instanceEvents(instanceId, afterCursor, 500)
+      for (const ev of evResp.items) {
+        appendInstanceEvent(instanceId, ev)
+      }
+    }
+
+    if (freshInst.state === 'archived' && activeStreamInstanceId === instanceId) {
+      stopInstanceStream()
+    }
+    syncLegacyLiveMirror()
+  } catch {
+    /* instance may have been hidden or removed concurrently */
+  }
 }
 
 async function refreshLive() {
   const currentScn = scenario.value
   if (!currentScn) {
+    stopInstanceStream()
+    scenarioInstances.value = []
+    activeInstanceId.value = null
     live.value = {}
     rangeState.value = null
     return
   }
   try {
-    const insts = await api.instances(currentScn.id)
-    const activeInst = insts.find((i) => i.state !== 'archived' && i.state !== 'torn_down') ?? insts[0]
-    if (!activeInst) {
-      live.value = {}
-      rangeState.value = null
+    const list = await api.scenarioInstances(currentScn.id, 'all')
+    scenarioInstances.value = list
+
+    let chosenId: string | null = null
+    if (userPinnedInstanceId.value && list.some((i) => i.id === userPinnedInstanceId.value)) {
+      chosenId = userPinnedInstanceId.value
+    } else {
+      const liveInst = list.find((i) => i.state !== 'archived' && i.state !== 'torn_down')
+      chosenId = liveInst?.id ?? null
+    }
+
+    if (activeInstanceId.value !== chosenId) {
+      activeInstanceId.value = chosenId
+      streamWorkflowId.value = null
+      streamNodeStates.value = {}
+      streamSteps.value = []
+    }
+
+    if (chosenId) {
+      await syncInstanceTelemetry(chosenId, executionsOpen.value)
+      ensureInstanceStream(chosenId)
+    } else {
+      stopInstanceStream()
+      syncLegacyLiveMirror()
+    }
+
+    // If the executions drawer is open, also hydrate executions for any other scenario instances
+    if (executionsOpen.value) {
+      await Promise.all(
+        list
+          .filter((i) => i.id !== chosenId && !executionsByInstance.value[i.id])
+          .map(async (inst) => {
+            const [execs, evResp] = await Promise.all([
+              api.instanceExecutions(inst.id).catch(() => [] as ExecutionView[]),
+              api.instanceEvents(inst.id, 0, 500).catch(() => ({ items: [], count: 0, last_seq: 0 })),
+            ])
+            executionsByInstance.value = { ...executionsByInstance.value, [inst.id]: execs }
+            eventsByInstance.value = { ...eventsByInstance.value, [inst.id]: evResp.items }
+          }),
+      )
+    }
+  } catch {
+    // Live state display is best effort and never disturbs authoring.
+  }
+}
+
+async function loadLaunchTargets() {
+  loadingTargets.value = true
+  try {
+    const [conns, integs] = await Promise.all([
+      api.connections().catch(() => [] as ConnectionView[]),
+      api.integrations().catch(() => [] as IntegrationView[]),
+    ])
+    connections.value = conns
+    integrations.value = integs
+  } finally {
+    loadingTargets.value = false
+  }
+}
+
+function openLaunchDialog() {
+  if (!launchGate.value.enabled) {
+    toast('error', launchGate.value.reason)
+    return
+  }
+  runtimeError.value = null
+  openDialog('launch')
+}
+
+async function waitForInstanceJob(instanceId: string, jobId: string, kindHint?: string) {
+  for (let i = 0; i < 25; i++) {
+    try {
+      const job = await api.job(jobId)
+      if (job.status !== 'queued' && job.status !== 'running') {
+        if (job.result && typeof job.result === 'object') {
+          const res = job.result as Record<string, unknown>
+          const execId =
+            (typeof res.operation_id === 'string' && res.operation_id) ||
+            (typeof res.workflow_id === 'string' && res.workflow_id) ||
+            null
+          const nextReceipts = { ...jobReceiptsByExecution.value }
+          if (execId) nextReceipts[execId] = res
+          if (kindHint) nextReceipts[`${instanceId}::${kindHint}`] = res
+          jobReceiptsByExecution.value = nextReceipts
+        }
+        if (job.status === 'failed' && job.error) {
+          runtimeError.value = {
+            code: sanitizeRuntimeText(job.error.code, 'job_failed'),
+            message: sanitizeRuntimeText(job.error.detail ?? job.error.title, 'Operation failed.'),
+          }
+        }
+        return
+      }
+    } catch {
       return
     }
-    const label = RANGE_BADGE[activeInst.state] ?? activeInst.state
-    rangeState.value = label
-    live.value = Object.fromEntries(topoNodes.value.map((n) => [n.id, label]))
-  } catch {
-    // Live state display is best effort; T61 adds dedicated stream & executions drawer.
+    await new Promise((r) => setTimeout(r, 140))
+  }
+}
+
+async function launchFromCanvas(
+  payload: Omit<LaunchInstancePayload, 'scenario_id' | 'revision_id'>,
+  explicitIdempotencyKey?: string,
+): Promise<InstanceView> {
+  const scn = scenario.value
+  const gate = launchGate.value
+  if (!scn || !gate.enabled || !gate.revisionId) {
+    throw new Error(gate.reason || 'Scenario cannot be launched right now.')
+  }
+  opBusy.value = true
+  runtimeError.value = null
+  const idemKey = explicitIdempotencyKey ?? createIdempotencyKey('dsg-launch')
+  try {
+    const launched = await api.launchInstance(
+      {
+        ...payload,
+        scenario_id: scn.id,
+        revision_id: gate.revisionId,
+      },
+      idemKey,
+    )
+    const inst = launched.instance
+    // Immediately register instance & initial pending node states before job completes
+    scenarioInstances.value = [
+      inst,
+      ...scenarioInstances.value.filter((x) => x.id !== inst.id),
+    ]
+    userPinnedInstanceId.value = inst.id
+    activeInstanceId.value = inst.id
+    streamWorkflowId.value = null
+    streamNodeStates.value = {}
+    streamSteps.value = []
+    syncLegacyLiveMirror()
+
+    dialog.value = null
+    ensureInstanceStream(inst.id)
+    await waitForInstanceJob(inst.id, launched.job.id, 'provision')
+    const waitOpenMs = Date.parse(payload.window.start) - Date.now()
+    if (Number.isFinite(waitOpenMs) && waitOpenMs > 0 && waitOpenMs <= 1000) {
+      await new Promise((r) => setTimeout(r, waitOpenMs + 40))
+    }
+    await syncInstanceTelemetry(inst.id, true)
+    ensureInstanceStream(inst.id)
+    toast('success', `Launched instance ${inst.title || inst.id} (${inst.id}).`)
+    return activeInstance.value ?? inst
+  } catch (e) {
+    if (e instanceof ApiError) {
+      runtimeError.value = {
+        code: sanitizeRuntimeText(e.code, 'launch_failed'),
+        message: sanitizeRuntimeText(e.message, 'Launch failed.'),
+      }
+    }
+    throw e
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function selectInstance(instanceId: string | null) {
+  userPinnedInstanceId.value = instanceId
+  activeInstanceId.value = instanceId
+  streamWorkflowId.value = null
+  streamNodeStates.value = {}
+  streamSteps.value = []
+  runtimeError.value = null
+  if (instanceId) {
+    await syncInstanceTelemetry(instanceId, true)
+    ensureInstanceStream(instanceId)
+  } else {
+    stopInstanceStream()
+    syncLegacyLiveMirror()
+  }
+}
+
+function dismissInstanceOverlay() {
+  void selectInstance(null)
+}
+
+async function toggleExecutions(force?: boolean) {
+  const next = force !== undefined ? force : !executionsOpen.value
+  executionsOpen.value = next
+  if (next && scenario.value) {
+    await refreshLive()
+    if (!selectedExecutionKey.value && scenarioExecutions.value.length > 0) {
+      selectedExecutionKey.value = scenarioExecutions.value[0].key
+    }
+  }
+}
+
+async function selectExecution(key: string) {
+  selectedExecutionKey.value = key
+  const rec = scenarioExecutions.value.find((r) => r.key === key)
+  if (rec) {
+    await syncInstanceTelemetry(rec.instanceId, true)
+  }
+}
+
+function promptLifecycleConfirm(kind: LifecycleConfirmKind, nodeId?: string) {
+  const inst = activeInstance.value
+  if (!inst) return
+  runtimeError.value = null
+  extendDraftError.value = null
+
+  if (kind === 'suspend') {
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      title: `Suspend instance "${inst.title}"?`,
+      message:
+        'Suspending stops all running compute workloads while preserving allocated IP addresses and network state.',
+      confirmLabel: 'Suspend instance',
+      tone: 'primary',
+    }
+  } else if (kind === 'resume') {
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      title: `Resume instance "${inst.title}"?`,
+      message: 'Resuming restarts suspended compute workloads with their existing addresses.',
+      confirmLabel: 'Resume instance',
+      tone: 'primary',
+    }
+  } else if (kind === 'extend') {
+    const baseMs = inst.window_end ? Date.parse(inst.window_end) : Date.now() + 3600_000
+    const nextDate = new Date((Number.isFinite(baseMs) ? baseMs : Date.now()) + 2 * 3600_000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    extendDraftLocal.value = `${nextDate.getFullYear()}-${pad(nextDate.getMonth() + 1)}-${pad(nextDate.getDate())}T${pad(nextDate.getHours())}:${pad(nextDate.getMinutes())}`
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      title: `Extend reservation window for "${inst.title}"?`,
+      message:
+        'Select a later window end time. Capacity and quota locks are verified over the extended window (conflicts fail closed).',
+      confirmLabel: 'Extend window',
+      tone: 'primary',
+    }
+  } else if (kind === 'reset') {
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      title: `Reset instance "${inst.title}" to checkpoint?`,
+      message:
+        'Resetting reverts every workload in this instance to its clean post-provision snapshot. Unsaved in-guest changes will be lost.',
+      confirmLabel: 'Reset instance',
+      tone: 'danger',
+    }
+  } else if (kind === 'redeploy' && nodeId) {
+    const nodeLabel = topoNodes.value.find((n) => n.id === nodeId)?.label || nodeId
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      nodeId,
+      title: `Redeploy node "${nodeLabel}" (${nodeId})?`,
+      message: `Only recorded resources for node "${nodeId}" on instance ${inst.id} will be removed and recreated from the compiled execution plan.`,
+      confirmLabel: `Redeploy ${nodeId}`,
+      tone: 'danger',
+    }
+  } else if (kind === 'teardown') {
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      title: `Tear down instance "${inst.title}"?`,
+      message:
+        'Tearing down revokes active access grants first, destroys all recorded range resources, releases the reservation, and archives the instance.',
+      confirmLabel: 'Tear down instance',
+      tone: 'danger',
+    }
+  } else if (kind === 'force_cleanup') {
+    pendingConfirm.value = {
+      kind,
+      instanceId: inst.id,
+      instanceTitle: inst.title,
+      title: `Force clean-up instance "${inst.title}"?`,
+      message: `Operator force clean-up tears down stuck resources recorded for ${inst.id} and archives the instance.`,
+      confirmLabel: 'Force clean-up',
+      tone: 'danger',
+      requireText: inst.id,
+      requireReason: true,
+      reasonLabel: 'Operator clean-up reason',
+      reasonPlaceholder: 'e.g. Adapter unreachable during prior teardown',
+    }
+  }
+}
+
+function cancelLifecycleConfirm() {
+  if (opBusy.value) return
+  pendingConfirm.value = null
+  extendDraftError.value = null
+}
+
+async function suspendActiveInstance(explicitKey?: string): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-suspend')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    const res = await api.suspendInstance(inst.id, idemKey)
+    await waitForInstanceJob(inst.id, res.job.id, 'suspend')
+    await syncInstanceTelemetry(inst.id, true)
+    toast('success', `Instance ${inst.title} suspended.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'suspend_failed')
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function resumeActiveInstance(explicitKey?: string): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-resume')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    const res = await api.resumeInstance(inst.id, idemKey)
+    await waitForInstanceJob(inst.id, res.job.id, 'resume')
+    await syncInstanceTelemetry(inst.id, true)
+    ensureInstanceStream(inst.id)
+    toast('success', `Instance ${inst.title} resumed.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'resume_failed')
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function extendActiveInstance(newEndIso: string, explicitKey?: string): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-extend')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    const updated = await api.extendInstance(inst.id, newEndIso, idemKey)
+    scenarioInstances.value = scenarioInstances.value.map((i) => (i.id === inst.id ? updated : i))
+    await syncInstanceTelemetry(inst.id, true)
+    toast('success', `Extended reservation window for ${inst.title}.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'extend_failed')
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function resetActiveInstance(explicitKey?: string): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-reset')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    const res = await api.resetInstance(inst.id, idemKey)
+    await waitForInstanceJob(inst.id, res.job.id, 'reset')
+    await syncInstanceTelemetry(inst.id, true)
+    toast('success', `Instance ${inst.title} reset to checkpoint.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'reset_failed')
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function redeployNode(nodeId: string, explicitKey?: string): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-redeploy')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    streamNodeStates.value = {
+      ...streamNodeStates.value,
+      [nodeId]: 'running',
+    }
+    syncLegacyLiveMirror()
+    const res = await api.redeployInstanceNode(inst.id, nodeId, idemKey)
+    await waitForInstanceJob(inst.id, res.job.id, 'redeploy')
+    streamNodeStates.value = {}
+    streamSteps.value = []
+    await syncInstanceTelemetry(inst.id, true)
+    toast('success', `Redeployed node ${nodeId}.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'redeploy_failed')
+    await syncInstanceTelemetry(inst.id, true)
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function teardownActiveInstance(reason = 'closeout', explicitKey?: string): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-teardown')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    const res = await api.teardownInstance(inst.id, reason || 'closeout', idemKey)
+    await waitForInstanceJob(inst.id, res.job.id, 'teardown')
+    streamNodeStates.value = {}
+    streamSteps.value = []
+    await syncInstanceTelemetry(inst.id, true)
+    stopInstanceStream()
+    toast('success', `Instance ${inst.title} torn down and archived.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'teardown_failed')
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+async function forceCleanupActiveInstance(
+  reason: string,
+  confirmText: string,
+  explicitKey?: string,
+): Promise<boolean> {
+  const inst = activeInstance.value
+  if (!inst) return false
+  const idemKey = explicitKey ?? createIdempotencyKey('dsg-cleanup')
+  opBusy.value = true
+  runtimeError.value = null
+  try {
+    userPinnedInstanceId.value = inst.id
+    const res = await api.forceCleanupInstance(inst.id, reason, confirmText, idemKey)
+    await waitForInstanceJob(inst.id, res.job.id, 'force_cleanup')
+    streamNodeStates.value = {}
+    streamSteps.value = []
+    await syncInstanceTelemetry(inst.id, true)
+    stopInstanceStream()
+    toast('success', `Force clean-up completed for ${inst.id}.`)
+    return true
+  } catch (e) {
+    captureRuntimeError(e, 'force_cleanup_failed')
+    return false
+  } finally {
+    opBusy.value = false
+  }
+}
+
+function captureRuntimeError(e: unknown, fallbackCode: string) {
+  if (e instanceof ApiError) {
+    runtimeError.value = {
+      code: sanitizeRuntimeText(e.code, fallbackCode),
+      message: sanitizeRuntimeText(e.message, 'Instance operation failed.'),
+    }
+    toast('error', `${runtimeError.value.message} (${runtimeError.value.code})`)
+  } else {
+    const msg = sanitizeRuntimeText(e instanceof Error ? e.message : String(e), 'Operation failed.')
+    runtimeError.value = { code: fallbackCode, message: msg }
+    toast('error', msg)
   }
 }
 
@@ -1293,6 +2221,39 @@ const store = reactive({
   rangeState,
   problemsOpen,
   needsIdentity,
+  // T61 Runtime & Executions state
+  inspectedApprovedRevisionId,
+  connections,
+  integrations,
+  loadingTargets,
+  scenarioInstances,
+  activeInstanceId,
+  activeInstance,
+  activeInstanceStatus,
+  statusByInstance,
+  eventsByInstance,
+  executionsByInstance,
+  jobReceiptsByExecution,
+  streamNodeStates,
+  streamSteps,
+  streamConnectionState,
+  nodeOverlays,
+  permissionSnapshot,
+  launchGate,
+  launchTargetTopology,
+  instanceActions,
+  executionsOpen,
+  executionsInstanceFilter,
+  selectedExecutionKey,
+  scenarioExecutions,
+  filteredScenarioExecutions,
+  selectedExecutionRecord,
+  selectedExecutionDetail,
+  opBusy,
+  runtimeError,
+  pendingConfirm,
+  extendDraftLocal,
+  extendDraftError,
   viewport,
   canUndo,
   canRedo,
@@ -1365,6 +2326,25 @@ const store = reactive({
   importPackageOrTopology,
   exportAs,
   refreshLive,
+  stopInstanceStream,
+  loadLaunchTargets,
+  openLaunchDialog,
+  launchFromCanvas,
+  selectInstance,
+  dismissInstanceOverlay,
+  toggleExecutions,
+  selectExecution,
+  promptLifecycleConfirm,
+  cancelLifecycleConfirm,
+  suspendActiveInstance,
+  resumeActiveInstance,
+  extendActiveInstance,
+  resetActiveInstance,
+  redeployNode,
+  teardownActiveInstance,
+  forceCleanupActiveInstance,
+  syncInstanceTelemetry,
+  applyStreamEventLocally,
 })
 
 export function useDesigner() {
