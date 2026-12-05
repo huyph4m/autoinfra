@@ -73,7 +73,11 @@ def build_session_e2e_app() -> FastAPI:
     )
     app = create_app(
         settings,
-        environ={"CR_SECRET_BOOTSTRAP_E2E_PLATFORM_ADMIN_PASSWORD": ADMIN_PASS},
+        environ={
+            "CR_SECRET_BOOTSTRAP_E2E_PLATFORM_ADMIN_PASSWORD": ADMIN_PASS,
+            "CR_SECRET_TENANTS_ACME_VCENTER_PASSWORD": "e2e-fake-vcenter-v1-marker",
+            "CR_SECRET_TENANTS_ACME_VCENTER_V2_PASSWORD": "e2e-fake-vcenter-v2-marker",
+        },
     )
     services = app.state.services
     assert isinstance(services.role_source, RbacRoleSource)
