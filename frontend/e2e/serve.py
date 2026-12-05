@@ -7,8 +7,15 @@ Supports two explicit modes:
     * ``admin`` / ``Correct-Horse-9-Battery`` (platform administrator in ``acme``)
     * ``author`` / ``Another-Strong-Pass-7`` (``scenario_author`` in ``acme``,
       ``viewer`` in ``globex``)
-    * ``restricted`` / ``Another-Strong-Pass-7`` (custom role ``audit-only``
+    * ``restricted`` / ``Another-Strong-Pass-7`` (custom role ``audit_only``
       holding only ``audit.view``)
+    * ``operator`` / ``Another-Strong-Pass-7`` (``range_operator`` + ``trainer`` in ``acme``,
+      ``viewer`` in ``globex`` — approves scenarios, launches & operates instances, VPN grants)
+    * ``curator`` / ``Another-Strong-Pass-7`` (``knowledge_curator`` + ``viewer`` in ``acme``)
+    * ``outsider`` / ``Another-Strong-Pass-7`` (``scenario_author`` + ``knowledge_curator`` in
+      ``globex`` only — cross-tenant isolation tests)
+    * ``evaluator`` / ``Another-Strong-Pass-7`` (``evaluator`` + ``security_approver`` in
+      ``acme`` — two-person definition approvals, evaluation runs, and POC charters)
 - ``--mode test-headers``: ``TestHeaderIdentityProvider`` on ``127.0.0.1:8765`` so the existing T17
   ``e2e/designer.spec.ts`` suite continues passing unchanged until T54 migrates it.
 
@@ -144,6 +151,91 @@ def build_session_e2e_app() -> FastAPI:
         scope=AssignmentScope.TENANT,
         tenant="acme",
     )
+
+    # 3. Seed `operator` (range_operator + trainer in `acme`, viewer in `globex`) via D17 bootstrap
+    operator_user, operator_tok = services.identity.invite(
+        actor=admin_user.id,
+        scope=None,
+        login="operator",
+        display_name="Owen Operator",
+        email="operator@acme.invalid",
+        tenants=("acme", "globex"),
+        platform_admin=False,
+    )
+    assert operator_tok.token is not None
+    services.identity.accept_invitation(operator_tok.token, USER_PASS)
+    rbac.bootstrap_assign(user=operator_user, role="range_operator", tenant="acme")
+    rbac.bootstrap_assign(user=operator_user, role="trainer", tenant="acme")
+    rbac.bootstrap_assign(user=operator_user, role=PlatformRole.VIEWER.value, tenant="globex")
+
+    # 4. Seed `curator` (knowledge_curator + viewer in `acme`)
+    curator_user, curator_tok = services.identity.invite(
+        actor=admin_user.id,
+        scope=None,
+        login="curator",
+        display_name="Clara Curator",
+        email="curator@acme.invalid",
+        tenants=("acme",),
+        platform_admin=False,
+    )
+    assert curator_tok.token is not None
+    services.identity.accept_invitation(curator_tok.token, USER_PASS)
+    rbac.assign(
+        admin_principal,
+        user_id=curator_user.id,
+        role=PlatformRole.KNOWLEDGE_CURATOR.value,
+        scope=AssignmentScope.TENANT,
+        tenant="acme",
+    )
+    rbac.assign(
+        admin_principal,
+        user_id=curator_user.id,
+        role=PlatformRole.VIEWER.value,
+        scope=AssignmentScope.TENANT,
+        tenant="acme",
+    )
+
+    # 5. Seed `outsider` (scenario_author + knowledge_curator in `globex` only)
+    outsider_user, outsider_tok = services.identity.invite(
+        actor=admin_user.id,
+        scope=None,
+        login="outsider",
+        display_name="Olivia Outsider",
+        email="outsider@globex.invalid",
+        tenants=("globex",),
+        platform_admin=False,
+    )
+    assert outsider_tok.token is not None
+    services.identity.accept_invitation(outsider_tok.token, USER_PASS)
+    rbac.assign(
+        admin_principal,
+        user_id=outsider_user.id,
+        role=PlatformRole.SCENARIO_AUTHOR.value,
+        scope=AssignmentScope.TENANT,
+        tenant="globex",
+    )
+    rbac.assign(
+        admin_principal,
+        user_id=outsider_user.id,
+        role=PlatformRole.KNOWLEDGE_CURATOR.value,
+        scope=AssignmentScope.TENANT,
+        tenant="globex",
+    )
+
+    # 6. Seed `evaluator` (evaluator + security_approver in `acme`) via D17 bootstrap
+    evaluator_user, evaluator_tok = services.identity.invite(
+        actor=admin_user.id,
+        scope=None,
+        login="evaluator",
+        display_name="Evan Evaluator",
+        email="evaluator@acme.invalid",
+        tenants=("acme",),
+        platform_admin=False,
+    )
+    assert evaluator_tok.token is not None
+    services.identity.accept_invitation(evaluator_tok.token, USER_PASS)
+    rbac.bootstrap_assign(user=evaluator_user, role="evaluator", tenant="acme")
+    rbac.bootstrap_assign(user=evaluator_user, role="security_approver", tenant="acme")
     return app
 
 
