@@ -159,6 +159,7 @@ OWN_SUITE = {
     "/instances",  # tests/api/instances (T53: filters, pagination, tenancy, per-role views)
     "/instances/{instance_id}/executions",
     "/scenarios",
+    "/knowledge/entries",  # tests/api/knowledge (T55: contract run with data)
     "/scenarios/{scenario_id}/revisions",  # tests/api/scenarios (check_contract there)
     "/templates",  # tests/api/templates (T51: contract run with data)
 }
