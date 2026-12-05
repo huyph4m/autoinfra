@@ -12,7 +12,8 @@ reservation.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import ClassVar
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from cyberrange.adapters import (
     Adapter,
@@ -31,6 +32,14 @@ from cyberrange.adapters.contract import Handler
 from cyberrange.adapters.mock import FaultMode
 from cyberrange.domain import AuditSink, Clock, IdFactory
 from cyberrange.providers.esxi.client import VSphereClient
+from cyberrange.providers.esxi.iac import IacRealiser
+from cyberrange.providers.esxi.verify import (
+    NetworkPolicy,
+    verify_inventory,
+)
+
+if TYPE_CHECKING:
+    from cyberrange.compiler import DefinitionBinding
 
 _FAULT = "fault"
 _FAULT_USED = "fault_used"
@@ -51,6 +60,8 @@ class EsxiAdapter(Adapter):
         ids: IdFactory,
         audit: AuditSink,
         receipts: ReceiptStore | None = None,
+        iac: IacRealiser | None = None,
+        network_policy: NetworkPolicy | None = None,
     ) -> None:
         super().__init__(
             manifest=manifest,
@@ -61,6 +72,66 @@ class EsxiAdapter(Adapter):
             receipts=receipts,
         )
         self.client = client
+        self.iac = iac
+        self._network_policy = network_policy
+
+    # -- the IaC path (T57) -----------------------------------------------------------
+
+    def iac_binding(self, call: Call, node: str) -> DefinitionBinding | None:
+        """The definition binding the plan gives ``node``, or ``None`` (not engine-realised;
+        also ``None`` when no engine is configured at this site)."""
+        return None if self.iac is None else self.iac.binding_for(call, node)
+
+    def policy_for(self, call: Call) -> NetworkPolicy:
+        base = self._network_policy or NetworkPolicy(
+            vlans=self.client.config.distributed_switch.range_vlans
+        )
+        return replace(base, tenant=call.context.tenant)
+
+    def verify_reservation(
+        self, call: Call, expected_planes: dict[str, str] | None = None
+    ) -> list[Any]:
+        """Network findings for what exists now for the call's reservation (read back)."""
+        return verify_inventory(
+            reservation=call.reservation_id,
+            inventory=self.client.inventory(),
+            policy=self.policy_for(call),
+            expected_planes=expected_planes,
+        )
+
+    def require_verified(self, call: Call, expected_planes: dict[str, str] | None = None) -> None:
+        findings = self.verify_reservation(call, expected_planes)
+        if findings:
+            raise AdapterFailedError(
+                "what the engine created breaks a network rule: "
+                + ", ".join(sorted({f.code for f in findings})),
+                code="network_verification_failed",
+                retryable=False,
+                details={"findings": [f.to_detail() for f in findings][:20]},
+                operator_action="tear the reservation down; the listed objects were created by "
+                "the engine and break a plane or egress rule",
+            )
+
+    def readback(
+        self, call: Call, node: str, kinds: Iterable[str], *, name: str | None = None
+    ) -> ProviderResource:
+        """The tagged object the engine created for ``node``, read back from vCenter: it must
+        exist, carry this reservation's tag and be annotated for it. Anything else means the
+        engine did not do what its receipt says and is a failure (never a silent pass)."""
+        wanted = tuple(kinds)
+        lookup = name if name is not None else node
+        for row in self.client.inventory(call.reservation_id):
+            if row.kind in wanted and row.name == lookup:
+                self._prove_ownership(row, call)
+                return row
+        raise AdapterFailedError(
+            f"read-back found no tagged {'/'.join(wanted)} named {lookup!r} after the engine run",
+            code="readback_failed",
+            retryable=False,
+            details={"node": node},
+            operator_action="the engine reported success but vCenter shows no tagged object for "
+            "this reservation; do not trust the receipt, reconcile the reservation",
+        )
 
     # -- contract hooks -------------------------------------------------------------
 

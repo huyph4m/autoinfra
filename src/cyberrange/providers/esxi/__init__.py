@@ -31,6 +31,7 @@ from cyberrange.providers.esxi.credentials import (
     env_var_names,
     resolve_vcenter_credentials,
 )
+from cyberrange.providers.esxi.iac import IacRealiser, PlanBindings
 from cyberrange.providers.esxi.manifests import (
     COLLECTOR_TEMPLATE,
     ESXI_PROVIDER,
@@ -51,6 +52,8 @@ from cyberrange.providers.esxi.telemetry import (
     EsxiTelemetryAdapter,
     InMemoryCollectionStore,
 )
+from cyberrange.providers.esxi.templates import TemplateMap, image_reference
+from cyberrange.providers.esxi.verify import Finding, NetworkPolicy, verify_inventory, verify_plan
 
 __all__ = [
     "COLLECTOR_TEMPLATE",
@@ -72,8 +75,13 @@ __all__ = [
     "EsxiSite",
     "EsxiTelemetryAdapter",
     "FakeVSphereClient",
+    "Finding",
+    "IacRealiser",
     "InMemoryCollectionStore",
+    "NetworkPolicy",
+    "PlanBindings",
     "PyVmomiClient",
+    "TemplateMap",
     "VSphereClient",
     "VSphereConnectionError",
     "VSphereCredentials",
@@ -83,5 +91,8 @@ __all__ = [
     "esxi_compute_manifest",
     "esxi_network_manifest",
     "esxi_telemetry_manifest",
+    "image_reference",
     "resolve_vcenter_credentials",
+    "verify_inventory",
+    "verify_plan",
 ]

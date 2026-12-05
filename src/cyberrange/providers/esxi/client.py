@@ -196,6 +196,30 @@ class VSphereClient(Protocol):
         (``present``) — how a partial create is modelled and recovered."""
         ...
 
+    # -- operations on machines the IaC engine created (T57) -------------------------
+
+    def console_reference(self, vm: ProviderResource) -> str:
+        """A stable, non-secret reference a console service resolves to a console session
+        (never a ticket, URL token or password)."""
+        ...
+
+    def tag_object(
+        self, resource: ProviderResource, *, reservation_id: str, tenant: str | None, key: str
+    ) -> ProviderResource:
+        """Write the reservation tag (reservation, tenant, idempotency key) on an object.
+        Idempotent. Used only on an object the reservation's receipts record."""
+        ...
+
+    def tag_field_keys(self) -> Mapping[str, int]:
+        """The custom-attribute keys the reservation tag is stored under (defining them when
+        absent), so an IaC definition can write the tag as part of creation."""
+        ...
+
+    def foreign_objects(self) -> tuple[ProviderResource, ...]:
+        """Objects inside the configured range folder, resource pool or VLAN range that carry
+        no reservation tag. Reported, never touched: the platform did not create them."""
+        ...
+
     # -- network writes -------------------------------------------------------------
 
     def create_portgroup(
@@ -267,6 +291,7 @@ class FakeVSphereClient:
         self._is_vcenter = is_vcenter
         self._present_vds = present_vds
         self._store: dict[str, ProviderResource] = {}
+        self._foreign: dict[str, ProviderResource] = {}
         self.calls: list[tuple[str, str]] = []
         self.faults = FaultInjector()
         self._health_ok = True
@@ -626,6 +651,137 @@ class FakeVSphereClient:
         op = "mirror.remove" if stored.kind == "mirror_session" else f"{stored.kind}.destroy"
         self.calls.append((op, resource.id))
         del self._store[resource.id]
+
+    # -- operations on machines the IaC engine created (T57) -------------------------
+
+    def console_reference(self, vm: ProviderResource) -> str:
+        return f"vsphere-console://{self._about.instance_uuid}/{vm.id}"
+
+    def tag_field_keys(self) -> Mapping[str, int]:
+        return {"cr.reservation": 1, "cr.idempotency_key": 2, "cr.request_hash": 3}
+
+    def tag_object(
+        self, resource: ProviderResource, *, reservation_id: str, tenant: str | None, key: str
+    ) -> ProviderResource:
+        stored = self._require(resource.id)
+        if stored.kind not in OWNED_KINDS:
+            raise InvariantViolationError(
+                "refusing to tag shared infrastructure",
+                code="tag_shared_object",
+                details={"moid": resource.id, "kind": stored.kind},
+            )
+        if stored.reservation_id not in (None, reservation_id):
+            raise InvariantViolationError(
+                "refusing to retag an object of another reservation",
+                code="tag_foreign_object",
+                details={"moid": resource.id},
+            )
+        attrs = dict(stored.attributes)
+        attrs["annotation"] = reservation_id
+        self.calls.append((f"{stored.kind}.tag", resource.id))
+        return self._replace(
+            stored.evolve(
+                reservation_id=reservation_id, tenant=tenant, idempotency_key=key, attributes=attrs
+            )
+        )
+
+    def foreign_objects(self) -> tuple[ProviderResource, ...]:
+        return tuple(r for _, r in sorted(self._foreign.items()))
+
+    def plant_foreign(
+        self, *, kind: str, name: str, attributes: Mapping[str, Any] | None = None
+    ) -> ProviderResource:
+        """Seed an object inside the configured area that carries no reservation tag (test
+        only): the real inventory skips such objects, so it is listed only by
+        :meth:`foreign_objects`, and no platform operation can reach it."""
+        moid = self._moid(kind)
+        resource = ProviderResource.parse(
+            {
+                "id": moid,
+                "kind": kind,
+                "name": name,
+                "provider": PROVIDER,
+                "site": self._site,
+                "attributes": dict(attributes or {}),
+            }
+        )
+        self._foreign[moid] = resource
+        return resource
+
+    # -- what the OpenTofu vSphere provider does (test support) ------------------------
+    # The IaC path creates machines and port groups through the engine, not through the
+    # adapter. These three methods let the simulated vCenter engine do exactly what the real
+    # provider does - create a tagged machine or port group, remove one - without any clone
+    # operation of the adapter protocol. Each refuses to act outside its reservation.
+
+    def provider_create(
+        self,
+        *,
+        kind: str,
+        name: str,
+        reservation_id: str,
+        tenant: str | None,
+        key: str,
+        attributes: Mapping[str, Any],
+        parent_id: str | None = None,
+    ) -> ProviderResource:
+        if kind not in ("vm", "portgroup"):
+            raise InvariantViolationError(
+                "the provider creates machines and port groups only",
+                code="provider_kind_forbidden",
+                details={"kind": kind},
+            )
+        attrs = dict(attributes)
+        attrs["annotation"] = reservation_id
+        if kind == "vm":
+            attrs.setdefault("power", "off")
+            attrs.setdefault("references", sorted({a for a in (attrs.get("resource_pool"),) if a}))
+        else:
+            attrs.setdefault(
+                "security",
+                {"allow_promiscuous": False, "mac_changes": False, "forged_transmits": False},
+            )
+            attrs.setdefault("vds", self._config.distributed_switch.name)
+        return self._add(
+            f"{kind}.provider_create",
+            kind=kind,
+            name=name,
+            reservation_id=reservation_id,
+            tenant=tenant,
+            key=key,
+            request_hash=attrs.pop("request_hash", ""),
+            attributes=attrs,
+            parent_id=parent_id,
+        )
+
+    def provider_destroy(self, moid: str, *, reservation_id: str) -> bool:
+        """Remove one object the reservation owns (and its dependents); ``False`` if already
+        gone. Another reservation's, an untagged or a shared object is refused."""
+        stored = self._store.get(moid)
+        if stored is None:
+            return False
+        if stored.reservation_id != reservation_id or stored.kind not in OWNED_KINDS:
+            raise InvariantViolationError(
+                "refusing to remove an object the state does not own",
+                code="foreign_resource",
+                details={"moid": moid},
+            )
+        for dependent in [
+            r
+            for r in self._store.values()
+            if r.parent_id == moid or moid in r.attributes.get("references", ())
+        ]:
+            if dependent.reservation_id != reservation_id:
+                raise InvariantViolationError(
+                    "an object of another reservation is attached; not removing",
+                    code="resource_in_use",
+                    details={"moid": moid},
+                )
+            self.calls.append((f"{dependent.kind}.destroy", dependent.id))
+            self._store.pop(dependent.id, None)
+        self.calls.append((f"{stored.kind}.provider_destroy", moid))
+        del self._store[moid]
+        return True
 
     # -- network writes -------------------------------------------------------------
 

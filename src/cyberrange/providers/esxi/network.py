@@ -14,6 +14,7 @@ import ipaddress
 from typing import Any
 
 from cyberrange.adapters import (
+    AdapterFailedError,
     AdapterRejectedError,
     Call,
     ErrorCode,
@@ -69,7 +70,45 @@ class EsxiNetworkAdapter(EsxiAdapter, NetworkAdapter):
             )
         return vlan
 
+    def _realise_segment(self, call: Call, binding: Any) -> None:
+        """A definition-backed switch: the engine creates the port group. The adapter checks
+        the VLAN against the pool first, tells the engine the segment's VLAN and plane, and
+        reads the port group back and verifies the network afterwards."""
+        assert self.iac is not None
+        vlan = self._check_vlan(call)
+        segment: dict[str, Any] = {"vlan": vlan, "name": _pg_name(call.reservation_id, call.target)}
+        for extra in ("plane", "cidr"):
+            if call.param(extra, None) is not None:
+                segment[extra] = call.param(extra)
+        vsphere = {
+            "datacenter": self.client.config.datacenter,
+            "vds": self.client.config.distributed_switch.name,
+            "tag_fields": dict(self.client.tag_field_keys()),
+        }
+        context = {
+            **binding.context,
+            "segment": segment,
+            "vsphere": vsphere,
+            "reservation": call.reservation_id,
+        }
+        receipt = self.iac.run(call, binding.evolve(context=context), apply=True)
+        for pg in self.client.inventory(call.reservation_id):
+            if pg.kind == "portgroup" and pg.name == segment["name"]:
+                call.record_created(pg)
+        self.iac.raise_for(receipt)
+        pg = self.readback(call, call.target, ("portgroup",), name=str(segment["name"]))
+        call.record_created(pg)
+        planes = {call.target: segment["plane"]} if "plane" in segment else None
+        self.require_verified(call, planes)
+        call.outputs["node"] = receipt.node
+        call.outputs["engine"] = receipt.engine
+        call.outputs.update({f"output_{k}": v for k, v in sorted(receipt.outputs.items())})
+
     def do_network_segment_create(self, call: Call) -> None:
+        binding = self.iac_binding(call, call.target)
+        if binding is not None:
+            self._realise_segment(call, binding)
+            return
         vlan = self._check_vlan(call)
         name = _pg_name(call.reservation_id, call.target)
         attrs: dict[str, Any] = {"segment": call.target}
@@ -189,7 +228,39 @@ class EsxiNetworkAdapter(EsxiAdapter, NetworkAdapter):
     def do_network_mirror_delete(self, call: Call) -> None:
         self._delete_named(call, "mirror_session", _pg_name(call.reservation_id, call.target))
 
+    def _destroy_segment_by_engine(self, call: Call, binding: Any) -> None:
+        assert self.iac is not None
+        attached = sorted(
+            r.id
+            for pg in self.client.inventory(call.reservation_id)
+            if pg.kind == "portgroup" and pg.name == _pg_name(call.reservation_id, call.target)
+            for r in self.client.inventory()
+            if pg.id in r.attributes.get("references", ())
+        )
+        if attached:  # NICs go first: never pull a port group out from under a NIC
+            raise AdapterRejectedError(
+                "port group still has NIC bindings or mirror sessions attached",
+                code=ErrorCode.RESOURCE_IN_USE,
+                details={"attached": attached},
+            )
+        receipt = self.iac.run(call, binding, apply=False)
+        self.iac.raise_for(receipt)
+        call.outputs["engine_removed"] = len(receipt.removed)
+        left = self._by_name(call, _pg_name(call.reservation_id, call.target), ("portgroup",))
+        if left is not None:
+            raise AdapterFailedError(
+                "the engine reported the segment destroyed but vCenter still shows its port group",
+                code="destroy_failed",
+                retryable=True,
+                details={"remaining": [left.id]},
+                operator_action="retry the delete or clean up the reservation",
+            )
+
     def do_network_segment_delete(self, call: Call) -> None:
+        binding = self.iac_binding(call, call.target)
+        if binding is not None and self.iac is not None and self.iac.has_state(call, call.target):
+            self._destroy_segment_by_engine(call, binding)
+            return
         name = _pg_name(call.reservation_id, call.target)
         pg = self._by_name(call, name, ("portgroup",))
         if pg is None:
