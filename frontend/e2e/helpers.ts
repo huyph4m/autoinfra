@@ -1,4 +1,4 @@
-import { expect, type Page, type Locator } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 export const IDENTITY = {
   principal: 'designer-user',
@@ -14,12 +14,14 @@ export const HEADERS = {
   'X-Test-Projects': IDENTITY.projects,
 }
 
-/** Open the designer with the test identity pre-set; collect requests that leave the origin. */
-export async function openDesigner(page: Page, hash = ''): Promise<{ external: string[] }> {
+/** Open the designer on the test-header harness (`:8765`); collect requests that leave the origin. */
+export async function openDesigner(page: Page, subpath = ''): Promise<{ external: string[] }> {
   const external: string[] = []
   page.on('request', (req) => {
     const url = new URL(req.url())
-    if (!['data:', 'blob:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:8765') external.push(req.url())
+    if (!['data:', 'blob:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:8765') {
+      external.push(req.url())
+    }
   })
   await page.addInitScript((identity) => {
     try {
@@ -31,7 +33,7 @@ export async function openDesigner(page: Page, hash = ''): Promise<{ external: s
       /* ignore */
     }
   }, IDENTITY)
-  await page.goto(`/designer/${hash}`)
+  await page.goto(`/designer/${subpath}`)
   await expect(page.getByTestId('topbar')).toBeVisible()
   await expect(page.getByTestId('canvas')).toBeVisible()
   return { external }
@@ -42,7 +44,11 @@ export const handle = (page: Page, nodeId: string, port: string): Locator =>
   page.locator(`.vue-flow__handle[data-nodeid="${nodeId}"][data-handleid="${port}"]`)
 
 /** Drag from one port handle to another with real mouse events. */
-export async function connectPorts(page: Page, a: [string, string], b: [string, string]): Promise<void> {
+export async function connectPorts(
+  page: Page,
+  a: [string, string],
+  b: [string, string],
+): Promise<void> {
   const from = await handle(page, a[0], a[1]).boundingBox()
   const to = await handle(page, b[0], b[1]).boundingBox()
   if (!from || !to) throw new Error('handle not found')
@@ -53,8 +59,33 @@ export async function connectPorts(page: Page, a: [string, string], b: [string, 
   await page.mouse.up()
 }
 
-export async function addFromCreator(page: Page, componentId: string): Promise<void> {
-  await page.getByTestId(`creator-item-${componentId}`).click()
+export async function addFromCreator(page: Page, definitionId: string): Promise<void> {
+  await page.getByTestId(`creator-item-${definitionId}`).click()
+}
+
+/** Drag a definition from the palette onto the canvas using real HTML5 DragEvent DataTransfer. */
+export async function dragFromCreatorToCanvas(
+  page: Page,
+  definitionId: string,
+  canvasOffset: { x: number; y: number },
+): Promise<void> {
+  const source = page.getByTestId(`creator-item-${definitionId}`)
+  const target = page.getByTestId('canvas')
+  const targetBox = await target.boundingBox()
+  if (!targetBox) throw new Error('canvas not visible')
+
+  const dataTransfer = await page.evaluateHandle(() => new DataTransfer())
+  await source.dispatchEvent('dragstart', { dataTransfer })
+  await target.dispatchEvent('dragover', {
+    dataTransfer,
+    clientX: targetBox.x + canvasOffset.x,
+    clientY: targetBox.y + canvasOffset.y,
+  })
+  await target.dispatchEvent('drop', {
+    dataTransfer,
+    clientX: targetBox.x + canvasOffset.x,
+    clientY: targetBox.y + canvasOffset.y,
+  })
 }
 
 /** Move a node on the canvas by dragging its header. */

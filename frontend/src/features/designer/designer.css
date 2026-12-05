@@ -1,0 +1,486 @@
+/*
+ * T54 Scenario Designer — Enterprise Design System Harmonization & WCAG 2.1 AA Tokens
+ * Scoped under `.designer-root` so all controls, badges, ports, and drawers meet >= 4.5:1
+ * contrast in both light and dark shell themes without modifying shared `src/styles.css`.
+ */
+
+.designer-root {
+  --bg: var(--cr-bg);
+  --panel: var(--cr-surface);
+  --ink: var(--cr-ink);
+  --muted: var(--cr-ink-secondary);
+  --line: var(--cr-border);
+  --accent: var(--cr-primary);
+  --accent-ink: var(--cr-primary-ink);
+  --error: var(--cr-danger);
+  --warning: #b87503;
+  --ok: #115e38;
+  --info: #1849a9;
+  color: var(--cr-ink);
+  background: var(--cr-bg);
+}
+
+html[data-theme='dark'] .designer-root {
+  --minimap-mask: rgba(17, 19, 31, 0.72);
+}
+
+/* Accessible focus ring inside designer */
+.designer-root :focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Top bar overrides for theme + contrast */
+.designer-root .topbar {
+  background: var(--cr-surface);
+  border-bottom: 1px solid var(--cr-border);
+  color: var(--cr-ink);
+}
+
+.designer-root .brand {
+  background: var(--cr-primary);
+  color: var(--cr-primary-ink);
+}
+
+.designer-root .topbar .name {
+  color: var(--cr-ink);
+}
+
+.designer-root .topbar .name:hover,
+.designer-root .topbar .name:focus {
+  background: var(--cr-surface-subtle);
+  border-color: var(--cr-border-strong);
+}
+
+/* Buttons */
+.designer-root .btn {
+  background: var(--cr-surface);
+  color: var(--cr-ink);
+  border: 1px solid var(--cr-border);
+  font-weight: 500;
+}
+
+.designer-root .btn:hover:not(:disabled) {
+  background: var(--cr-surface-hover);
+  border-color: var(--cr-border-strong);
+}
+
+.designer-root .btn.primary {
+  background: var(--cr-primary);
+  border-color: var(--cr-primary);
+  color: var(--cr-primary-ink);
+  font-weight: 600;
+}
+
+.designer-root .btn.primary:hover:not(:disabled) {
+  background: var(--cr-primary-hover);
+  border-color: var(--cr-primary-hover);
+}
+
+.designer-root .btn.danger {
+  background: var(--cr-danger-bg);
+  color: var(--cr-danger-ink);
+  border-color: var(--cr-danger-border);
+  font-weight: 600;
+}
+
+.designer-root .btn.on {
+  background: var(--cr-primary-soft);
+  color: var(--cr-ink);
+  border-color: var(--cr-primary);
+}
+
+.designer-root .btn:disabled,
+.designer-root .icon-btn:disabled {
+  opacity: 1;
+  background: var(--cr-surface-subtle);
+  color: var(--cr-ink-muted);
+  border-color: var(--cr-border);
+  cursor: not-allowed;
+}
+
+.designer-root .icon-btn:disabled {
+  background: transparent;
+  border-color: transparent;
+}
+
+.designer-root .icon-btn {
+  color: var(--cr-ink-secondary);
+}
+
+.designer-root .icon-btn:hover:not(:disabled) {
+  background: var(--cr-surface-hover);
+  color: var(--cr-ink);
+}
+
+/* Status & revision pills (>= 4.7:1 contrast) */
+.designer-root .status {
+  background: var(--cr-neutral-bg);
+  color: var(--cr-neutral-ink);
+  border: 1px solid var(--cr-neutral-border);
+}
+
+.designer-root .status.st-draft {
+  background: var(--cr-warning-bg);
+  color: var(--cr-warning-ink);
+  border-color: var(--cr-warning-border);
+}
+
+.designer-root .status.st-in_review {
+  background: var(--cr-info-bg);
+  color: var(--cr-info-ink);
+  border-color: var(--cr-info-border);
+}
+
+.designer-root .status.st-approved {
+  background: var(--cr-success-bg);
+  color: var(--cr-success-ink);
+  border-color: var(--cr-success-border);
+}
+
+.designer-root .status.st-rejected {
+  background: var(--cr-danger-bg);
+  color: var(--cr-danger-ink);
+  border-color: var(--cr-danger-border);
+}
+
+.designer-root .status.st-live {
+  background: var(--cr-info-bg);
+  color: var(--cr-info-ink);
+  border-color: var(--cr-info-border);
+}
+
+.designer-root .dirty {
+  color: var(--cr-warning-ink);
+  font-weight: 600;
+}
+
+/* Badges (>= 4.8:1 contrast) */
+.designer-root .badge.b-error {
+  background: #b91c22;
+  color: #ffffff;
+}
+
+.designer-root .badge.b-warning {
+  background: #fff3d6;
+  color: #6b4600;
+  border: 1px solid #d9a74a;
+}
+
+.designer-root .badge.b-live {
+  background: #1849a9;
+  color: #ffffff;
+}
+
+.designer-root .badge.b-pending,
+.designer-root .badge.b-def-unapproved {
+  background: #383b52;
+  color: #ffffff;
+  padding: 0 7px;
+}
+
+.designer-root .badge.b-def-unknown,
+.designer-root .badge.b-def-digest_mismatch,
+.designer-root .badge.b-def-kind_mismatch {
+  background: #991b22;
+  color: #ffffff;
+  padding: 0 7px;
+}
+
+.designer-root .badge.b-def-deprecated {
+  background: #fff3d6;
+  color: #6b4600;
+  border: 1px solid #d9a74a;
+  padding: 0 7px;
+}
+
+/* Version conflict banner */
+.conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--cr-danger-bg);
+  color: var(--cr-danger-ink);
+  border-bottom: 1px solid var(--cr-danger-border);
+  font-size: 13px;
+  z-index: 19;
+}
+
+.conflict-banner code {
+  font-family: var(--cr-mono);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.07);
+}
+
+.conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Node cards */
+.designer-root .node-card {
+  background: var(--cr-surface);
+  color: var(--cr-ink);
+  border-color: var(--cr-border);
+}
+
+.designer-root .node-card:focus-visible {
+  border-color: var(--cr-primary);
+  box-shadow: 0 0 0 3px rgba(199, 55, 36, 0.28), var(--cr-shadow-sm);
+}
+
+.designer-root .node-card.selected {
+  border-color: var(--cr-primary);
+  box-shadow: 0 0 0 3px rgba(199, 55, 36, 0.22), var(--cr-shadow-sm);
+}
+
+.designer-root .node-card.has-error {
+  border-color: var(--cr-danger);
+}
+
+.designer-root .node-card .sub,
+.designer-root .port-row {
+  color: var(--cr-ink-secondary);
+}
+
+.designer-root .node-card:focus-within .port-plus {
+  opacity: 1;
+}
+
+.designer-root .port-plus {
+  background: var(--cr-surface);
+  color: var(--cr-ink-secondary);
+  border-color: var(--cr-border-strong);
+}
+
+.designer-root .port-plus:hover,
+.designer-root .port-plus:focus-visible {
+  background: var(--cr-primary);
+  border-color: var(--cr-primary);
+  color: var(--cr-primary-ink);
+}
+
+/* Port-level T44/T04 diagnostic markers on canvas */
+.designer-root .port-row.port-has-error .port-label {
+  color: var(--cr-danger-ink);
+  font-weight: 700;
+  text-decoration: underline wavy var(--cr-danger);
+}
+
+.designer-root .port-row.port-has-warning .port-label {
+  color: var(--cr-warning-ink);
+  font-weight: 700;
+}
+
+.designer-root .port-handle.port-has-error {
+  background: var(--cr-danger) !important;
+  box-shadow: 0 0 0 2.5px var(--cr-danger) !important;
+}
+
+/* Sticky notes keep dark readable ink on pastel note paper even in dark mode */
+.designer-root .sticky textarea {
+  color: #191b2b;
+}
+
+/* Edge chip button */
+.designer-root button.edge-chip {
+  font-family: inherit;
+  line-height: 1.3;
+  background: var(--cr-surface);
+}
+
+html[data-theme='dark'] .designer-root button.edge-chip {
+  color: #93c5fd;
+  border-color: #60a5fa;
+}
+html[data-theme='dark'] .designer-root button.edge-chip.lt-routed {
+  color: #c7d2fe;
+  border-color: #818cf8;
+}
+html[data-theme='dark'] .designer-root button.edge-chip.lt-inline_forwarding {
+  color: #fca5aa;
+  border-color: #f87171;
+}
+html[data-theme='dark'] .designer-root button.edge-chip.lt-tap_mirror {
+  color: #e9d5ff;
+  border-color: #c084fc;
+}
+html[data-theme='dark'] .designer-root button.edge-chip.lt-oob_management {
+  color: #d5d8eb;
+  border-color: #9ca3af;
+}
+html[data-theme='dark'] .designer-root button.edge-chip.lt-encrypted_site_to_site {
+  color: #99f6e4;
+  border-color: #2dd4bf;
+}
+html[data-theme='dark'] .designer-root button.edge-chip.selected {
+  background: var(--cr-primary-soft);
+}
+
+/* Side panels & modals */
+.designer-root .side-panel,
+.designer-root .problems,
+.designer-root .modal {
+  background: var(--cr-surface);
+  color: var(--cr-ink);
+  border-color: var(--cr-border);
+  animation: none;
+}
+
+.designer-root .side-panel.details {
+  width: 410px;
+}
+
+.designer-root label,
+.designer-root .muted,
+.designer-root .side-panel h3,
+.designer-root .creator-item .desc,
+.designer-root .problem .where,
+.designer-root .problem code,
+.designer-root .revs th {
+  color: var(--cr-ink-secondary);
+}
+
+.designer-root input,
+.designer-root select,
+.designer-root textarea:not(.sticky textarea) {
+  background: var(--cr-surface);
+  color: var(--cr-ink);
+  border-color: var(--cr-border);
+}
+
+.designer-root .creator-item {
+  color: var(--cr-ink);
+}
+
+.designer-root .creator-item:hover,
+.designer-root .creator-item:focus-visible {
+  background: var(--cr-surface-hover);
+  border-color: var(--cr-border-strong);
+}
+
+.designer-root .tag,
+.designer-root .count,
+.designer-root .card .tags em,
+.designer-root kbd {
+  background: var(--cr-neutral-bg);
+  color: var(--cr-neutral-ink);
+  border-color: var(--cr-neutral-border);
+}
+
+.designer-root .card {
+  background: var(--cr-surface);
+  color: var(--cr-ink);
+  border-color: var(--cr-border);
+}
+
+.designer-root .card.active {
+  border-color: var(--cr-primary);
+  background: var(--cr-primary-soft);
+}
+
+.designer-root .err {
+  color: var(--cr-danger-ink);
+  font-weight: 500;
+}
+
+/* Definition pin box in NodeDetails */
+.def-pin-card {
+  border: 1px solid var(--cr-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  background: var(--cr-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.def-pin-card.is-bad {
+  border-color: var(--cr-danger-border);
+  background: var(--cr-danger-bg);
+}
+
+.def-pin-card.is-warn {
+  border-color: var(--cr-warning-border);
+  background: var(--cr-warning-bg);
+}
+
+.def-pin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.def-pin-meta {
+  font-family: var(--cr-mono);
+  font-size: 11.5px;
+  color: var(--cr-ink-secondary);
+  word-break: break-all;
+}
+
+.field-diag-box {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--cr-danger-bg);
+  color: var(--cr-danger-ink);
+  border: 1px solid var(--cr-danger-border);
+  font-size: 12px;
+}
+
+.field-diag-box code {
+  font-family: var(--cr-mono);
+  font-weight: 700;
+}
+
+.port-block {
+  margin-bottom: 8px;
+}
+
+.port-block.has-diag-error {
+  border: 1px solid var(--cr-danger-border);
+  background: var(--cr-danger-bg);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.port-diag-msg {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+/* Vue Flow controls contrast in both themes */
+.designer-root .vue-flow__controls-button {
+  background: var(--cr-surface);
+  color: var(--cr-ink);
+  border-bottom-color: var(--cr-border);
+  fill: currentColor;
+}
+
+.designer-root .vue-flow__controls-button:hover {
+  background: var(--cr-surface-hover);
+}
+
+/* Toasts (>= 6:1 contrast) */
+.designer-root .toast {
+  background: #191b2b;
+  color: #ffffff;
+}
+
+.designer-root .toast.t-error {
+  background: #991b22;
+  color: #ffffff;
+}
+
+.designer-root .toast.t-success {
+  background: #115e38;
+  color: #ffffff;
+}

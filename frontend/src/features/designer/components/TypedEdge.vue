@@ -51,16 +51,22 @@ const SHORT: Record<string, string> = {
     :class="['typed-edge', `lt-${link.type}`, { selected, 'edge-error': c.error > 0 }]"
   />
   <EdgeLabelRenderer>
-    <div
+    <button
+      type="button"
       class="edge-chip nodrag nopan"
       :class="[`lt-${link.type}`, { selected, 'edge-error': c.error > 0 }]"
       :style="{ transform: `translate(-50%, -50%) translate(${path[1]}px, ${path[2]}px)` }"
+      :aria-label="`${SHORT[link.type] ?? link.type} link ${id}${c.error ? ` ${c.error} errors` : ''}${c.warning ? ` ${c.warning} warnings` : ''}`"
       :data-testid="`edge-${id}`"
       @click.stop="d.openLink(id)"
     >
       {{ SHORT[link.type] ?? link.type }}
-      <span v-if="c.error" class="badge b-error" :data-testid="`edge-badge-error-${id}`">{{ c.error }}</span>
-      <span v-if="c.warning" class="badge b-warning" :data-testid="`edge-badge-warning-${id}`">{{ c.warning }}</span>
-    </div>
+      <span v-if="c.error" class="badge b-error" :data-testid="`edge-badge-error-${id}`">{{
+        c.error
+      }}</span>
+      <span v-if="c.warning" class="badge b-warning" :data-testid="`edge-badge-warning-${id}`">{{
+        c.warning
+      }}</span>
+    </button>
   </EdgeLabelRenderer>
 </template>

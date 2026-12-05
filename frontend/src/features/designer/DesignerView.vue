@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import './designer.css'
 import { onBeforeUnmount, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { authStore } from '../../shell/auth/store'
 import Canvas from './components/Canvas.vue'
+import ConnectDialog from './components/ConnectDialog.vue'
 import IdentityDialog from './components/IdentityDialog.vue'
 import ImportExportDialog from './components/ImportExportDialog.vue'
 import LinkDetails from './components/LinkDetails.vue'
@@ -15,37 +17,92 @@ import ShortcutsDialog from './components/ShortcutsDialog.vue'
 import TemplatesGallery from './components/TemplatesGallery.vue'
 import Toasts from './components/Toasts.vue'
 import TopBar from './components/TopBar.vue'
-import { useDesigner } from './state/designer'
+import { setDesignerRouteSync, useDesigner } from './state/designer'
 
 const d = useDesigner()
 const route = useRoute()
+const router = useRouter()
 let timer: ReturnType<typeof setInterval> | undefined
 
-function typing(t: EventTarget | null): boolean {
+function isTypingControl(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null
   if (!el) return false
   return el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)
 }
 
+function isCanvasPaneFocus(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null
+  if (!el || el === document.body || el === document.documentElement) return true
+  if (['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return false
+  if (el.closest('.node-card, .side-panel, .topbar, .problems, .modal-backdrop, .cr-modal-backdrop, .cr-rail, .cr-topbar')) {
+    return false
+  }
+  return Boolean(el.closest('[data-testid="canvas"]')) || el.id === 'main-workspace'
+}
+
+function isActionableElement(t: EventTarget | null): boolean {
+  const el = t as HTMLElement | null
+  if (!el) return false
+  return Boolean(el.closest('button, a, input, textarea, select, [role="button"]'))
+}
+
 function onKey(e: KeyboardEvent) {
   const mod = e.ctrlKey || e.metaKey
   const k = e.key.toLowerCase()
+
   if (k === 's' && mod) {
     e.preventDefault()
     void d.save()
     return
   }
+
   if (e.key === 'Escape') {
     if (d.dialog) d.closeDialog()
     else if (d.panel) d.closePanel()
     else if (d.problemsOpen) d.problemsOpen = false
     return
   }
-  if (typing(e.target)) return
+
+  if (isTypingControl(e.target)) return
   if (d.dialog) return
-  if (e.key === 'Tab' && !mod && !e.altKey) {
+
+  // Preserve A2 `Tab` shortcut when focus is on the empty canvas pane, while keeping normal
+  // WCAG Tab focus navigation across all interactive buttons, nodes, ports, and drawers!
+  if (e.key === 'Tab' && !mod && !e.altKey && !e.shiftKey && isCanvasPaneFocus(e.target)) {
     e.preventDefault()
     d.toggleCreator()
+    return
+  }
+
+  if (k === 'n' && !mod && !e.altKey) {
+    e.preventDefault()
+    d.toggleCreator()
+  } else if (k === 'c' && !mod && !e.altKey) {
+    if (d.topoNodes.length >= 2) {
+      e.preventDefault()
+      d.openDialog('connect')
+    }
+  } else if (e.key === 'Enter' && !mod && !isActionableElement(e.target)) {
+    if (d.openSelectedDetails()) {
+      e.preventDefault()
+    }
+  } else if (e.key === '[' && !mod) {
+    e.preventDefault()
+    d.cycleSelection(-1)
+  } else if (e.key === ']' && !mod) {
+    e.preventDefault()
+    d.cycleSelection(1)
+  } else if (
+    !mod &&
+    ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) &&
+    d.selectedIds.length > 0 &&
+    !isActionableElement(e.target)
+  ) {
+    e.preventDefault()
+    const step = e.shiftKey ? 60 : 20
+    const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+    const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+    d.nudgeSelection(dx, dy)
   } else if (mod && k === 'z') {
     e.preventDefault()
     if (e.shiftKey) d.redo()
@@ -81,34 +138,125 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   }
 }
 
+async function applyRouteTarget() {
+  const paramScn =
+    typeof route.params.scenarioId === 'string'
+      ? route.params.scenarioId
+      : typeof route.query.scenario === 'string'
+        ? route.query.scenario
+        : null
+  const paramRev =
+    typeof route.params.revisionId === 'string'
+      ? route.params.revisionId
+      : typeof route.query.revision === 'string'
+        ? route.query.revision
+        : null
+  const hashMatch = /^#\/revision\/([\w.-]+)$/.exec(window.location.hash)
+
+  if (paramScn) {
+    if (d.scenario?.id !== paramScn) {
+      await d.loadScenario(paramScn)
+    }
+  } else if (paramRev) {
+    await d.loadRevision(paramRev)
+  } else if (hashMatch) {
+    await d.loadRevision(hashMatch[1])
+  } else if (d.scenario && route.path === '/designer') {
+    d.newScenario(false)
+  }
+}
+
 onMounted(async () => {
+  setDesignerRouteSync((scenarioId) => {
+    const target = scenarioId ? `/designer/${encodeURIComponent(scenarioId)}` : '/designer'
+    if (route.path !== target) {
+      void router.replace(target)
+    }
+  })
   window.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', onBeforeUnload)
   await d.loadCatalog()
-  const paramRev = typeof route.params.revisionId === 'string' ? route.params.revisionId : null
-  const m = /^#\/revision\/([\w.-]+)$/.exec(window.location.hash)
-  if (paramRev) await d.loadRevision(paramRev)
-  else if (m) await d.loadRevision(m[1])
-  if (d.needsIdentity && authStore.state.nonProductionHeaderMode && !authStore.isAuthenticated.value) {
+  await applyRouteTarget()
+  if (
+    d.needsIdentity &&
+    authStore.state.nonProductionHeaderMode &&
+    !authStore.isAuthenticated.value
+  ) {
     d.openDialog('identity')
   }
   timer = setInterval(() => void d.refreshLive(), 5000)
 })
+
 onBeforeUnmount(() => {
+  setDesignerRouteSync(null)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('beforeunload', onBeforeUnload)
   clearInterval(timer)
 })
+
 watch(
-  () => d.revision?.id,
+  () => [route.params.scenarioId, route.params.revisionId] as const,
+  () => {
+    void applyRouteTarget()
+  },
+)
+
+watch(
+  () => authStore.state.activeTenant,
+  async (nextTenant, prevTenant) => {
+    if (prevTenant && nextTenant && nextTenant !== prevTenant) {
+      d.newScenario(true)
+      await d.loadCatalog()
+    }
+  },
+)
+
+watch(
+  () => d.scenario?.id,
   () => void d.refreshLive(),
 )
-// Opening the node details by double-click also selects the node (Vue Flow does that on click).
 </script>
 
 <template>
-  <div class="app">
+  <div class="app designer-root" data-testid="designer-root">
     <TopBar />
+
+    <!-- Optimistic Concurrency Version Conflict Banner (T47 / T54 Criterion 2) -->
+    <div
+      v-if="d.conflict"
+      class="conflict-banner"
+      role="alert"
+      data-testid="version-conflict-banner"
+    >
+      <div>
+        <strong>Save conflict</strong>
+        <code data-testid="conflict-code">{{ d.conflict.code }}</code> —
+        <span>{{ d.conflict.message }}</span>
+        <span v-if="d.conflict.currentVersion !== null" data-testid="conflict-current-version">
+          (Current server version: <strong>v{{ d.conflict.currentVersion }}</strong>, your base:
+          <strong>v{{ d.conflict.expectedVersion }}</strong>)
+        </span>
+      </div>
+      <div class="conflict-actions">
+        <button
+          type="button"
+          class="btn small primary"
+          data-testid="conflict-reload"
+          @click="d.reloadAfterConflict()"
+        >
+          Reload latest
+        </button>
+        <button
+          type="button"
+          class="btn small"
+          data-testid="conflict-dismiss"
+          @click="d.dismissConflict()"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+
     <div class="workspace">
       <div class="main">
         <Canvas />
@@ -118,11 +266,19 @@ watch(
       <NodeDetails v-else-if="d.panel === 'details'" />
       <LinkDetails v-else-if="d.panel === 'link'" />
     </div>
+
+    <ConnectDialog />
     <TemplatesGallery v-if="d.dialog === 'templates'" />
     <RevisionsDialog v-if="d.dialog === 'revisions'" />
     <ImportExportDialog v-if="d.dialog === 'import'" />
     <OpenDialog v-if="d.dialog === 'open'" />
-    <IdentityDialog v-if="d.dialog === 'identity' && authStore.state.nonProductionHeaderMode && !authStore.isAuthenticated.value" />
+    <IdentityDialog
+      v-if="
+        d.dialog === 'identity' &&
+        authStore.state.nonProductionHeaderMode &&
+        !authStore.isAuthenticated.value
+      "
+    />
     <ShortcutsDialog v-if="d.dialog === 'shortcuts'" />
     <Toasts />
   </div>

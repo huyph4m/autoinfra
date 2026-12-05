@@ -1,8 +1,8 @@
-"""The designer consumes the real T16 contract and nothing else (T17).
+"""The designer consumes the real T43/T47/T51 contracts and nothing else (T17 + T54).
 
-Static checks over the frontend sources: every request path in the API client exists in
-``docs/openapi.json`` with that method, and the compatibility rules the canvas applies at drag
-time are the server's.
+Static checks over the frontend sources: every request path in the designer API client exists in
+``docs/openapi.json`` with that method, the compatibility rules the canvas applies at drag time
+are the server's, and the designer registers ``/designer`` and ``/designer/:scenarioId`` routes.
 """
 
 from __future__ import annotations
@@ -19,11 +19,15 @@ from cyberrange.topology import compat
 ROOT = Path(__file__).resolve().parents[2]
 DESIGNER_SRC = ROOT / "frontend" / "src" / "features" / "designer"
 CLIENT = DESIGNER_SRC / "api" / "client.ts"
+REGISTER = DESIGNER_SRC / "register.ts"
 RULES = DESIGNER_SRC / "model" / "compat-rules.json"
 OPENAPI = ROOT / "docs" / "openapi.json"
 FRONTEND_SRC = ROOT / "frontend" / "src"
 
-REQUEST = re.compile(r"request<[^()]*?>\(\s*'(GET|POST|PUT|DELETE)',\s*([`'])(.+?)\2", re.S)
+REQUEST = re.compile(
+    r"request<[^;]*?>\(\s*'(GET|POST|PUT|PATCH|DELETE)',\s*([`'])(.+?)\2",
+    re.S,
+)
 
 
 def _client_calls() -> set[tuple[str, str]]:
@@ -46,38 +50,64 @@ def _api_operations() -> set[tuple[str, str]]:
 
 def test_client_only_calls_documented_endpoints() -> None:
     calls = _client_calls()
-    assert len(calls) >= 12, "the request pattern no longer matches the client"
+    assert len(calls) >= 16, "the request pattern no longer matches the client"
     unknown = calls - _api_operations()
     assert not unknown, f"the designer calls endpoints that are not in docs/openapi.json: {unknown}"
 
 
 def test_client_covers_the_endpoints_the_spec_needs() -> None:
     needed = {
-        ("get", "/catalog/components"),
-        ("get", "/catalog/templates"),
-        ("post", "/catalog/templates/{}/instantiate"),
+        ("get", "/definitions/palette"),
+        ("get", "/definitions"),
+        ("get", "/definitions/{}"),
+        ("get", "/templates"),
+        ("post", "/templates/{}/preview"),
+        ("post", "/templates/{}/scenarios"),
+        ("get", "/scenarios"),
+        ("post", "/scenarios"),
+        ("post", "/scenarios/import"),
+        ("get", "/scenarios/{}"),
+        ("patch", "/scenarios/{}"),
+        ("put", "/scenarios/{}/draft"),
+        ("put", "/scenarios/{}/layout"),
+        ("get", "/scenarios/{}/diagnostics"),
+        ("post", "/scenarios/{}/submit"),
+        ("post", "/scenarios/{}/withdraw"),
+        ("post", "/scenarios/{}/approve"),
+        ("post", "/scenarios/{}/reject"),
+        ("get", "/scenarios/{}/revisions"),
+        ("get", "/scenarios/{}/diff"),
+        ("get", "/scenarios/{}/export"),
         ("post", "/topologies/validate"),
-        ("post", "/topologies"),
-        ("get", "/topologies/{}/revisions"),
-        ("post", "/topologies/{}/revisions"),
-        ("get", "/revisions/{}"),
-        ("put", "/revisions/{}"),
-        ("get", "/revisions/{}/diff"),
-        ("post", "/revisions/{}/approve"),
     }
     assert needed <= _client_calls()
+
+
+def test_designer_registers_shell_and_scenario_deep_link_routes() -> None:
+    text = REGISTER.read_text()
+    assert "defineFeature(" in text
+    assert "path: '/designer'" in text
+    assert "path: '/designer/:scenarioId'" in text
+    assert "path: '/designer/revision/:revisionId'" in text
 
 
 def test_frontend_makes_no_external_requests_by_construction() -> None:
     offenders: list[str] = []
     for path in FRONTEND_SRC.rglob("*"):
+        if "__tests__" in path.parts or path.name.endswith(".test.ts"):
+            continue
         if path.suffix not in {".ts", ".vue", ".css", ".html"}:
             continue
         text = path.read_text()
         for match in re.finditer(r"""(?:https?:)?//[A-Za-z0-9.-]+\.[a-z]{2,}""", text):
             token = match.group(0)
             context = text[max(0, match.start() - 12) : match.start()]
-            if "w3.org" in token or "xmlns" in context or "reference" in context:
+            if (
+                "w3.org" in token
+                or ".invalid" in token
+                or "xmlns" in context
+                or "reference" in context
+            ):
                 continue
             offenders.append(f"{path.relative_to(ROOT)}: {token}")
     assert not offenders, offenders
@@ -117,7 +147,7 @@ def test_frontend_vocabularies_match_the_domain_enums() -> None:
     listed = _listed
 
     assert sorted(listed("PORT_TYPES")) == sorted(p.value for p in PortType)
-    assert sorted(listed("LINK_TYPES")) == sorted(p.value for p in LinkType)
+    assert sorted(listed("LINK_TYPES")) == sorted(lt.value for lt in LinkType)
     assert sorted(listed("PLANES")) == sorted(p.value for p in Plane)
     roles = sorted(listed("NODE_ROLES"))
     from cyberrange.domain import NodeRole

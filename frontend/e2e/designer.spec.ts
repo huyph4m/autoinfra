@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { HEADERS, addFromCreator, connectPorts, dragNode, handle, node, openDesigner, positionOf } from './helpers'
+import {
+  HEADERS,
+  addFromCreator,
+  connectPorts,
+  dragNode,
+  handle,
+  node,
+  openDesigner,
+  positionOf,
+} from './helpers'
 
 const api = async (page: import('@playwright/test').Page, path: string) => {
   const res = await page.request.get(`/api/v1${path}`, { headers: HEADERS })
@@ -8,11 +17,13 @@ const api = async (page: import('@playwright/test').Page, path: string) => {
 }
 
 test.describe('node creator and typed connections', () => {
-  test('open the creator (button and Tab), search, add two nodes, connect them', async ({ page }) => {
+  test('open the creator (button and Tab), search, add two nodes, connect them', async ({
+    page,
+  }) => {
     const { external } = await openDesigner(page)
     await expect(page.getByTestId('empty-hint')).toBeVisible()
 
-    // Tab opens the sliding creator panel; Escape closes it; the button opens it again.
+    // Tab on canvas opens the sliding creator panel; Escape closes it; the button opens it again.
     await page.getByTestId('canvas').click({ position: { x: 300, y: 300 } })
     await page.keyboard.press('Tab')
     await expect(page.getByTestId('node-creator')).toBeVisible()
@@ -21,29 +32,28 @@ test.describe('node creator and typed connections', () => {
     await page.getByTestId('add-node').click()
     await expect(page.getByTestId('node-creator')).toBeVisible()
 
-    // grouped by category and fed by the catalog API
-    const count = (await api(page, '/catalog/components')).count
-    expect(await page.locator('.creator-item').count()).toBe(count)
+    // Grouped by category and fed by the T43 definitions palette API
+    const paletteCount = (await api(page, '/definitions/palette')).count
+    expect(await page.locator('.creator-item').count()).toBe(paletteCount)
     await expect(page.locator('.creator h3').first()).toBeVisible()
 
-    await page.getByTestId('creator-search').fill('trex')
+    await page.getByTestId('creator-search').fill('workstation')
     await expect(page.locator('.creator-item')).toHaveCount(1)
-    await addFromCreator(page, 'trex-generator')
-    await page.getByTestId('creator-search').fill('lab segment')
-    await expect(page.getByTestId('creator-item-lab-segment')).toBeVisible()
-    await addFromCreator(page, 'lab-segment')
-    await expect(node(page, 'trex-generator')).toBeVisible()
-    await expect(node(page, 'lab-segment')).toBeVisible()
+    await addFromCreator(page, 'workstation')
+    await page.getByTestId('creator-search').fill('switch')
+    await expect(page.getByTestId('creator-item-switch')).toBeVisible()
+    await addFromCreator(page, 'switch')
+    await expect(node(page, 'workstation')).toBeVisible()
+    await expect(node(page, 'switch')).toBeVisible()
     await page.getByTestId('creator-search').fill('nothing-matches-this')
-    await expect(page.getByText('No component matches')).toBeVisible()
+    await expect(page.getByText('No node definition matches')).toBeVisible()
 
-    // the generator and the segment are stacked at the same spot: pull them apart
-    await dragNode(page, 'lab-segment', 330, 20)
+    // Pull the nodes apart and connect data port -> data port
     await page.keyboard.press('Escape')
-    await dragNode(page, 'trex-generator', -150, 0)
+    await dragNode(page, 'switch', 260, 20)
+    await dragNode(page, 'workstation', -140, 0)
 
-    // data port -> data port makes a typed, curved link
-    await connectPorts(page, ['trex-generator', 'p0'], ['lab-segment', 'a'])
+    await connectPorts(page, ['workstation', 'eth0'], ['switch', 'eth0'])
     await expect(page.locator('.vue-flow__edge')).toHaveCount(1)
     const chip = page.locator('.edge-chip').first()
     await expect(chip).toHaveText(/L2/)
@@ -54,30 +64,30 @@ test.describe('node creator and typed connections', () => {
   test('an incompatible connection is refused with a message', async ({ page }) => {
     await openDesigner(page)
     await page.getByTestId('add-node').click()
-    await addFromCreator(page, 'trex-generator')
-    await addFromCreator(page, 'lab-segment')
+    await addFromCreator(page, 'workstation')
+    await addFromCreator(page, 'switch')
     await page.keyboard.press('Escape')
-    await dragNode(page, 'lab-segment', 330, 20)
-    await dragNode(page, 'trex-generator', -150, 0)
+    await dragNode(page, 'switch', 260, 20)
+    await dragNode(page, 'workstation', -140, 0)
 
     // data port -> mirror port: a link must join ports of one type
-    await connectPorts(page, ['trex-generator', 'p0'], ['lab-segment', 'span'])
+    await connectPorts(page, ['workstation', 'eth0'], ['switch', 'mirror0'])
     await expect(page.getByTestId('toast').filter({ hasText: 'Connection refused' })).toBeVisible()
     await expect(page.getByTestId('toast').filter({ hasText: 'one type' })).toBeVisible()
     await expect(page.locator('.vue-flow__edge')).toHaveCount(0)
-    await expect(page.getByTestId('dirty')).toBeVisible() // nodes were added, but no link
+    await expect(page.getByTestId('dirty')).toBeVisible()
   })
 
   test('the + on a handle adds and connects a node in one step', async ({ page }) => {
     await openDesigner(page)
     await page.getByTestId('add-node').click()
-    await addFromCreator(page, 'trex-generator')
+    await addFromCreator(page, 'workstation')
     await page.keyboard.press('Escape')
-    await node(page, 'trex-generator').hover()
-    await page.getByTestId('plus-trex-generator-p0').click()
-    await expect(page.getByTestId('node-creator')).toContainText('Connect to trex-generator:p0')
-    await addFromCreator(page, 'lab-segment')
-    await expect(node(page, 'lab-segment')).toBeVisible()
+    await node(page, 'workstation').hover()
+    await page.getByTestId('plus-workstation-eth0').click()
+    await expect(page.getByTestId('node-creator')).toContainText('Connect to workstation:eth0')
+    await addFromCreator(page, 'switch')
+    await expect(node(page, 'switch')).toBeVisible()
     await expect(page.locator('.vue-flow__edge')).toHaveCount(1)
   })
 })
@@ -87,7 +97,7 @@ test.describe('templates, validation and details', () => {
     await openDesigner(page)
     await page.getByTestId('open-templates').click()
     await expect(page.getByTestId('templates-gallery')).toBeVisible()
-    const templates = (await api(page, '/catalog/templates')).items as { id: string }[]
+    const templates = (await api(page, '/templates')).items as { id: string }[]
     expect(await page.locator('.gallery .card').count()).toBe(templates.length)
     await page.getByTestId('template-inline-dut').click()
     await page.getByTestId('var-duration_minutes').fill('9999')
@@ -105,7 +115,9 @@ test.describe('templates, validation and details', () => {
     await expect(page.getByTestId('revision-tag')).toHaveText('Not saved')
   })
 
-  test('validation errors show as badges and in the problems drawer, which focuses the element', async ({ page }) => {
+  test('validation errors show as badges and in the problems drawer, which focuses the element', async ({
+    page,
+  }) => {
     await openDesigner(page)
     await page.getByTestId('open-templates').click()
     await page.getByTestId('template-inline-dut').click()
@@ -115,13 +127,13 @@ test.describe('templates, validation and details', () => {
     await expect(page.getByTestId('toast').filter({ hasText: 'Valid' })).toBeVisible()
     await expect(page.locator('.badge.b-error')).toHaveCount(0)
 
-    // the client refuses an impossible retype with a reason
+    // The client refuses an impossible retype with a reason
     await page.locator('.edge-chip').first().click()
     await expect(page.getByTestId('link-details')).toBeVisible()
     await page.getByTestId('link-type').selectOption('tap_mirror')
     await expect(page.getByTestId('link-error')).toContainText('cannot attach')
 
-    // an edit the client allows but the server flags: cut the generator off the DUT
+    // An edit the client allows but the server flags: cut the generator off the DUT
     await page.getByTestId('delete-link').click()
     await page.getByTestId('validate').click()
     await expect(page.getByTestId('problems-drawer')).toBeVisible()
@@ -131,38 +143,46 @@ test.describe('templates, validation and details', () => {
     await expect(page.locator('.node-card .badge.b-error').first()).toBeVisible()
     await expect(page.locator('.node-card.has-error').first()).toBeVisible()
 
-    // clicking a problem selects and focuses the offending element
+    // Clicking a problem selects and focuses the offending element
     await problems.first().click()
-    await expect(page.locator('.node-card.selected, .edge-chip.selected, [data-testid="link-details"]').first()).toBeVisible()
+    await expect(
+      page
+        .locator('.node-card.selected, .edge-chip.selected, [data-testid="link-details"]')
+        .first(),
+    ).toBeVisible()
   })
 
-  test('edit a parameter in the node details panel', async ({ page }) => {
+  test('edit a parameter in the node details panel via SchemaForm', async ({ page }) => {
     await openDesigner(page)
     await page.getByTestId('add-node').click()
-    await addFromCreator(page, 'trex-generator')
+    await addFromCreator(page, 'switch')
     await page.keyboard.press('Escape')
-    await node(page, 'trex-generator').dblclick()
+    await node(page, 'switch').dblclick()
     await expect(page.getByTestId('node-details')).toBeVisible()
-    await expect(page.getByTestId('field-role')).toHaveValue('generator')
-    const scale = page.getByTestId('param-scale_pct')
-    await expect(scale).toHaveValue('100')
-    await scale.fill('5000')
-    await scale.blur()
-    await expect(page.getByText(/must be at most/)).toBeVisible()
-    await scale.fill('250')
-    await scale.blur()
-    await page.getByTestId('field-label').fill('Edge generator')
-    await page.getByTestId('field-label').blur()
-    await expect(node(page, 'trex-generator')).toContainText('Edge generator')
-    await page.getByTestId('port-address-p0').fill('10.9.9.9/24')
-    await page.getByTestId('port-address-p0').blur()
+    await expect(page.getByTestId('field-role')).toHaveValue('forwarding')
 
-    // the edit is in the document the designer would save
+    const mtu = page.getByTestId('schema-field-mtu')
+    await expect(mtu).toHaveValue('1500')
+    await mtu.fill('99999')
+    await expect(page.getByTestId('schema-error-mtu')).toContainText('above the maximum of 9216')
+
+    await mtu.fill('9000')
+    await expect(page.getByTestId('schema-error-mtu')).toHaveCount(0)
+
+    await page.getByTestId('field-label').fill('Edge switch')
+    await page.getByTestId('field-label').blur()
+    await expect(node(page, 'switch')).toContainText('Edge switch')
+    await page.getByTestId('port-address-eth0').fill('10.9.9.1/24')
+    await page.getByTestId('port-address-eth0').blur()
+
+    // The edit and definition pin are in the document the designer saves/exports
     await page.getByTestId('open-import').click()
     const text = await page.getByTestId('export-text').inputValue()
-    expect(text).toContain('scale_pct: 250')
-    expect(text).toContain('label: Edge generator')
-    expect(text).toContain('10.9.9.9/24')
+    expect(text).toContain('mtu: 9000')
+    expect(text).toContain('label: Edge switch')
+    expect(text).toContain('10.9.9.1/24')
+    expect(text).toContain('id: switch')
+    expect(text).toContain('version: 1.0.0')
   })
 })
 
@@ -170,7 +190,7 @@ test.describe('editing, history, persistence', () => {
   test('undo and redo, copy/paste, duplicate and delete', async ({ page }) => {
     await openDesigner(page)
     await page.getByTestId('add-node').click()
-    await addFromCreator(page, 'lab-segment')
+    await addFromCreator(page, 'switch')
     await page.keyboard.press('Escape')
     await expect(page.locator('.node-card')).toHaveCount(1)
     await page.getByTestId('canvas').click({ position: { x: 100, y: 100 } })
@@ -185,7 +205,7 @@ test.describe('editing, history, persistence', () => {
     await page.keyboard.press('Control+Shift+z')
     await expect(page.locator('.node-card')).toHaveCount(1)
 
-    await node(page, 'lab-segment').click()
+    await node(page, 'switch').click()
     await page.keyboard.press('Control+d')
     await expect(page.locator('.node-card')).toHaveCount(2)
     await page.keyboard.press('Control+c')
@@ -196,13 +216,13 @@ test.describe('editing, history, persistence', () => {
     await page.keyboard.press('Control+z')
     await expect(page.locator('.node-card')).toHaveCount(3)
 
-    // a position change is an undo step too
-    const before = await positionOf(page, 'lab-segment')
-    await dragNode(page, 'lab-segment', 120, 80)
-    const after = await positionOf(page, 'lab-segment')
+    // A position change is an undo step too
+    const before = await positionOf(page, 'switch')
+    await dragNode(page, 'switch', 120, 80)
+    const after = await positionOf(page, 'switch')
     expect(after.x).toBeGreaterThan(before.x + 60)
     await page.keyboard.press('Control+z')
-    await expect.poll(async () => (await positionOf(page, 'lab-segment')).x).toBe(before.x)
+    await expect.poll(async () => (await positionOf(page, 'switch')).x).toBe(before.x)
   })
 
   test('sticky notes: add, edit and keep them out of the content hash', async ({ page }) => {
@@ -213,84 +233,99 @@ test.describe('editing, history, persistence', () => {
     await note.blur()
     await expect(page.locator('.sticky')).toHaveCount(1)
     await page.getByTestId('open-import').click()
-    expect(await page.getByTestId('export-text').inputValue()).toContain('Remember: DUT in routed mode')
+    expect(await page.getByTestId('export-text').inputValue()).toContain(
+      'Remember: DUT in routed mode',
+    )
   })
 
-  test('save, reload and keep positions; layout never changes the content hash', async ({ page }) => {
+  test('save, reload and keep positions; layout never changes the content hash', async ({
+    page,
+  }) => {
     const { external } = await openDesigner(page)
     await page.getByTestId('open-templates').click()
-    await page.getByTestId('template-inline-dut').click()
+    await page.getByTestId('template-single-vm-sandbox').click()
     await page.getByTestId('template-name').fill('Persisted range')
     await page.getByTestId('template-load').click()
-    await expect(node(page, 'dut')).toBeVisible()
+    await expect(node(page, 'vm')).toBeVisible()
     await page.getByTestId('add-note').click()
     await page.locator('.sticky textarea').first().fill('persisted note')
     await page.locator('.sticky textarea').first().blur()
-    await dragNode(page, 'gen', 60, 90)
+    await dragNode(page, 'vm', 60, 90)
 
     await page.getByTestId('save').click()
     await expect(page.getByTestId('toast').filter({ hasText: 'Draft saved' })).toBeVisible()
     await expect(page.getByTestId('revision-tag')).toHaveText('Draft')
     await expect(page.getByTestId('dirty')).toBeHidden()
-    const revId = (await page.getByTestId('revision-tag').getAttribute('title'))!
-    expect(revId).toMatch(/^rev_/)
-    const stored1 = await api(page, `/revisions/${revId}`)
-    const hash1 = stored1.content_hash as string
-    const layout1 = stored1.topology.layout
-    expect(layout1.notes).toHaveLength(1)
-    expect(layout1.nodes.gen).toBeTruthy()
+    await expect(page).toHaveURL(/\/designer\/scn_/)
+    const scnId = (await page.getByTestId('revision-tag').getAttribute('data-scenario-id'))!
+    expect(scnId).toMatch(/^scn_/)
 
-    // move a node and add another note: hash identical, layout differs
-    await dragNode(page, 'gen', -40, 120)
+    const stored1 = await api(page, `/scenarios/${scnId}`)
+    const hash1 = stored1.topology_hash as string
+    const ver1 = stored1.version as number
+    expect(stored1.layout.notes).toHaveLength(1)
+    expect(stored1.layout.nodes.vm).toBeTruthy()
+
+    // Move a node and add another note: layout save keeps topology_hash and content version unchanged
+    await dragNode(page, 'vm', -40, 120)
     await page.getByTestId('add-note').click()
     await page.getByTestId('save').click()
-    await expect(page.getByTestId('toast').filter({ hasText: 'Draft saved' }).last()).toBeVisible()
+    await expect(page.getByTestId('toast').filter({ hasText: 'Layout saved' })).toBeVisible()
     await expect(page.getByTestId('dirty')).toBeHidden()
-    const stored2 = await api(page, `/revisions/${revId}`)
-    expect(stored2.content_hash).toBe(hash1)
-    expect(stored2.topology.layout.nodes.gen).not.toEqual(layout1.nodes.gen)
-    expect(stored2.topology.layout.notes).toHaveLength(2)
+    const stored2 = await api(page, `/scenarios/${scnId}`)
+    expect(stored2.topology_hash).toBe(hash1)
+    expect(stored2.version).toBe(ver1)
+    expect(stored2.layout.nodes.vm).not.toEqual(stored1.layout.nodes.vm)
+    expect(stored2.layout.notes).toHaveLength(2)
 
-    // reload from the URL: the same revision, positions and notes come back
-    const pos = stored2.topology.layout.nodes.gen as { x: number; y: number }
+    // Reload from `/designer/:scenarioId`: same scenario, positions and notes come back
+    const pos = stored2.layout.nodes.vm as { x: number; y: number }
     await page.reload()
-    await expect(node(page, 'gen')).toBeVisible()
+    await expect(node(page, 'vm')).toBeVisible()
     await expect(page.getByTestId('topology-name')).toHaveValue('Persisted range')
     await expect(page.locator('.sticky')).toHaveCount(2)
     await expect(page.getByTestId('revision-tag')).toHaveText('Draft')
     await page.getByTestId('open-import').click()
     const exported = await page.getByTestId('export-text').inputValue()
-    expect(exported).toMatch(new RegExp(`gen:\\s+x: ${pos.x}\\s+y: ${pos.y}`))
+    expect(exported).toMatch(new RegExp(`vm:\\s+x: ${pos.x}\\s+y: ${pos.y}`))
     expect(external).toEqual([])
   })
 
   test('export YAML hashes like the stored draft; import round-trips', async ({ page }) => {
     await openDesigner(page)
     await page.getByTestId('open-templates').click()
-    await page.getByTestId('template-inline-dut').click()
+    await page.getByTestId('template-single-vm-sandbox').click()
     await page.getByTestId('template-load').click()
-    await expect(node(page, 'dut')).toBeVisible()
+    await expect(node(page, 'vm')).toBeVisible()
     await page.getByTestId('save').click()
     await expect(page.getByTestId('toast').filter({ hasText: 'Draft saved' })).toBeVisible()
-    const revId = (await page.getByTestId('revision-tag').getAttribute('title'))!
-    const stored = await api(page, `/revisions/${revId}`)
+    const scnId = (await page.getByTestId('revision-tag').getAttribute('data-scenario-id'))!
+    const stored = await api(page, `/scenarios/${scnId}`)
 
     await page.getByTestId('open-import').click()
     const yamlText = await page.getByTestId('export-text').inputValue()
-    // the server's own domain model loads the designer's YAML (via the validate endpoint) with the same hash
     const { parse } = await import('yaml')
     const doc = parse(yamlText)
-    const res = await page.request.post('/api/v1/topologies/validate', { headers: HEADERS, data: { topology: doc } })
+    const res = await page.request.post('/api/v1/topologies/validate', {
+      headers: HEADERS,
+      data: { topology: doc },
+    })
     const verdict = await res.json()
-    expect(verdict.topology_hash).toBe(stored.content_hash)
+    expect(verdict.topology_hash).toBe(stored.topology_hash)
 
-    // download works
-    const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('download').click()])
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('download').click(),
+    ])
     expect(download.suggestedFilename()).toMatch(/\.yaml$/)
 
-    // import replaces the canvas with another document
+    // Import replaces the canvas with another document
     await page.getByTestId('tab-import').click()
-    await page.getByTestId('import-text').fill('name: Imported\nnodes:\n  - {id: seg, type: network, role: forwarding, ports: [{id: a}, {id: b}]}\n  - {id: sink, type: target_workload, role: traffic_sink, ports: [{id: eth0}]}\nlinks:\n  - {id: l1, type: l2_segment, endpoints: ["seg:a", "sink:eth0"]}\n')
+    await page
+      .getByTestId('import-text')
+      .fill(
+        'name: Imported\nnodes:\n  - {id: seg, type: network, role: forwarding, ports: [{id: a}, {id: b}]}\n  - {id: sink, type: target_workload, role: traffic_sink, ports: [{id: eth0}]}\nlinks:\n  - {id: l1, type: l2_segment, endpoints: ["seg:a", "sink:eth0"]}\n',
+      )
     await page.getByTestId('import-apply').click()
     await expect(page.locator('.node-card')).toHaveCount(2)
     await expect(page.locator('.vue-flow__edge')).toHaveCount(1)
@@ -301,48 +336,46 @@ test.describe('editing, history, persistence', () => {
     await expect(page.getByTestId('import-error')).toContainText('mapping')
   })
 
-  test('revisions: a new revision after approval, diff and live range badge area', async ({ page }) => {
+  test('revisions: submit, approve, edit approved into a new draft, and diff', async ({ page }) => {
     await openDesigner(page)
     await page.getByTestId('open-templates').click()
-    await page.getByTestId('template-inline-dut').click()
+    await page.getByTestId('template-single-vm-sandbox').click()
     await page.getByTestId('template-load').click()
     await page.getByTestId('save').click()
     await expect(page.getByTestId('toast').filter({ hasText: 'Draft saved' })).toBeVisible()
-    const first = (await page.getByTestId('revision-tag').getAttribute('title'))!
 
-    // submit for review validates, then approve from the revisions dialog
+    // Submit for review, then approve from the revisions dialog
     await page.getByTestId('submit').click()
-    await expect(page.getByTestId('toast').filter({ hasText: 'Saved and valid' })).toBeVisible()
+    await expect(
+      page.getByTestId('toast').filter({ hasText: 'Submitted for review' }),
+    ).toBeVisible()
+    await expect(page.getByTestId('revision-tag')).toHaveText('In review')
     await page.getByTestId('open-revisions').click()
     await page.getByTestId('approve').click()
     await expect(page.getByTestId('revision-tag')).toHaveText('Approved r1')
     await page.keyboard.press('Escape')
 
-    // editing an approved revision saves a new draft revision of the same topology
-    await page.getByTestId('topology-name').fill('Approved then edited')
-    await page.getByTestId('topology-name').blur()
-    await node(page, 'dut').dblclick()
-    await page.getByTestId('field-label').fill('Edited IPS')
+    // Editing an approved scenario starts a new draft revision on the same scenario
+    await node(page, 'vm').dblclick()
+    await page.getByTestId('field-label').fill('Edited Sandbox VM')
     await page.getByTestId('field-label').blur()
     await page.keyboard.press('Escape')
     await page.getByTestId('save').click()
     await expect(page.getByTestId('revision-tag')).toHaveText('Draft')
-    const second = (await page.getByTestId('revision-tag').getAttribute('title'))!
-    expect(second).not.toBe(first)
 
     await page.getByTestId('open-revisions').click()
-    await expect(page.locator('[data-testid^="rev-"]')).toHaveCount(2)
-    await page.getByTestId('diff-against').selectOption(first)
-    await page.getByTestId(`rev-${second}`).getByTestId('diff-btn').click()
+    const revRows = page.locator('[data-testid^="rev-"]')
+    await expect(revRows).toHaveCount(2)
+    await revRows.nth(1).getByTestId('diff-btn').click()
     await expect(page.getByTestId('diff-result')).toContainText('label')
-    await expect(page.getByTestId('diff-result')).toContainText('Edited IPS')
+    await expect(page.getByTestId('diff-result')).toContainText('Edited Sandbox VM')
   })
 })
 
 test('no network request leaves the app origin across a full session', async ({ page }) => {
   const { external } = await openDesigner(page)
   await page.getByTestId('open-templates').click()
-  await page.getByTestId('template-inline-dut').click()
+  await page.getByTestId('template-single-vm-sandbox').click()
   await page.getByTestId('template-load').click()
   await page.getByTestId('validate').click()
   await page.getByTestId('save').click()
@@ -357,7 +390,9 @@ test('no network request leaves the app origin across a full session', async ({ 
   expect(csp.headers()['content-security-policy']).toContain("default-src 'none'")
 })
 
-test('without an identity the designer asks for one', async ({ browser }) => {
+test('without an identity the designer asks for one on the test-header harness', async ({
+  browser,
+}) => {
   const ctx = await browser.newContext()
   const page = await ctx.newPage()
   await page.goto('/designer/')
@@ -367,15 +402,15 @@ test('without an identity the designer asks for one', async ({ browser }) => {
   await page.getByLabel(/Roles/).fill('template_owner,tenant_admin')
   await page.getByRole('button', { name: 'Use this identity' }).click()
   await page.getByTestId('add-node').click()
-  await expect(page.getByTestId('creator-item-trex-generator')).toBeVisible()
+  await expect(page.getByTestId('creator-item-switch')).toBeVisible()
   await ctx.close()
 })
 
 test('handles expose typed ports', async ({ page }) => {
   await openDesigner(page)
   await page.getByTestId('add-node').click()
-  await addFromCreator(page, 'trex-generator')
-  await expect(handle(page, 'trex-generator', 'p0')).toBeVisible()
-  await addFromCreator(page, 'lab-segment')
-  await expect(handle(page, 'lab-segment', 'span')).toHaveClass(/pt-mirror/)
+  await addFromCreator(page, 'workstation')
+  await expect(handle(page, 'workstation', 'eth0')).toBeVisible()
+  await addFromCreator(page, 'switch')
+  await expect(handle(page, 'switch', 'mirror0')).toHaveClass(/pt-mirror/)
 })
