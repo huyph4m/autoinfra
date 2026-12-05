@@ -1407,14 +1407,14 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T51 | Scenario templates and starter scenarios on definitions | H-T24 | M2 | T43 T47 | TR-3 | merged |
 | T52 | IaC runner: simulated engine and opt-in live engines | H-T25 | M3 | T44 T46 | TR-1 TR-5 | merged |
 | T53 | Instance service | H-T27 | M2 | T42 T47 T50 | TR-1 TR-4 | merged |
-| T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | in_progress |
+| T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | merged |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | merged |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | merged |
 | T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | in_progress |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | merged |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | in_progress |
-| T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | pending |
+| T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | in_progress |
 | T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | merged |
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | in_progress |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | in_progress |
@@ -1768,7 +1768,7 @@ Acceptance:
 ## T54 — Designer: authoring inside the shell on node definitions
 
 **From:** H-T17 adjustment. Decision D8; amendments A2, A3.
-**Owns:** `frontend/src/features/designer/`, `frontend/e2e/designer/`, `tests/web/test_designer_*.py`
+**Owns:** `frontend/src/features/designer/`, `frontend/e2e/designer/`, `tests/web/test_designer_*.py`; widened by the orchestrator: `frontend/e2e/designer.spec.ts`, `frontend/e2e/helpers.ts` (legacy T17 designer migration to definitions + Scenario API)
 **Depends:** T43 T47 T49
 
 The existing designer (T17) keeps its n8n-style interaction (infinite dotted-grid canvas, rounded node cards with type icon/subtitle/status badge, edge handles with quick-insert `+`, sticky notes, minimap, zoom/fit controls, multi-select, copy/paste, duplicate, undo/redo) and its passing criteria, harmonized with the T49 shared design system per amendment A3. It registers as a feature route inside the unified shell (preserving `/designer` compatibility); the slide-in searchable nodes panel reads the T43 definition palette; the node details drawer uses the shell's schema form driven by the definition's parameter schema; saving, validating, optimistic-concurrency drafts, layout hints and immutable revisions go through the T47 scenario service.
