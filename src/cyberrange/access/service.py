@@ -36,6 +36,7 @@ from cyberrange.access.errors import (
     AccessDeniedError,
     AccessInvariantError,
     CredentialRevocationFailed,
+    GatewayPeerFailed,
     GrantNotActiveError,
     RoutePolicyViolation,
 )
@@ -51,6 +52,7 @@ from cyberrange.access.models import (
     RenderedConfig,
     ReservationAccessScope,
 )
+from cyberrange.access.peers import GrantPeers
 from cyberrange.access.route_policy import (
     AccessPolicy,
     RouteViolation,
@@ -97,7 +99,9 @@ class AccessService:
         audit: AuditSink,
         policy: AccessPolicy | None = None,
         backends: Mapping[VpnProtocol, VpnBackend] | None = None,
+        peers: GrantPeers | None = None,
     ) -> None:
+        self._peers = peers
         self._store = store
         self._keys = keys
         self._gateway = gateway
@@ -107,6 +111,13 @@ class AccessService:
         self._policy = policy or AccessPolicy()
         self._backends = dict(backends) if backends is not None else default_backends()
         self._lock = threading.RLock()
+
+    def attach_peers(self, peers: GrantPeers) -> None:
+        """Late-bind the gateway bridge (composition time, once). From then on a grant is also
+        a gateway peer: added before the grant is stored, removed before its keys are revoked."""
+        if self._peers is not None:
+            raise ConflictError("a gateway bridge is already attached", code="peers_attached")
+        self._peers = peers
 
     # -- issuing --------------------------------------------------------------------
 
@@ -159,6 +170,7 @@ class AccessService:
                 protocol=spec.protocol,
                 expires_at=expires_at,
             )
+            peer_added = False
             try:
                 self._require_unshared(material.key_id, material.private_key_ref, material.psk_ref)
                 grant = AccessGrant(
@@ -183,8 +195,15 @@ class AccessService:
                     issued_at=now,
                     expires_at=expires_at,
                 )
+                if self._peers is not None:
+                    self._ensure_peer(grant, actor)
+                    peer_added = True
                 self._store.create_grant(grant)
-            except Exception:
+            except Exception as failure:
+                if peer_added and self._peers is not None:
+                    dropped = self._drop_peer(grant)
+                    if dropped is not None:
+                        failure.add_note(f"the gateway peer could not be removed: {dropped}")
                 self._keys.revoke(material.key_id)
                 self._keys.destroy(material.key_id)
                 raise
@@ -478,9 +497,54 @@ class AccessService:
                 )
             return self._finish_credentials(grant, actor)
 
+    def _ensure_peer(self, grant: AccessGrant, actor: str) -> None:
+        assert self._peers is not None
+        try:
+            self._peers.ensure(grant)
+        except Exception as exc:
+            self._emit(
+                grant,
+                actor,
+                "access.grant.issue",
+                {"error_code": "gateway_peer_failed", "exception": type(exc).__name__},
+                outcome=AuditOutcome.FAILURE,
+            )
+            raise GatewayPeerFailed(
+                "the gateway could not hold the peer for this grant; no grant was issued",
+                details={"cause": getattr(exc, "code", type(exc).__name__)},
+            ) from exc
+
+    def _drop_peer(self, grant: AccessGrant) -> str | None:
+        """Remove a peer added for a grant that was not stored; the failure, if any, is
+        returned (as a type name) for the caller to attach to the error it propagates."""
+        assert self._peers is not None
+        try:
+            self._peers.remove(grant)
+        except Exception as exc:
+            return type(exc).__name__
+        return None
+
     def _finish_credentials(self, grant: AccessGrant, actor: str) -> AccessGrant:
         if grant.credentials_revoked:
             return grant
+        if self._peers is not None:  # the peer goes first, then the keys (invariant 7)
+            try:
+                self._peers.remove(grant)
+            except Exception as exc:
+                self._emit(
+                    grant,
+                    actor,
+                    "access.grant.revoke",
+                    {"error_code": "gateway_peer_failed", "exception": type(exc).__name__},
+                    outcome=AuditOutcome.FAILURE,
+                )
+                raise GatewayPeerFailed(
+                    "the grant is revoked but the gateway could not drop its peer; retry",
+                    details={
+                        "grant_id": grant.id,
+                        "cause": getattr(exc, "code", type(exc).__name__),
+                    },
+                ) from exc
         try:
             self._keys.revoke(grant.key_id)
             self._keys.destroy(grant.key_id)

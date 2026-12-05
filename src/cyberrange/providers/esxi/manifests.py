@@ -41,11 +41,14 @@ COMPUTE_OPERATIONS: tuple[str, ...] = (
     "compute.snapshot.delete",
     "compute.workload.power_on",
     "compute.workload.power_cycle",
-    "compute.workload.suspend",
-    "compute.workload.resume",
     "compute.workload.power_off",
     "compute.workload.delete",
 )
+
+#: Declared only by a site composed with ``suspend=True`` (the vCenter IaC path, T57): the
+#: default manifest stays exactly what it was, so a site that does not opt in is refused
+#: suspend/resume by the lifecycle layer, never silently served.
+SUSPEND_OPERATIONS: tuple[str, ...] = ("compute.workload.suspend", "compute.workload.resume")
 
 NETWORK_OPERATIONS: tuple[str, ...] = (
     *UNIVERSAL_OPERATIONS,
@@ -107,8 +110,11 @@ _COMMON_POLICY = {
 }
 
 
-def esxi_compute_manifest(*, version: str = ESXI_VERSION) -> CapabilityManifest:
-    """The sealed (not yet approved) manifest of the ESXi compute adapter."""
+def esxi_compute_manifest(
+    *, version: str = ESXI_VERSION, suspend: bool = False
+) -> CapabilityManifest:
+    """The sealed (not yet approved) manifest of the ESXi compute adapter. ``suspend`` also
+    declares suspend and resume (T57); the default manifest is unchanged."""
     return CapabilityManifest.parse(
         {
             "name": "esxi-compute",
@@ -117,8 +123,15 @@ def esxi_compute_manifest(*, version: str = ESXI_VERSION) -> CapabilityManifest:
             "provider": ESXI_PROVIDER,
             "description": "Clones range VMs from approved vCenter templates onto a cluster, "
             "resource pool and datastore; snapshot/revert for range reset.",
-            "operations": list(COMPUTE_OPERATIONS),
-            "capabilities": ["vm.clone", "snapshot", "revert", "power", "suspend", "reconfigure"],
+            "operations": [*COMPUTE_OPERATIONS, *(SUSPEND_OPERATIONS if suspend else ())],
+            "capabilities": [
+                "vm.clone",
+                "snapshot",
+                "revert",
+                "power",
+                *(["suspend"] if suspend else []),
+                "reconfigure",
+            ],
             "tool": {
                 "tool_type": "hypervisor",
                 "modes": ["vm"],

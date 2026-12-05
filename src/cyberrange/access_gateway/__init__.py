@@ -42,7 +42,13 @@ from cyberrange.access_gateway.models import (
 )
 from cyberrange.access_gateway.reconcile import ReconciliationReport, reconcile_peers
 from cyberrange.access_gateway.simulated import SimulatedGateway
-from cyberrange.access_gateway.wiring import ConnectionGateway, SessionBridge, build_vpn_gateway
+from cyberrange.access_gateway.wiring import (
+    ConnectionGateway,
+    GatewayGrantPeers,
+    SessionBridge,
+    build_vpn_gateway,
+    gateway_factory,
+)
 
 __all__ = [
     "ADAPTER_NAME",
@@ -55,6 +61,7 @@ __all__ = [
     "GatewayConflictError",
     "GatewayError",
     "GatewayFactory",
+    "GatewayGrantPeers",
     "GatewayHealth",
     "GatewayPeer",
     "HttpGatewayClient",
@@ -70,6 +77,7 @@ __all__ = [
     "build_vpn_gateway",
     "ensure_peer",
     "find_peer",
+    "gateway_factory",
     "gateway_manifest",
     "live_gateway_gate",
     "reconcile_peers",

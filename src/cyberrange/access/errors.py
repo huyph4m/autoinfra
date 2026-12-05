@@ -18,6 +18,7 @@ RESERVATION_QUARANTINED = "reservation_quarantined"
 RESERVATION_NOT_ACTIVE = "reservation_not_active"
 GRANT_NOT_REQUESTED = "grant_not_requested"
 CREDENTIAL_REVOCATION_FAILED = "credential_revocation_failed"
+GATEWAY_PEER_FAILED = "gateway_peer_failed"
 TEARDOWN_INCOMPLETE = "teardown_incomplete"
 STOP_NOT_AUTHORISED = "stop_not_authorised"
 MFA_REQUIRED = "mfa_required"
@@ -59,6 +60,14 @@ class CredentialRevocationFailed(AccessError):
     retry ``revoke_grant`` for the same grant."""
 
     default_code = CREDENTIAL_REVOCATION_FAILED
+
+
+class GatewayPeerFailed(AccessError):
+    """The gateway could not hold, or could not drop, the peer of a grant (``details["cause"]``
+    is a stable code, never a message from the gateway). On issue nothing was stored; on
+    revoke the grant is revoked, its credentials are untouched and the call can be repeated."""
+
+    default_code = GATEWAY_PEER_FAILED
 
 
 class TeardownIncompleteError(AccessError):

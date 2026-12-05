@@ -243,6 +243,11 @@ class EsxiNetworkAdapter(EsxiAdapter, NetworkAdapter):
                 code=ErrorCode.RESOURCE_IN_USE,
                 details={"attached": attached},
             )
+        footprint = [
+            r
+            for r in self.client.inventory(call.reservation_id)
+            if r.kind == "portgroup" and r.name == _pg_name(call.reservation_id, call.target)
+        ]
         receipt = self.iac.run(call, binding, apply=False)
         self.iac.raise_for(receipt)
         call.outputs["engine_removed"] = len(receipt.removed)
@@ -255,6 +260,7 @@ class EsxiNetworkAdapter(EsxiAdapter, NetworkAdapter):
                 details={"remaining": [left.id]},
                 operator_action="retry the delete or clean up the reservation",
             )
+        self.record_gone(call, footprint)
 
     def do_network_segment_delete(self, call: Call) -> None:
         binding = self.iac_binding(call, call.target)
