@@ -261,3 +261,30 @@ The end-to-end live smoke test is owned by T18 and is gated behind an opt-in env
 variable; it is the only path that mutates a real vCenter, and it cleans up every object it
 creates. For local development and the whole automated suite, build a `FakeVSphereClient`
 instead (see `cyberrange.providers.esxi.testing`).
+
+## vCenter under IaC (T57)
+
+On sites wired with `vcenter_iac` (see `cyberrange.providers.esxi.compose`), node creation and
+destruction go through the IaC runner instead of direct client calls. The vSphere starter
+definitions (`cyberrange.catalog.vsphere_starters`, version 1.1.0 beside the simulated 1.0.0
+with the same IDs and parameter schemas) carry a simulated implementation and an OpenTofu one
+(`hashicorp/vsphere` 2.9.1).
+
+- **Operations** (power, suspend, resume, snapshot, reset, delete) act only on machines that
+  carry the reservation tag and appear in the receipts; an untagged or unknown object is
+  `already_absent`, never touched. Suspend and resume are declared in the ESXi manifest only
+  for IaC-wired sites (`esxi_compute_manifest(suspend=True)`); the default manifest is unchanged.
+- **Verification** runs twice with the same rules (`verify_plan` before apply through
+  `PlanVerifiedEngine`, `verify_inventory` on read-back after): a shared port group, a VLAN
+  outside the pool, merged planes, and an uplink or route without an approved egress rule are
+  each rejected.
+- **Teardown order**: VM delete (its NICs go with it), port groups, then VLAN release.
+  Resources the engine destroyed are recorded as released so reconcile reports nothing missing.
+  A failed engine destroy is retried under a derived key and then compensated by delete by
+  receipt, only for resources in that reservation's receipts.
+- **Access**: `AccessService` bridges grants to the WireGuard gateway adapter
+  (`access_gateway.GatewayGrantPeers`) so `peer_present` is truthful; a `vpn_gateway` connection
+  probe is registered on the connection service and never reaches the network by default.
+
+The live run is the opt-in test `tests/e2e/test_live_vcenter_iac.py`; see
+`docs/runbooks/vcenter.md`.

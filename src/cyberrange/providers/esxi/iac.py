@@ -73,10 +73,14 @@ class IacRealiser:
         runner: IacRunner,
         bindings: Any,
         targets: TargetResolver | None = None,
+        default_connection: ConnectionRef | None = None,
     ) -> None:
         self.runner = runner
         self.bindings = bindings
         self._targets = targets
+        self._default = default_connection
+        """The site's own vCenter connection, used when a call's context carries none (the
+        workflow does not put connection references in contexts today). Owner configuration."""
 
     # -- reads -----------------------------------------------------------------------
 
@@ -104,7 +108,7 @@ class IacRealiser:
     # -- runs ------------------------------------------------------------------------
 
     def _target(self, call: Call, *, new_launch: bool) -> ProbeTarget | None:
-        ref = call.context.connections.get(CONNECTION_TYPE)
+        ref = call.context.connections.get(CONNECTION_TYPE) or self._default
         if ref is None or self._targets is None:
             return None
         return self._targets(ref, call.context.tenant, new_launch)
