@@ -95,8 +95,13 @@ test.describe('T49 web application shell, sign-in, RBAC guards, and accessibilit
     await expect(page).toHaveURL(/\/designer\/?$/)
     await expect(page.getByTestId('shell-layout')).toBeVisible()
 
-    // 7. Navigate to Overview (`/`), check accessibility, then Sign Out cleanly
-    await page.getByTestId('nav-item-overview').click()
+    // 7. Navigate to Dashboard (`nav-item-dashboard`) and `/welcome`, check accessibility, then Sign Out cleanly
+    await page.getByTestId('nav-item-dashboard').click()
+    await expect(page).toHaveURL(/\/dashboard\/?$/)
+    await expect(page.getByTestId('dashboard-view')).toBeVisible()
+    await assertAccessible(page)
+
+    await page.goto('/welcome')
     await expect(page.getByTestId('shell-home-view')).toBeVisible()
     await assertAccessible(page)
 
@@ -120,8 +125,9 @@ test.describe('T49 web application shell, sign-in, RBAC guards, and accessibilit
     await expect(page.getByTestId('shell-home-view')).toBeVisible()
     await expect(page.getByTestId('home-user-name')).toHaveText('Bob Restricted')
 
-    // Restricted user (`audit.view` only) sees Overview, NOT Designer (`topology.view`)
-    await expect(page.getByTestId('nav-item-overview')).toBeVisible()
+    // Restricted user (`audit.view` only) lands on `/welcome` and sees neither Dashboard (`dashboard.view`) nor Designer (`topology.view`)
+    await expect(page).toHaveURL(/\/welcome\/?$/)
+    await expect(page.getByTestId('nav-item-dashboard')).toHaveCount(0)
     await expect(page.getByTestId('nav-item-designer')).toHaveCount(0)
     await expect(page.getByTestId('module-card-designer')).toHaveCount(0)
     await assertAccessible(page)
@@ -147,7 +153,7 @@ test.describe('T49 web application shell, sign-in, RBAC guards, and accessibilit
 
     await page.goto('/sign-in')
     await signInViaUi(page, AUTHOR_LOGIN, USER_PASS)
-    await expect(page.getByTestId('shell-home-view')).toBeVisible()
+    await expect(page.getByTestId('dashboard-view')).toBeVisible()
 
     // Keyboard navigation: skip link + rail toggle + theme toggle
     await page.keyboard.press('Tab')
