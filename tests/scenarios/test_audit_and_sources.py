@@ -15,6 +15,7 @@ from cyberrange.domain import (
     CyberRangeError,
     DomainValidationError,
     NotFoundError,
+    Principal,
     Topology,
 )
 from cyberrange.scenarios import (
@@ -253,9 +254,12 @@ def test_without_a_template_source_or_library_creation_fails_closed(world: World
         world.service.create_from_template(ALICE, template_id="inline-dut")
     assert templates.value.code == "templates_unavailable"
     with pytest.raises(ConflictError) as library:
-        world.service.create_from_library(ALICE, entry_id="lib_000001")
+        world.service.create_from_library(ALICE, principal=ALICE_P, entry_id="lib_000001")
     assert library.value.code == "library_unavailable"
     assert world.service.list(ALICE) == ()
+
+
+ALICE_P = Principal(id="alice", tenant=TENANT, roles=("scenario_author",))
 
 
 class StubLibrary:
@@ -264,8 +268,8 @@ class StubLibrary:
         self.usable = usable
         self.asked: list[tuple[str, str, str]] = []
 
-    def snapshot(self, entry_id: str, *, tenant: str, user: str) -> LibrarySnapshot:
-        self.asked.append((entry_id, tenant, user))
+    def snapshot(self, entry_id: str, *, principal: Principal) -> LibrarySnapshot:
+        self.asked.append((entry_id, principal.tenant, principal.id))
         if not self.usable or entry_id != "lib_000001":
             raise NotFoundError("library entry not found", code="library_entry_not_found")
         from cyberrange.domain import CanvasLayout
@@ -284,7 +288,7 @@ def test_create_from_a_library_entry_is_an_independent_copy_with_its_origin(tmp_
     published = Topology.parse({**document(), "tenant": "globex"})
     library = StubLibrary(published)
     w = build(tmp_path, "memory", library=library)
-    scenario = w.service.create_from_library(ALICE, entry_id="lib_000001")
+    scenario = w.service.create_from_library(ALICE, principal=ALICE_P, entry_id="lib_000001")
     assert library.asked == [("lib_000001", TENANT, "alice")]
     assert scenario.tenant == TENANT and scenario.owner == "alice"
     assert scenario.title == "Published lab" and scenario.tags == ("demo",)
@@ -293,7 +297,12 @@ def test_create_from_a_library_entry_is_an_independent_copy_with_its_origin(tmp_
     assert scenario.layout.notes[0].text == "entry router"
     topology = w.revisions.get(scenario.draft_revision_id).topology
     assert topology.tenant == TENANT and topology.name == published.name
-    assert w.service.create_from_library(ALICE, entry_id="lib_000001", title="Mine").title == "Mine"
+    assert (
+        w.service.create_from_library(
+            ALICE, principal=ALICE_P, entry_id="lib_000001", title="Mine"
+        ).title
+        == "Mine"
+    )
 
 
 def test_a_library_entry_the_caller_may_not_use_is_not_found(tmp_path) -> None:
@@ -303,7 +312,7 @@ def test_a_library_entry_the_caller_may_not_use_is_not_found(tmp_path) -> None:
         library=StubLibrary(Topology.parse({**document(), "tenant": TENANT}), usable=False),
     )
     with pytest.raises(NotFoundError):
-        w.service.create_from_library(ALICE, entry_id="lib_000001")
+        w.service.create_from_library(ALICE, principal=ALICE_P, entry_id="lib_000001")
     assert w.service.list(ALICE) == () and w.revision_store.list() == ()
 
 

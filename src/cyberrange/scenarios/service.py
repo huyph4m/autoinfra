@@ -49,6 +49,7 @@ from cyberrange.domain import (
     IdPrefix,
     NotFoundError,
     PolicyDeniedError,
+    Principal,
     Topology,
 )
 from cyberrange.scenarios.budget import VALIDATION_BUDGET, check_validation_budget
@@ -723,6 +724,7 @@ class ScenarioService:
         self,
         caller: Caller,
         *,
+        principal: Principal,
         entry_id: str,
         title: str | None = None,
         project: str | None = None,
@@ -730,12 +732,13 @@ class ScenarioService:
         correlation_id: str | None = None,
     ) -> Scenario:
         """A new scenario as an independent copy of a library entry's snapshot (T55); the
-        entry is recorded as the origin."""
+        entry is recorded as the origin. ``principal`` is the caller's identity with its roles:
+        the library checks its permission to view as well as the entry's audience."""
         cid = self._correlation(correlation_id)
         with self._attempt("scenario.create", caller, "new", cid):
             if self._library is None:
                 raise ConflictError("no library is configured", code="library_unavailable")
-            snapshot = self._library.snapshot(entry_id, tenant=caller.tenant, user=caller.id)
+            snapshot = self._library.snapshot(entry_id, principal=principal)
             topology = snapshot.topology
             if topology.tenant != caller.tenant:
                 topology = topology.evolve(tenant=caller.tenant)

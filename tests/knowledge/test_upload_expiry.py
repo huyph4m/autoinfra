@@ -106,14 +106,14 @@ def test_nobody_copies_an_entry_they_cannot_list(world: World) -> None:
     # a custom role holding topology.edit but no knowledge.view resolves to a principal that
     # the permission catalog gives no knowledge permission: modelled by an unknown role
     custom = person("bob", "acme.editor_without_view")
-    assert world.service.snapshot(eid, tenant="acme", user="bob").topology  # audience alone: ok
+    assert world.service.snapshot(eid, principal=BOB).topology
     with pytest.raises(EntryNotFoundError) as refused:
-        world.service.snapshot(eid, tenant="acme", user="bob", principal=custom)
+        world.service.snapshot(eid, principal=custom)
     with pytest.raises(EntryNotFoundError) as missing:
-        world.service.snapshot("lib_999999", tenant="acme", user="bob", principal=custom)
+        world.service.snapshot("lib_999999", principal=custom)
     assert refused.value.code == missing.value.code and refused.value.details == {}
     # with the view permission the same call works
-    assert world.service.snapshot(eid, tenant="acme", user="bob", principal=BOB).topology
+    assert world.service.snapshot(eid, principal=BOB).topology
     # use_right (POST /use and /launch) refuses first with the permission error
     for who in (custom, NOPERM):
         with pytest.raises(Exception) as denied:
