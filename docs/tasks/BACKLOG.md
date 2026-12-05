@@ -1,7 +1,7 @@
 # Task backlog
 
 Derived from `docs/plan/implementation-plan.md` as amended by `docs/plan/amendments.md`
-(A1: VMware ESXi provider; A2: n8n-style designer). Process: `docs/process.md`.
+(A1: VMware ESXi provider; A2: n8n-style designer; A3: full-platform web application UI/UX). Process: `docs/process.md`.
 Only the orchestrator edits this file.
 
 Every task shares this definition of done: acceptance criteria each proven by a test;
@@ -51,8 +51,9 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 | T36 | Evidence recovery route, bounded read-back, verifier docs | 11 | T35 | merged |
 | T37 | API status-code polish from the T36 review | 12 | T36 | folded into T45 |
 
-Revision 2 (3 December 2026) adds T38–T66 for the target requirements; see the
-"Revision 2" part at the end of this file for its status table, decisions and specs.
+Revision 2 (3 December 2026; extended 5 December 2026 by amendment A3) adds T38–T67 for the
+target requirements and full-platform web UI/UX; see the "Revision 2" part at the end of
+this file for its status table, decisions and specs.
 
 ---
 
@@ -1293,11 +1294,17 @@ Acceptance: each item has a test that fails without the change; all suites pass.
 
 # Revision 2 — target requirements of 3 December 2026
 
+Active integration branch: **`agy/cyber-range-mvp`** (branched from `claude/cyber-range-mvp`
+at `d06cac5` on 5 December 2026).
+
 Source: the owner's handover of 3 December 2026 ("autoinfra orchestrator handover, backlog
-revision 2"), re-baselined on the merged MVP (T01–T36 on `claude/cyber-range-mvp`). The
+revision 2"), re-baselined on the merged MVP (T01–T36 on `claude/cyber-range-mvp`) and
+extended by **amendment A3** (5 December 2026, full-platform web application UI/UX). The
 handover was written from a copy dated 23 November, before any task had merged, so its task
-numbers T23–T43 collide with merged tasks. Its new tasks are carried here as **T38–T66**;
-each spec names the handover task it comes from ("H-T26" = handover T26). Where the merged
+numbers T23–T43 collide with merged tasks. Its new tasks are carried here as **T38–T67**
+(including **T67** from amendment A3 so the merged evaluation & POC backend capabilities also
+have complete web UI/UX);
+each spec names the handover task or amendment it comes from ("H-T26" = handover T26). Where the merged
 code already meets part of a handover spec, only the remainder is specified. The handover's
 acceptance criteria are kept in substance; the vocabulary below is binding.
 
@@ -1322,9 +1329,9 @@ acceptance criteria are kept in substance; the vocabulary below is binding.
 | # | Decision | Answer (owner, 3 Dec 2026) |
 |---|---|---|
 | D5 | How T01 proceeds | Moot: T01 merged; the handover's two real kernel findings (YAML alias expansion, no input limits) become T38. R3-1, R3-3 and R3-5(b) were re-measured and do not reproduce on the merged kernel. |
-| D6 | Order of work | Re-baseline: target requirements first. The evaluation track (T07, T11, T12, T14, T15) and site-to-site access are already merged; they are frozen (maintenance only) and not extended by revision 2. |
+| D6 | Order of work | Re-baseline: target requirements first. The evaluation track (T07, T11, T12, T14, T15) and site-to-site access are already merged; their backend packages are frozen (maintenance only) and not extended by revision 2, while amendment A3 adds `T67` to surface their merged REST endpoints in the unified web UI. |
 | D7 | Nodes as IaC | (a) IaC lives in versioned, approved node-definition packages; a scenario references a definition by ID, version and digest. (b) OpenTofu 1.8 (MPL-2.0, vSphere provider) creates and destroys VMs and networks; ansible-core 2.17 (GPL-3.0, executed as an external binary, never imported) configures guests; Docker Compose v2 (Apache-2.0) runs container nodes. (c) The IaC engine creates and destroys; the vCenter provider keeps discovery, tagging, read-back and operations on running machines. (d) The IaC runner's live engine is a second real-infrastructure exception, on the conditions of the vCenter one. |
-| D8 | Front end | Keep amendment A2's stack (Vue 3, Vue Flow, TypeScript, Vite, Playwright) for the whole web application: one SPA served by the API, nothing from a CDN; front-end lint, type check, unit tests and build are gates. |
+| D8 | Front end | Keep amendment A2's stack (Vue 3, Vue Flow, Vue Router, TypeScript, Vite, Playwright) and expand via amendment A3 across the whole web application: one unified SPA served by the API at `/` (preserving `/designer` route compatibility), nothing from a CDN; front-end lint, type check, unit tests and build are gates. |
 | D9 | Where users come from | Default: built-in local accounts behind a pluggable identity interface (T40). SSO (T65) waits for the owner's issuer and one approved token-verification dependency. |
 | D10 | Roles | Default: built-in roles fixed; custom roles composed from a fixed permission catalog; platform-level roles added to the built-ins. |
 | D11 | Connection credentials | Default: operator-managed secret store (environment variables or mounted files; the existing `CR_SECRET_<REF>_*` convention); connections hold only `secret://` references. Typing a secret into the UI needs an encrypted store and a dependency; not in scope until decided. |
@@ -1375,7 +1382,7 @@ cite those as "plan use cases".
 | M1 Platform core | T40 T41 T42 T43 T44 T45 T46 T47 T48 | Through the API: sign in, register and approve a node definition, create and approve a scenario, create a role and a connection. Every call audited. |
 | M2 Walking skeleton | T49 T50 T51 T53 T54 T58 T60 T61 | In the browser, from a container: sign in, drag nodes, connect, save, launch, watch node states, suspend and resume, tear down. Simulated provider. |
 | M3 Real infrastructure | T52 T56 T57 | The same scenario provisions on the owner's vCenter from IaC-defined nodes and is torn down leaving nothing behind; a user reaches it through the WireGuard gateway; a launch onto a down integration is refused with the reason. |
-| M4 Knowledge, administration, dashboard | T55 T59 T62 T63 T64 | Publish a scenario with script and video, share it, launch it as another user; manage users, roles and connections on screen; the dashboard shows scenarios, running instances, VPN connections and active users. |
+| M4 Knowledge, administration, dashboard, operations UI | T55 T59 T62 T63 T64 T67 | Publish a scenario with script and video, share it, launch it as another user; manage users, roles and connections on screen; the dashboard shows scenarios, running instances, VPN connections and active users; evaluation runs, test cases, evidence scorecards and POC charters/bake-offs are operable in the browser. |
 | M5 Release readiness | T66, T65 (if D9) | `docs/acceptance.md` shows a passing end-to-end test for each of TR-1 to TR-11; runbooks exist. |
 
 The designer (T54) is shown to the owner as soon as it merges, before T61.
@@ -1412,7 +1419,8 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | pending |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | pending |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
-| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 | all | pending |
+| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | pending |
+| T67 | Evaluation & POC operations screens | A3 | M4 | T49 | eval / POC (§6–§7, §9, §10.3–§10.5) | pending |
 
 T37 (API status-code polish) is folded into T45 as its criterion 9.
 
@@ -1422,7 +1430,7 @@ T37 (API status-code polish) is folded into T45 as its criterion 9.
 |---|---|---|---|---|
 | TR-1 | T06, T10, T13, T44, T52, T53; T57 | T60, T61 | T53 c1; T52 c1–4; T66 rows (a)(b) | One run on the owner's vCenter with the live engine (T57, opt-in) |
 | TR-2 | T43, T47 | T49, T54, T61 | T54 c1–10; T66 c6 | Nothing |
-| TR-3 | T04, T47, T51 | T60 | T47 c1–7; T60 c1 | Nothing |
+| TR-3 | T04, T47, T51 | T60 (incl. templates gallery) | T47 c1–7; T60 c1, c7 | Nothing |
 | TR-4 | T05, T13, T39, T42, T53 | T60, T61 | T39 c3; T42; T53 c3, c4, c7; T61 c3 | Suspend, resume, reset on real machines (T57, opt-in) |
 | TR-5 | T39, T43, T52 | T54 (panel), T63 (definitions) | T43 c1–2; T52 c4; T66 row (b) | A definition executed by the live engine (T52, opt-in) |
 | TR-6 | T55 | T62 | T55 c1–8; T62 c1; T66 row (c) | Nothing |
@@ -1431,6 +1439,10 @@ T37 (API status-code polish) is folded into T45 as its criterion 9.
 | TR-9 | T41, T48 | T63 | T48 c1–7; T63 c2 | Nothing |
 | TR-10 | T46, T50 | T63 | T50 c1–7; T66 row (d) | Probes against the owner's vCenter and gateway |
 | TR-11 | T56, T59 | T64 | T59 c1–7; T64 c1–4; T66 row (e) | Live VPN sessions from the gateway (T56, opt-in) |
+
+In addition to TR-1 to TR-11, **T67** (amendment A3) provides full web UI/UX over the merged
+MVP evaluation and POC track (`T07`, `T11`, `T12`, `T14`, `T15`, `T29`, `T33`–`T36`) so every
+backend capability is operable from the unified SPA.
 
 ---
 
@@ -1649,11 +1661,15 @@ Acceptance:
 
 ## T49 — Web application shell and sign-in
 
-**From:** H-T34. Decision D8.
+**From:** H-T34. Decision D8; amendment A3.
 **Owns:** `frontend/` project files (package manifest, lock file, build/lint/test config), `frontend/src/shell/`, `frontend/src/main.ts`, `frontend/src/App.vue`, `frontend/e2e/shell/`, `src/cyberrange/web/`, `tests/web/shell/`; moving the existing designer under `frontend/src/features/designer/` without behaviour change.
 **Depends:** T45
 
-Scope: the application frame (left navigation: Dashboard, Scenarios, Instances, Knowledge center, Administration; top bar; content area). Sign-in, sign-out, expired-session handling. Route guards by permission. API client mapping errors, sending the CSRF token and idempotency keys. Shared components: data table (search, filter, sort, pagination); form generated from the supported JSON Schema subset (reused by the node details panel and connection settings); status badges; confirmation dialog; notifications; empty / loading / error states; a live-update helper. Accessibility baseline, laptop-width layout, translatable strings (English first). Feature registration so each screen task adds routes and menu entries without editing a shared file. Served by the API; no external network request. Licence inventory of bundled packages. New front-end dependencies (router, accessibility checker) are added by the orchestrator before dispatch.
+**Approved front-end dependencies (added before dispatch on `task/setup-agy-memory-ui-plan`):**
+- `vue-router` — `4.6.5` (`^4.6.5` in `dependencies`), licence `MIT` — client-side SPA routing, permission-gated navigation guards, expired-session return-to-route redirects, and modular feature-route registration across the unified application shell while preserving `/designer` route compatibility.
+- `@axe-core/playwright` — `4.14.1` (`^4.14.1` in `devDependencies`), licence `MPL-2.0` (dev/test-only; never bundled in production output) — automated WCAG accessibility assertions on every shell and feature screen in Playwright browser suites.
+
+Scope: cohesive n8n-inspired enterprise application frame and shared design system / component kit per amendment A3 (left navigation rail: Dashboard, Scenarios, Instances, Knowledge center, Evaluation & POC operations, Administration; top context bar with user/tenant/session status; main workspace area). Sign-in, sign-out, expired-session handling. Route guards by permission. API client mapping domain problem responses, sending the CSRF token and idempotency keys. Shared component kit: data table (search, filter, sort, pagination); form generated from the supported JSON Schema subset (reused by the node details panel and connection settings); status and safety-class badges; confirmation dialog; toast/banner notifications; empty / loading / error states; a live-update stream/polling helper. Accessibility baseline (`@axe-core/playwright`), responsive laptop-to-ultrawide layout, translatable strings (English first). Feature registration so each screen task (`T54`, `T60`–`T64`, `T67`) adds routes and menu entries without editing a shared file. Served by the FastAPI API at `/` while preserving `/designer` route compatibility (`src/cyberrange/web/`); no external network request (`default-src 'none'`; self-only CSP). Licence inventory of bundled packages.
 
 Acceptance:
 1. Sign-in, sign-out and session expiry work end to end in a browser test; an expired session returns the user to sign-in and then to the page they were on.
@@ -1751,11 +1767,11 @@ Acceptance:
 
 ## T54 — Designer: authoring inside the shell on node definitions
 
-**From:** H-T17 adjustment. Decision D8.
+**From:** H-T17 adjustment. Decision D8; amendments A2, A3.
 **Owns:** `frontend/src/features/designer/`, `frontend/e2e/designer/`, `tests/web/test_designer_*.py`
 **Depends:** T43 T47 T49
 
-The existing designer (T17) keeps its n8n-style interaction and its passing criteria. It becomes one route inside the shell; the nodes panel reads the T43 palette; the node details panel uses the shell's schema form driven by the definition's parameter schema; saving, validating, layout and revisions go through the T47 scenario service.
+The existing designer (T17) keeps its n8n-style interaction (infinite dotted-grid canvas, rounded node cards with type icon/subtitle/status badge, edge handles with quick-insert `+`, sticky notes, minimap, zoom/fit controls, multi-select, copy/paste, duplicate, undo/redo) and its passing criteria, harmonized with the T49 shared design system per amendment A3. It registers as a feature route inside the unified shell (preserving `/designer` compatibility); the slide-in searchable nodes panel reads the T43 definition palette; the node details drawer uses the shell's schema form driven by the definition's parameter schema; saving, validating, optimistic-concurrency drafts, layout hints and immutable revisions go through the T47 scenario service.
 
 Acceptance:
 1. Dragging a starter definition from the panel creates a node pinned to that definition; its details panel renders the definition's parameter schema and rejects invalid values inline.
@@ -1867,66 +1883,73 @@ Acceptance:
 
 ## T60 — Scenario and instance screens
 
-**From:** H-T35.
+**From:** H-T35; amendment A3.
 **Owns:** `frontend/src/features/scenarios/`, `frontend/src/features/instances/`, `frontend/e2e/scenarios/`, `frontend/e2e/instances/`
-**Depends:** T49 T53
+**Depends:** T49 T51 T53
+
+Scope: cohesive enterprise scenario, template gallery, and instance management workspaces inside the T49 shell (amendment A3). Scenarios: searchable/filterable catalogue (title, tag, status, owner), interactive **Templates Gallery** browsing `T51` starter and evaluation templates with variable inputs, boundary hints, and one-click scenario creation, create/duplicate/archive/restore/delete/import/export workflows, immutable revision history, readable structural & node/link graph diff viewer, and role-gated submit/approve actions. Instances: fleet list (filtered by state, owner, scenario, expiring-within) with live updates, rich instance detail workspace (state badge, expiry countdown with warning threshold, per-node readiness and step timeline, executions history), confirmed lifecycle actions (launch, extend, suspend, resume, reset, redeploy single failed node, tear down, operator force-clean-up), and access/VPN panel (copyable endpoints, console references, `secret://` reference indicators without secret values, WireGuard/OpenVPN configuration download).
 
 Acceptance:
-1. Browser tests create a scenario, find it by search and by tag, duplicate, archive, restore, export and import it.
+1. Browser tests create a scenario (blank and via the **Templates Gallery** from a `T51` template with variables), find it by search and by tag, duplicate, archive, restore, export and import it.
 2. The revision history shows versions and a readable diff; approval actions appear only for a user who may approve.
 3. A launch from the scenario page reaches a running instance on the mock provider, and the instance list shows the new state without a reload.
-4. The instance page shows each node's state, the timeline and access details (copy buttons, VPN configuration download); extend, suspend, resume, reset and tear down work, each after confirmation.
+4. The instance page shows each node's state, the timeline and access details (copy buttons, VPN configuration download, never exposing a secret value); extend, suspend, resume, reset, redeploy failed node and tear down work, each after confirmation.
 5. A user sees only the scenarios and instances they have rights to and cannot reach others by address.
 6. Expiry is shown as a countdown with a warning state before the configured threshold.
+7. Every scenario, template gallery and instance screen passes the shell's automated accessibility checks (`@axe-core/playwright`).
 
 ---
 
 ## T61 — Designer: launch from the canvas and executions
 
-**From:** H-T41.
+**From:** H-T41; amendments A2, A3.
 **Owns:** `frontend/src/features/designer/` (launch and executions parts), `frontend/e2e/designer_launch/`
 **Depends:** T53 T54
+
+Scope: n8n-style in-canvas execution and lifecycle experience inside the unified designer (amendments A2, A3): launch modal collecting reservation time window, scenario variables, and target connection/site (surfacing T50 pre-flight integration warnings/blocks), live per-node step state badges streamed onto the canvas without reload, slide-over executions history and per-step timeline with compensation receipts and sanitised failure diagnostics, and confirmed in-canvas lifecycle operations (suspend, resume, extend, reset, redeploy failed node, tear down).
 
 Acceptance:
 1. Launch is enabled only for an approved revision the user may launch; the dialog collects window, variables and target; while provisioning each node shows its step state from the status stream without reload; no secret is displayed.
 2. An executions list shows past launches, operations and teardowns with status and duration; selecting one shows per-node state, compensation results and operator actions for failed steps.
 3. From the canvas the user can tear down, suspend, resume, extend and reset the instance they launched, each after confirmation, with the result shown on the nodes.
 4. A failed node shows the sanitised error and offers redeploy when the service allows it.
-5. Run state on the canvas is display only: it never changes the topology hash or the saved layout.
+5. Run state on the canvas is display only: it never changes the topology hash or the saved layout, and launch/executions drawers pass the shell's accessibility checks.
 
 ---
 
 ## T62 — Knowledge center screens
 
-**From:** H-T36.
+**From:** H-T36. Decisions D12, D15; amendment A3.
 **Owns:** `frontend/src/features/knowledge/`, `frontend/e2e/knowledge/`
 **Depends:** T49 T55
+
+Scope: full Knowledge Center UI/UX inside the T49 shell (amendment A3): curated scenario library cards and table with search (title, tags, summary, script text) and filters (category, product, difficulty), publish flow from an approved scenario revision, audience & rights sharing modal (`private`, named users/groups, `tenant`, `platform`; `view`, `use`, `edit`), one-click "Use this scenario" (creates an independent copy with origin recorded and opens in the designer) and direct "Launch", XSS-safe Markdown demo script reader and split-pane versioned editor, HTTP-range-capable video player + client-side size-limit pre-checked uploader and external-link display (never server-fetched, invariant 14), attachments list with checksum/type indicators, and entry versions & origin lineage.
 
 Acceptance:
 1. Browser tests publish a scenario, set its audience, find it as another user inside the audience, and fail to find it as a user outside.
 2. "Use this scenario" creates a copy that opens in the designer; "Launch" starts an instance.
-3. The script reader renders Markdown safely (an injected script does not run); the editor previews and saves a new version.
-4. A video plays from an uploaded file with seeking and from an external link; an over-limit upload shows the limit before anything is sent.
+3. The script reader renders Markdown safely (an injected script and `javascript:` link do not run); the editor previews and saves a new version.
+4. A video plays from an uploaded file with seeking and from an external link; an over-limit upload shows the limit before anything is sent; attachments list and download cleanly.
 5. The share dialog shows the current audience and rights; a change takes effect at once.
-6. The entry page shows the versions and the origin of the entry.
+6. The entry page shows the versions and the origin of the entry, destructive actions (unpublish, delete asset) require confirmation, and every screen passes the shell's accessibility checks.
 
 ---
 
 ## T63 — Administration screens
 
-**From:** H-T37.
+**From:** H-T37. Decisions D10, D11, D13; amendment A3.
 **Owns:** `frontend/src/features/admin/`, `frontend/e2e/admin/`
 **Depends:** T43 T46 T48 T49 T50 T56
 
-Scope: users, roles and assignments, connections, integration health, node definitions, VPN sessions, audit viewer.
+Scope: cohesive enterprise Administration Suite inside the T49 shell (amendment A3) covering all seven administrative domains: Users (invite, edit, enable/disable with last-platform-admin guard, user sessions & revocation), Roles & Permission Catalog Editor (grouped read-only catalog, custom role builder disabling unheld permissions with explanation, scoped assignments, effective-permission breakdown), Connections (schema-driven settings form, write-only `secret://` credential references, test-connection probe status/latency/reason, secret rotation, dependent-usage list on refused delete), Integration Health Board (live status, last check, latency, reason code, probe history, "check now", maintenance mode), Node Definitions (package upload, screening report, two-person approval disabling self-approval with reason, deprecation including platform-template retirement), VPN Sessions (tenant-wide live session list and single-session revocation), and Audit Log Viewer & Export.
 
 Acceptance:
 1. Browser tests invite a user, assign a role, sign in as that user and see only the permitted menu.
 2. The role editor does not let an actor select a permission they lack and says why; removing the last platform administrator is blocked with the reason.
-3. The connection form never displays a stored secret; test connection shows status and reason; delete lists what still uses the connection.
+3. The connection form never displays a stored secret; test connection shows status and reason; secret rotation works; delete lists what still uses the connection.
 4. The health board shows status, last check and reason per integration and updates live; "check now" and maintenance mode work.
 5. The audit viewer filters and exports, and entries the user may not read are absent.
-6. A definition package can be uploaded and its screening result read; a second user approves the version; for the author the approve action is disabled with the reason shown.
+6. A definition package can be uploaded and its screening result read; a second user approves the version; for the author the approve action is disabled with the reason shown; deprecation (including platform starter template retirement by a platform admin) works.
 7. A VPN session can be revoked from the list and disappears from it.
 8. Every destructive action is confirmed, and every screen passes the accessibility checks.
 
@@ -1936,16 +1959,18 @@ Acceptance:
 
 ## T64 — Dashboard screen
 
-**From:** H-T38.
+**From:** H-T38; amendment A3.
 **Owns:** `frontend/src/features/dashboard/`, `frontend/e2e/dashboard/`
 **Depends:** T49 T59
 
+Scope: live Operations Dashboard inside the T49 shell (amendment A3) backed by `T59` summary and stream endpoints: KPI summary cards with one-click navigation to filtered lists (scenarios by status & recently changed; instances by state — running, launching, failed, expiring within 24 h, by owner; live VPN connections; active users; integration-health roll-up), per-tenant capacity and quota gauges, permission-scoped recent audit activity feed, reconciliation orphan alert banner, and platform-administrator tenant filter.
+
 Acceptance:
-1. On a seeded fixture the tiles show the figures the dashboard API returns, and each tile links to the matching filtered list.
+1. On a seeded fixture the tiles, integration-health roll-up, capacity/quota gauges, recent activity and orphan summary match the figures the dashboard API returns, and each tile links to the matching filtered list.
 2. Launching and tearing down an instance updates the tiles without a reload.
 3. VPN connections and active users open lists with the fields T59 specifies.
 4. A tenant user sees only their tenant; the tenant filter appears only for a platform administrator.
-5. The page stays usable with no data and at 10,000 instances; lists are paginated.
+5. The page stays usable with no data and at 10,000 instances; lists are paginated, and the dashboard passes the shell's accessibility checks.
 
 ---
 
@@ -1967,9 +1992,9 @@ Acceptance:
 
 ## T66 — Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix
 
-**From:** H-T18 adjustment. The existing evaluation e2e suites and runbooks stay.
+**From:** H-T18 adjustment; amendment A3. The existing evaluation e2e suites and runbooks stay.
 **Owns:** `src/cyberrange/cli.py`, `tests/cli/`, `tests/e2e/targets/`, `frontend/e2e/milestones/`, `docs/acceptance.md`, `docs/runbooks/`
-**Depends:** T51 T55 T57 T59 T60 T61 T62 T63 T64
+**Depends:** T51 T55 T57 T59 T60 T61 T62 T63 T64 T67
 
 Acceptance:
 1. One end-to-end test per row passes on the simulated provider and engine: (a) author, validate, approve, launch, suspend, resume, extend and tear down a scenario, with a fault injected during provisioning; (b) register and approve a node definition, use it in a scenario, launch on the simulated engine and destroy; (c) publish a scenario to the knowledge center, share it, use it as another user and launch; (d) create a user, a role, an assignment and a connection, then see a launch refused while the integration is down; (e) the dashboard figures after (a)–(d) match the services.
@@ -1977,7 +2002,28 @@ Acceptance:
 3. `docs/acceptance.md` has a row for each of TR-1 to TR-11 naming the tests that prove it and what still needs real infrastructure; a test fails if it names a missing test or omits a target.
 4. CLI commands for scenarios, node definitions, instances, connections and health, each with success and failure exit-code tests.
 5. Runbooks for daily health check, stuck instance, orphan clean-up, credential rotation, and backup and restore; their command snippets run in dry-run mode in a test.
-6. A browser test walks the M2 and M4 demonstrations from sign-in to sign-out.
-
+6. A browser test walks the M2 and M4 demonstrations from sign-in to sign-out across the unified application shell.
 
 **Carried from T57 review:** (1) the compiler emits `access.grant.*` steps carrying the instance's `vpn_gateway` connection reference (T56 carry B, second half; M3 needs it); (2) the workflow populates `WorkloadContext.connections` from the instance's scenario, replacing `IacRealiser.default_connection`; (3) add NIC-to-port-group attachment to the plan attribute allow-list so uplink and route rules are checked at plan time, not only on read-back. Treat `src/cyberrange/compiler/`, `src/cyberrange/workflow/`, `src/cyberrange/iac/` and the matching `tests/` paths as within Owns for these, with a test each.
+
+---
+
+## T67 — Evaluation & POC Operations Screens
+
+**From:** Amendment A3. **Plan:** §6, §7, §9, §10.3–§10.5, §11. Decision D6 (pure front-end UI/UX over the already-merged evaluation and POC API routes; frozen backend packages are not modified).
+**Owns:** `frontend/src/features/operations/`, `frontend/e2e/operations/`
+**Depends:** T49
+
+Scope: dedicated Evaluation & POC Operations workspace registering into the T49 shell via feature auto-discovery so literally every platform capability is operable through a cohesive enterprise UI/UX:
+- **Test-Case Catalog & Explainable Stimulus Resolver:** searchable/filterable test-case list (`control_class`, `safety_class`, scenario family, tags), test-case detail & stimulus-requirement inspector, and interactive plan-resolution preview (`POST /testcases/{id}/resolve`) against an active range/instance showing pinned stimulus adapters, profiles and explanations — or `needs_authoring` / policy rejection reasons verbatim with no override path (invariants 2, 9).
+- **Evaluation Runs & Emergency Controls:** runs table and run detail console (`RunState`, safety class, pinned `RunManifest` hash, missing approver roles), create run from a resolved `plan_id`, manifest-hash-bound multi-role approval (disabled with reason for ineligible or self-approving actors), run start & live phase timeline (`health_check` → `baseline` → `stimulus` → `recovery` → `cooldown`), synchronous **Emergency Stop** (`run.emergency_stop`) and range quarantine / quarantine-lift actions behind confirmation dialogs.
+- **Evidence & Scorecard Inspector:** re-verified evidence package view (`GET /runs/{id}/evidence`), prominent `EvidenceValidity` badge (`valid`, `invalid`, `partial`, `failed` — invariant 5: tampered or incomplete packages never display as pass), scorecard metrics and criteria table, verified evidence ZIP export download, and retryable recovery action when the evidence store returns `503` with `Retry-After`.
+- **POC Charters, Sessions & Bake-offs:** POC charter list, detail and creation form, POC session lifecycle and stage-gate progression (`GateStage` attestations for business baseline, observations, enforcement, bypass tests), charter-scoped vendor access grants, multi-candidate **Bake-off** side-by-side scorecard comparison matrix, and structured closeout checklist.
+
+Acceptance:
+1. Browser tests browse and filter the test-case catalog, preview stimulus resolution against an active range, display explainable adapter bindings on success, and surface `needs_authoring` or policy rejections clearly with no silent fallback or override.
+2. Browser tests create a run from a resolved `plan_id`, inspect its manifest content hash and required approver roles, approve as an authorised second user, start the run, observe phase timeline updates, and trigger **Emergency Stop** after confirmation with immediate transition to `stopped`.
+3. The evidence and scorecard view displays hash-verification status, renders `valid` scorecards and verified ZIP exports, and surfaces `invalid`/`partial` or `409 evidence_integrity_failed` states without ever showing a false pass (invariant 5).
+4. Browser tests create a POC charter, open a POC session, submit stage-gate attestations, view a multi-candidate bake-off comparison built from verified runs, and complete closeout; attempting a generic `/runs` creation on a charter-bound range displays clear guidance (`poc_session_required`) linking to the POC session flow.
+5. Navigation entries, routes and action controls respect RBAC permissions and tenant scope (invariant 16); unauthorized users neither see restricted controls nor open restricted routes by URL, and no secret value is ever displayed (invariants 8, 13).
+6. Every destructive or high-impact action (emergency stop, range quarantine, vendor access revocation, charter closeout) passes through the confirmation dialog, and every operations screen passes automated `@axe-core/playwright` accessibility checks and keyboard navigation.

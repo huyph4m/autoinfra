@@ -10,6 +10,8 @@ process starts.
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -105,11 +107,19 @@ def haystack(env: IacEnv, *receipts: Any) -> str:
 
 def alive(pid: int) -> bool:
     """Running (a zombie that nobody reaped yet counts as dead)."""
+    if Path("/proc").is_dir():
+        try:
+            status = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return False
+        return status.rsplit(")", 1)[1].split()[0] != "Z"
     try:
-        status = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
         return False
-    return status.rsplit(")", 1)[1].split()[0] != "Z"
+    except PermissionError:
+        return True
+    return True
 
 
 def workdirs(env: IacEnv) -> list[Path]:
@@ -144,7 +154,7 @@ def test_opentofu_apply_and_destroy_in_an_isolated_process(
     # ... and nowhere else: not argv, and nothing of the platform's environment came along
     assert all(MARKER not in " ".join(c["argv"]) for c in recorded)
     assert "PLATFORM_SECRET_TOKEN" not in apply_call["env"]
-    assert set(apply_call["env"]) <= {
+    allowed_env = {
         "PATH",
         "HOME",
         "TMPDIR",
@@ -167,6 +177,11 @@ def test_opentofu_apply_and_destroy_in_an_isolated_process(
         "TF_VAR_cr_username",
         "TF_VAR_cr_credential",
     }
+    if sys.platform == "darwin":
+        # macOS CoreFoundation injects __CF_USER_TEXT_ENCODING into child Python
+        # processes at C startup even when Popen passes a scrubbed environment.
+        allowed_env.add("__CF_USER_TEXT_ENCODING")
+    assert set(apply_call["env"]) <= allowed_env
     assert apply_call["env"]["VSPHERE_ALLOW_UNVERIFIED_SSL"] == "false"
     assert apply_call["cwd"].startswith(str(tmp_path / "work"))
     # the state is secret material kept in the store - it holds the marker - yet no output has it

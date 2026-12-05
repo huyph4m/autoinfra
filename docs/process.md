@@ -1,39 +1,53 @@
 # Delivery process
 
-Three roles. Agent definitions live in `.claude/agents/`.
+Three roles operating on the Antigravity swarm message board and isolated Git worktrees.
+Canonical role descriptions and 5-step rules live in `.claude/agents/worker.md` and
+`.claude/agents/reviewer.md`, mirrored with Antigravity subagent frontmatter in
+`.agents/agents/worker.md` and `.agents/agents/reviewer.md`. Project memory lives in
+`CLAUDE.md` and `GEMINI.md` (auto-discovered by Antigravity).
 
 | Role | Model | Does | Does not |
 |---|---|---|---|
-| Worker | Sonnet 5.5 (`claude-sonnet-5-5`) | Implements one task on its task branch, with tests, and commits | Touch paths outside the task's "Owns" list; merge; edit the backlog |
-| Reviewer | Sonnet 5.5 (`claude-sonnet-5-5`) | Independently verifies the task branch against its spec and `CLAUDE.md`; writes a verdict | Edit code; approve with failing gates |
-| Orchestrator | Fable 5.2 | Creates worktrees, dispatches workers and reviewers, does the final review, merges, updates the backlog | Skip the reviewer; merge a `CHANGES_REQUESTED` branch |
+| Coordinator (Orchestrator) | Gemini 4 Neon High (`gemini-4-neon-high`) | Spawns swarm worktrees, dispatches workers and reviewers, performs final review, merges `--no-ff` into `agy/cyber-range-mvp`, updates the backlog | Skip the reviewer; merge a `CHANGES_REQUESTED` branch |
+| Worker | Gemini 4 Carbon High (`gemini-4-carbon-high`) | Inherits `.claude/agents/worker.md` (`.agents/agents/worker.md`); implements one task on its task branch inside its `workspace:"share"` worktree, with tests, and commits | Touch paths outside the task's "Owns" list; merge; edit the backlog; push to remote |
+| Reviewer | Gemini 4 Carbon High (`gemini-4-carbon-high`) | Inherits `.claude/agents/reviewer.md` (`.agents/agents/reviewer.md`); independently verifies the author's worktree and task branch against its spec and `CLAUDE.md` / `GEMINI.md`; writes a verdict | Edit source or test code; approve with failing gates |
+
+Active integration branch: **`agy/cyber-range-mvp`** (branched from `claude/cyber-range-mvp` at `d06cac5`).
 
 ## Flow for one task
 
-1. **Dispatch.** Orchestrator checks every dependency is `merged`, then creates
-   `git worktree add .worktrees/T<NN> -b task/T<NN>-<slug> claude/cyber-range-mvp`
-   and marks the task `in_progress`.
-2. **Work.** Worker reads `CLAUDE.md`, this file, its task section in
-   `docs/tasks/BACKLOG.md`, the cited plan sections, and the merged code it depends on.
-   It implements the task inside its worktree, runs the three gates, and commits on the
-   task branch. It reports: what was built, public API summary, how each acceptance
-   criterion is tested, and anything it deliberately left out.
-3. **Review.** Reviewer works in the same worktree, read-only apart from writing
-   `docs/reviews/T<NN>.md` (which it commits). It must:
-   - run `pytest`, `ruff check .`, `ruff format --check .` itself;
+1. **Dispatch.** Coordinator checks every dependency is `merged`, spawns an author worker via
+   Antigravity `swarm{action:"add", workspace:"share"}` (giving the worker an isolated Git
+   worktree), has it branch `task/T<NN>-<slug>` from `agy/cyber-range-mvp`, and marks the
+   task `in_progress`.
+2. **Work.** Worker reads `CLAUDE.md` (`GEMINI.md`), this file, its task section in
+   `docs/tasks/BACKLOG.md`, the cited plan and amendment sections, and the merged code it
+   depends on. It implements the task inside its own worktree, runs the Python gates (and the
+   four front-end gates whenever `frontend/` changes), and commits on `task/T<NN>-<slug>`.
+   When complete, it posts `@reviewer [ready] ...` on the swarm board with its worktree path,
+   branch name, what was built, public API summary, criterion-to-test map, and anything
+   deliberately left out.
+3. **Review.** Independent reviewer inspects the author's reported worktree read-only apart
+   from writing `docs/reviews/T<NN>.md` (which it commits on the task branch). It must:
+   - run `pytest`, `ruff check .`, `ruff format --check .` (and front-end `lint`,
+     `typecheck`, `test`, `vite build` when `frontend/` changed) itself;
    - check each acceptance criterion against a real test, and try to break the code
-     (edge cases, the safety invariants in `CLAUDE.md`) with throwaway scripts;
-   - check `git diff --stat claude/cyber-range-mvp...HEAD` stays inside "Owns";
+     (edge cases, the 16 safety invariants in `CLAUDE.md` / `GEMINI.md`) with throwaway
+     scripts kept out of the repo;
+   - check `git diff --stat agy/cyber-range-mvp...HEAD` stays inside "Owns";
    - end the verdict file with exactly `VERDICT: APPROVED` or
      `VERDICT: CHANGES_REQUESTED`, with numbered, actionable findings marked
      `[blocking]` or `[nit]`.
-4. **Rework.** On `CHANGES_REQUESTED` the same worker fixes the blocking findings and the
-   same reviewer re-reviews. After three rounds without approval the orchestrator
-   decides: narrow the task, fix it directly, or mark it `blocked`.
-5. **Merge.** On `APPROVED` the orchestrator reads the diff and the verdict, re-runs the
-   gates on the branch rebased onto the integration branch, and merges with
-   `git merge --no-ff`. It then re-runs the gates on the integration branch, marks the
-   task `merged` in the backlog, removes the worktree, and pushes.
+4. **Rework.** On `CHANGES_REQUESTED` the reviewer tags `@<worker>` on the swarm board; the
+   same worker fixes the blocking findings in its worktree and tags `@reviewer` for
+   re-review (without waking `@coordinator`). After three rounds without approval the
+   coordinator decides: narrow the task, fix it directly, or mark it `blocked`.
+5. **Merge.** On `APPROVED` the reviewer tags `@coordinator`; the coordinator reads the diff
+   and verdict, re-runs the gates on the branch rebased onto `agy/cyber-range-mvp`, and
+   merges into `agy/cyber-range-mvp` with `git merge --no-ff`. It then re-runs the gates on
+   `agy/cyber-range-mvp`, marks the task `merged` in `docs/tasks/BACKLOG.md`, kills the
+   finished worker (`swarm{action:"kill"}`, removing its shared worktree), and pushes only
+   when requested by the project owner.
 
 ## Statuses
 
@@ -41,11 +55,10 @@ Three roles. Agent definitions live in `.claude/agents/`.
 
 ## Parallelism
 
-Tasks in the same wave have disjoint "Owns" paths and may run concurrently, but at most
-**two tasks are in flight at a time** (project owner's limit, to pace model usage); a
-task counts as in flight from dispatch until it is merged or blocked. A task never
-starts before all of its dependencies are merged, so workers always build on real code
-rather than guessed interfaces.
+Tasks in the same wave have disjoint "Owns" paths and may run concurrently in isolated
+`workspace:"share"` worktrees, paced to stay within model quota limits; a task counts as in
+flight from dispatch until it is merged or blocked. A task never starts before all of its
+dependencies are merged, so workers always build on real code rather than guessed interfaces.
 
 ## Commits
 
@@ -55,22 +68,22 @@ Small, descriptive, imperative subject prefixed with the task ID, e.g.
 ## Continuous integration (revision 2)
 
 `.github/workflows/ci.yml` runs `ruff check`, `ruff format --check`, `python -m pytest`, and
-the front-end lint, type check, unit tests and build on every push and pull request. From
-revision 2 on, a merge needs a green CI run on the task branch as well as the
-orchestrator's own gate run. If the gates cannot run, no task starts.
+the front-end lint, type check, unit tests and build on every push and pull request. Every
+merge requires passing Python and front-end gates on both the task branch and the
+`agy/cyber-range-mvp` integration branch. If the gates cannot run, no task starts.
 
 ## Shared surfaces (revision 2)
 
 - **API routes.** After T45, every feature task owns `src/cyberrange/api/routers/<package>.py`
   and `tests/api/<package>/`; routers are discovered, never registered by editing a shared
-  file. The orchestrator regenerates `docs/openapi.json` at each merge that adds routes.
+  file. The coordinator regenerates `docs/openapi.json` at each merge that adds routes.
 - **Screens.** After T49, every screen task owns `frontend/src/features/<area>/` and
   `frontend/e2e/<area>/` and adds routes and menu entries through the shell's feature
   registration without editing a shared file.
 - **Kernel.** `src/cyberrange/domain/` changes only through a task written for that purpose
   (T38, T39, later kernel tasks), dispatched when no other task is in flight — never as a
   side effect of a feature task.
-- **Dependencies.** Tasks never add dependencies (Python or npm). The orchestrator adds an
+- **Dependencies.** Tasks never add dependencies (Python or npm). The coordinator adds an
   approved dependency in its own commit before the task that needs it, recording name,
   version, licence and reason.
 
@@ -88,4 +101,3 @@ not create.
 ## Report line after each merge
 
 `T<NN> | worker started <date> | sent to review <date> | review rounds <n> | verdict | merged <date> | merge commit <sha> | criteria met <n>/<total>`
-

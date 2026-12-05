@@ -1,7 +1,8 @@
 # autoinfra — Cyber Range Platform
 
-Project memory for every agent session in this repository. Keep it short and true;
-update it in the same change that makes it stale.
+Project memory for every agent session in this repository (paired with `GEMINI.md` for
+Antigravity auto-discovery). Keep both short and true; update them in the same change that
+makes them stale.
 
 ## What this is
 
@@ -13,11 +14,15 @@ provision an isolated range, pick a test case, get an explainable stimulus plan
 hash-verified evidence package and scorecard; then everything is torn down cleanly.
 
 **Current target: backlog revision 2** (target requirements TR-1 to TR-11 of 3 December
-2026, specified in `docs/tasks/BACKLOG.md` under "Revision 2"): provision and deprovision
-from scenarios, an n8n-style designer, scenario and instance management, nodes defined as
-IaC, a knowledge center, users / connections / roles / integration-health administration,
-and a dashboard. The MVP (T01–T36) is merged; its evaluation track (runs, evidence,
-stimulus, POC) is frozen — maintenance only.
+2026 plus full-platform web UI/UX per amendment A3, specified in `docs/tasks/BACKLOG.md`
+under "Revision 2"): provision and deprovision from scenarios, a unified Vue 3 + Vue Flow +
+TypeScript + Vite enterprise web application SPA covering every platform capability (shell &
+RBAC navigation, live operations dashboard, scenarios & templates gallery, n8n-style visual
+designer with in-canvas launch & executions, scenario instances & VPN access, knowledge
+center, administration suite, and evaluation & POC operations UI in T67), nodes defined as
+IaC, and full administration. The MVP (T01–T36) is merged; its evaluation backend packages
+(`runs`, `evidence`, `stimulus`, `testcases`, `poc`) are frozen — maintenance only — while
+T67 surfaces their merged API routes in the web UI.
 
 Infrastructure is provisioned on **VMware vCenter with distributed switches** (amendment A1);
 a mock provider with the same adapter contract is the default for tests and development.
@@ -47,29 +52,41 @@ The plan's §10 "scenarios" are called "plan use cases".
 
 ```
 src/cyberrange/
-  domain/      shared models, enums, state machines, errors, hashing, clock, audit protocol
-  audit/       append-only hash-chained audit trail
-  policy/      roles, RBAC+ABAC, safety classes, approval gates, egress rules
-  topology/    validation, immutable revision store, graph diff
-  catalog/     component catalog + topology templates
-  inventory/   sites, capacity, IPAM, VLAN/VRF pools, reservations, quotas
-  adapters/    adapter contract, capability manifest, registry, mock provider, conformance
-  providers/   real infrastructure providers: esxi/ (vCenter + distributed switches via pyVmomi; in-repo fake)
-  compiler/    topology revision -> site placement -> allocation -> execution plan
-  workflow/    durable workflow engine, range lifecycle (provision/reset/teardown/reconcile)
-  stimulus/    TRex, Ostinato, Atomic Red Team, Caldera adapters (simulated drivers)
-  testcases/   test-case catalog, stimulus requirements, binding rules, resolver
-  runs/        run controller, signed run manifest, phase timeline, emergency stop
-  evidence/    artifact store, evidence package, scorecard and validity qualification
-  access/      user VPN (WireGuard/OpenVPN) + site-to-site access adapters
-  poc/         POC charter, control-class blueprints, bake-off comparison
-  api/         FastAPI application
-  web/         serves the built designer (static/ is build output, git-ignored)
-  cli.py       operator CLI
-frontend/      n8n-style topology designer: Vue 3 + Vue Flow + TypeScript + Vite (amendment A2)
+  domain/          shared models, enums, state machines, errors, hashing, clock, audit protocol
+  audit/           append-only hash-chained audit trail
+  identity/        users, local scrypt auth, sessions, invitations, activity tracking
+  policy/          roles, permission catalog, RBAC+ABAC, safety classes, approval gates, egress
+  rbac/            custom roles, scoped role assignments, effective-permission explanations
+  topology/        validation, definition-pinned checks, immutable revision store, graph diff
+  catalog/         node-definition registry, starter definitions, component catalog + templates
+  scenarios/       scenario service (drafts, revisions, layout, import/export, approval)
+  inventory/       sites, capacity, IPAM, VLAN/VRF pools, reservations, quotas
+  connections/     saved external-system connections, SecretStore chain, probes, rotation
+  integrations/    scheduled integration health probes, damping, maintenance mode, pre-flight
+  adapters/        adapter contract, capability manifest, registry, mock provider, conformance
+  iac/             IaC runner (simulated engine + opt-in OpenTofu, Ansible, Compose workers)
+  providers/       real infrastructure providers: esxi/ (vCenter + distributed switches via pyVmomi; in-repo fake)
+  compiler/        topology revision -> site placement -> allocation -> execution plan
+  workflow/        durable workflow engine, range lifecycle (provision/suspend/resume/reset/redeploy/teardown)
+  instances/       scenario instance lifecycle, per-node timeline, executions, access details
+  knowledge/       knowledge center library, sharing audiences, safe Markdown scripts, video/assets
+  dashboard/       live operational summary read models and event-invalidated streams
+  stimulus/        TRex, Ostinato, Atomic Red Team, Caldera adapters (simulated drivers)
+  testcases/       test-case catalog, stimulus requirements, binding rules, resolver
+  runs/            run controller, signed run manifest, phase timeline, emergency stop
+  evidence/        artifact store, evidence package, scorecard and validity qualification
+  access/          user VPN (WireGuard/OpenVPN) + site-to-site access grants and sessions
+  access_gateway/  live WireGuard gateway adapter + simulated gateway
+  poc/             POC charter, control-class blueprints, bake-off comparison
+  api/             FastAPI application (routes/ + auto-discovered routers/)
+  web/             serves the built web application SPA at / and /designer (static/ is git-ignored)
+  cli.py           operator CLI
+frontend/          unified web application SPA: Vue 3 + Vue Flow + Vue Router + TypeScript + Vite (amendments A2, A3)
+                   shell/, features/{dashboard,scenarios,designer,instances,knowledge,admin,operations}/, e2e/
 tests/<package>/   mirrors src layout;  tests/e2e/ for cross-package scenarios
-docs/plan/     plan + amendments.md         docs/tasks/BACKLOG.md   task specs + status
-docs/process.md  delivery workflow          docs/reviews/           reviewer verdicts
+.claude/agents/    canonical worker & reviewer role specs (mirrored in .agents/agents/ for Antigravity)
+docs/plan/         plan + amendments.md         docs/tasks/BACKLOG.md   task specs + status
+docs/process.md    delivery workflow            docs/reviews/           reviewer verdicts
 ```
 
 Packages appear as their tasks merge; check `docs/tasks/BACKLOG.md` for status.
@@ -88,6 +105,15 @@ All Python gates — and the front-end gates whenever `frontend/` changes — mu
 task is done. Use `python -m pytest`, not bare
 `pytest`: some environments put an isolated pytest without the project dependencies first
 on PATH.
+
+### Local workspace toolchain notes
+
+On the local macOS development host (untracked environment outside VCS):
+- **Python / pytest:** `/Users/berniepham/Code/techdatalab/autoinfra/autoinfraenv/bin/python`
+  Always run `PYTHONPATH=src /Users/berniepham/Code/techdatalab/autoinfra/autoinfraenv/bin/python -m pytest`.
+  Inside a shared worktree, verify `PYTHONPATH=src .../python -c "import cyberrange; print(cyberrange.__file__)"` resolves inside your worktree's `src/`.
+- **Ruff:** `/Users/berniepham/Code/techdatalab/autoinfra/autoinfraenv/bin/ruff`
+- **Node / npm:** `/opt/homebrew/bin` (`export PATH="/opt/homebrew/bin:$PATH"`)
 
 ## Engineering conventions
 
@@ -157,13 +183,16 @@ on PATH.
 
 ## Delivery process
 
-Work is delivered as tasks from `docs/tasks/BACKLOG.md`, each by a worker agent on its own
-branch/worktree, reviewed by an independent reviewer agent, then reviewed and merged by
-the orchestrator. Read `docs/process.md` before starting or reviewing a task. Workers
-touch only the paths their task owns; shared files (`pyproject.toml`, `CLAUDE.md`,
-`docs/tasks/BACKLOG.md`, `.github/`, `frontend/package*.json`) are changed only by the
-orchestrator; `domain/` changes only through a dedicated kernel task run alone. CI
+Work is delivered as tasks from `docs/tasks/BACKLOG.md` through the Antigravity swarm
+workflow (`docs/process.md`): **Coordinator (Orchestrator)** on `gemini-4-neon-high`
+dispatches **Worker** agents (`gemini-4-carbon-high`, `workspace:"share"`) on isolated
+worktrees/branches, verified by an independent **Reviewer** agent (`gemini-4-carbon-high`)
+inheriting `.claude/agents/` (mirrored in `.agents/agents/`), then reviewed and merged
+`--no-ff` by the coordinator. Read `docs/process.md` before starting or reviewing a task.
+Workers touch only the paths their task owns; shared files (`pyproject.toml`, `CLAUDE.md`,
+`GEMINI.md`, `docs/tasks/BACKLOG.md`, `.github/`, `frontend/package*.json`) are changed only
+by the orchestrator; `domain/` changes only through a dedicated kernel task run alone. CI
 (`.github/workflows/ci.yml`) runs the Python and front-end gates on every push; a merge
-needs a green run as well as the orchestrator's own gate run.
+needs passing gates on the task branch and after merging onto the integration branch.
 
-Integration branch: `claude/cyber-range-mvp`. Task branches: `task/T<NN>-<slug>`.
+Integration branch: `agy/cyber-range-mvp` (branched from `claude/cyber-range-mvp` at `d06cac5`). Task branches: `task/T<NN>-<slug>`.
