@@ -1,0 +1,192 @@
+import {
+  type AuthStore,
+  type BadgeTone,
+  isSecretRefString,
+  looksLikeSecretMaterial,
+} from '../../shell'
+import type { InstanceView } from './types'
+
+export const DEFAULT_EXPIRY_WARNING_MINUTES = 60
+
+export interface ExpiryCountdownState {
+  status: 'none' | 'archived' | 'normal' | 'warning' | 'expired'
+  remainingMs: number | null
+  label: string
+  warningBadge: boolean
+  tone: BadgeTone
+}
+
+/**
+ * Compute deterministic expiry countdown state and threshold warning flag (T60 Criterion 6).
+ */
+export function computeExpiryCountdown(
+  expiresAtIso: string | null | undefined,
+  instanceState: string,
+  nowMs: number,
+  warningThresholdMinutes = DEFAULT_EXPIRY_WARNING_MINUTES,
+): ExpiryCountdownState {
+  if (instanceState === 'archived') {
+    return {
+      status: 'archived',
+      remainingMs: null,
+      label: 'Archived',
+      warningBadge: false,
+      tone: 'neutral',
+    }
+  }
+  if (!expiresAtIso) {
+    return {
+      status: 'none',
+      remainingMs: null,
+      label: '—',
+      warningBadge: false,
+      tone: 'neutral',
+    }
+  }
+  const expiryMs = Date.parse(expiresAtIso)
+  if (!Number.isFinite(expiryMs)) {
+    return {
+      status: 'none',
+      remainingMs: null,
+      label: '—',
+      warningBadge: false,
+      tone: 'neutral',
+    }
+  }
+  const diffMs = expiryMs - nowMs
+  if (diffMs <= 0) {
+    return {
+      status: 'expired',
+      remainingMs: 0,
+      label: 'Expired',
+      warningBadge: true,
+      tone: 'danger',
+    }
+  }
+
+  const formatted = formatRemainingDuration(diffMs)
+  const thresholdMs = Math.max(1, warningThresholdMinutes) * 60_000
+  const isWarning = diffMs <= thresholdMs || instanceState === 'expiring'
+
+  return {
+    status: isWarning ? 'warning' : 'normal',
+    remainingMs: diffMs,
+    label: formatted,
+    warningBadge: isWarning,
+    tone: isWarning ? 'warning' : 'neutral',
+  }
+}
+
+export function formatRemainingDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const days = Math.floor(totalSeconds / 86400)
+  const hours = Math.floor((totalSeconds % 86400) / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+
+  if (days > 0) {
+    return `${days}d ${hours}h ${minutes}m`
+  }
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds}s`
+  }
+  return `${seconds}s`
+}
+
+export function formatDurationSeconds(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—'
+  if (seconds < 1) return `${Math.round(seconds * 1000)}ms`
+  if (seconds < 60) return `${seconds.toFixed(2)}s`
+  const mins = Math.floor(seconds / 60)
+  const rem = Math.round(seconds % 60)
+  return `${mins}m ${rem}s`
+}
+
+export function formatInstanceTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return iso
+  return new Date(ms).toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+}
+
+/**
+ * Sanitize credential references for UI display (Invariants 8 & 13):
+ * ONLY opaque `secret://` references may be rendered; raw secret material is redacted.
+ */
+export function sanitizeCredentialRef(raw: string): string {
+  if (isSecretRefString(raw)) return raw
+  if (looksLikeSecretMaterial(raw)) return '[REDACTED SECRET MATERIAL]'
+  return '[REDACTED NON-REFERENCE CREDENTIAL]'
+}
+
+/**
+ * Sanitize rendered VPN client config before display or download (Invariants 8 & 13).
+ * Refuses to render or download if raw private key material ever appeared.
+ */
+export function assertSafeVpnConfig(clientConfig: string): string {
+  if (looksLikeSecretMaterial(clientConfig)) {
+    throw new Error('Refused to display or download VPN configuration containing raw key material.')
+  }
+  return clientConfig
+}
+
+export function canPerformOrConditional(auth: AuthStore, permission: string): boolean {
+  return auth.hasPermission(permission) || auth.state.conditionalPermissions.includes(permission)
+}
+
+export function canExtendInstance(auth: AuthStore, instance: InstanceView): boolean {
+  if (instance.state === 'archived' || instance.state === 'teardown') return false
+  return auth.hasPermission('reservation.extend')
+}
+
+export function canOperateRangeState(auth: AuthStore, instance: InstanceView): boolean {
+  if (instance.state === 'archived' || instance.state === 'launching') return false
+  return canPerformOrConditional(auth, 'range.reset')
+}
+
+export function canTeardownInstance(auth: AuthStore, instance: InstanceView): boolean {
+  if (instance.state === 'archived') return false
+  return auth.hasPermission('range.teardown')
+}
+
+export function canForceCleanupInstance(auth: AuthStore, instance: InstanceView): boolean {
+  if (instance.state === 'archived') return false
+  return auth.hasPermission('range.teardown') && auth.hasPermission('reservation.approve')
+}
+
+export function canRequestVpnGrant(auth: AuthStore, instance: InstanceView): boolean {
+  if (instance.state !== 'active') return false
+  return canPerformOrConditional(auth, 'access.request')
+}
+
+export function canDownloadVpnConfig(auth: AuthStore, grantIdentity: string): boolean {
+  if (auth.state.user?.id !== grantIdentity) return false
+  return canPerformOrConditional(auth, 'range.connect')
+}
+
+export function canRevokeVpnGrant(auth: AuthStore): boolean {
+  return auth.hasPermission('access.revoke')
+}
+
+export function canManageInstanceSharing(auth: AuthStore, instance: InstanceView): boolean {
+  if (instance.state === 'archived') return false
+  return auth.isPlatformAdmin.value || auth.state.user?.id === instance.owner
+}
+
+export function preferredVpnRequesterRole(
+  auth: AuthStore,
+): 'trainer' | 'evaluator' | 'trainee' | undefined {
+  const roles = auth.activeRoles.value
+  const eligible = (['trainer', 'evaluator', 'trainee'] as const).filter((r) => roles.includes(r))
+  return eligible[0]
+}
