@@ -16,6 +16,9 @@ Supports two explicit modes:
       ``globex`` only — cross-tenant isolation tests)
     * ``evaluator`` / ``Another-Strong-Pass-7`` (``evaluator`` + ``security_approver`` in
       ``acme`` — two-person definition approvals, evaluation runs, and POC charters)
+    * ``approver`` / ``Another-Strong-Pass-7`` (``network_approver`` + ``test_owner`` +
+      ``template_owner`` in ``acme`` — multi-role run and POC charter approvals)
+    * ``vendor`` / ``Another-Strong-Pass-7`` (``vendor_operator`` in ``acme`` — POC vendor JIT)
 - ``--mode test-headers``: ``TestHeaderIdentityProvider`` on ``127.0.0.1:8765`` so the existing T17
   ``e2e/designer.spec.ts`` suite continues passing unchanged until T54 migrates it.
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -36,7 +40,13 @@ from fastapi import FastAPI
 from cyberrange.api import create_app
 from cyberrange.api.settings import BootstrapAdminSettings, Settings
 from cyberrange.api.testing import TestHeaderIdentityProvider
-from cyberrange.domain import PlatformRole, Principal, PrincipalKind
+from cyberrange.domain import (
+    DomainValidationError,
+    PlatformRole,
+    Principal,
+    PrincipalKind,
+    SystemClock,
+)
 from cyberrange.identity import IdentityConfig, ScryptParams
 from cyberrange.rbac import AssignmentScope, RbacRoleSource, RbacService
 
@@ -44,6 +54,16 @@ ADMIN_LOGIN = "admin"
 ADMIN_PASS = "Correct-Horse-9-Battery"
 USER_PASS = "Another-Strong-Pass-7"
 BOOTSTRAP_REF = "secret://bootstrap/e2e-platform-admin"
+
+
+class _FastWallClock(SystemClock):
+    """Real wall-clock time for browser sessions, with capped sleep for inline E2E runs."""
+
+    def sleep(self, seconds: float) -> None:
+        if seconds < 0:
+            raise DomainValidationError("cannot sleep a negative duration", code="negative_sleep")
+        time.sleep(min(seconds, 0.002))
+
 
 QUOTA = {
     "vcpu": 500,
@@ -73,6 +93,7 @@ def build_session_e2e_app() -> FastAPI:
     )
     app = create_app(
         settings,
+        clock=_FastWallClock(),
         environ={
             "CR_SECRET_BOOTSTRAP_E2E_PLATFORM_ADMIN_PASSWORD": ADMIN_PASS,
             "CR_SECRET_TENANTS_ACME_VCENTER_PASSWORD": "e2e-fake-vcenter-v1-marker",
@@ -240,6 +261,36 @@ def build_session_e2e_app() -> FastAPI:
     services.identity.accept_invitation(evaluator_tok.token, USER_PASS)
     rbac.bootstrap_assign(user=evaluator_user, role="evaluator", tenant="acme")
     rbac.bootstrap_assign(user=evaluator_user, role="security_approver", tenant="acme")
+
+    # 7. Seed `approver` (network_approver + test_owner + template_owner in `acme`)
+    approver_user, approver_tok = services.identity.invite(
+        actor=admin_user.id,
+        scope=None,
+        login="approver",
+        display_name="Aria Approver",
+        email="approver@acme.invalid",
+        tenants=("acme",),
+        platform_admin=False,
+    )
+    assert approver_tok.token is not None
+    services.identity.accept_invitation(approver_tok.token, USER_PASS)
+    rbac.bootstrap_assign(user=approver_user, role="network_approver", tenant="acme")
+    rbac.bootstrap_assign(user=approver_user, role="test_owner", tenant="acme")
+    rbac.bootstrap_assign(user=approver_user, role="template_owner", tenant="acme")
+
+    # 8. Seed `vendor` (vendor_operator in `acme`) for POC vendor JIT access
+    vendor_user, vendor_tok = services.identity.invite(
+        actor=admin_user.id,
+        scope=None,
+        login="vendor",
+        display_name="Victor Vendor",
+        email="vendor@acme.invalid",
+        tenants=("acme",),
+        platform_admin=False,
+    )
+    assert vendor_tok.token is not None
+    services.identity.accept_invitation(vendor_tok.token, USER_PASS)
+    rbac.bootstrap_assign(user=vendor_user, role="vendor_operator", tenant="acme")
     return app
 
 
