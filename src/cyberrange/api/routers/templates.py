@@ -97,7 +97,7 @@ def list_templates(
     g.require(Action.CATALOG_VIEW, resource_type="template")
     entries = [
         e
-        for e in g.s.templates.gallery(include_deprecated=include_deprecated)
+        for e in g.s.templates.entries(include_deprecated=include_deprecated)
         if category in (None, e["category"])
     ]
     page = paginate(entries, query, _LIST)

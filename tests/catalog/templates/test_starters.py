@@ -602,7 +602,8 @@ def test_deprecating_a_platform_template_hides_it_and_refuses_instantiation(
     assert cat.is_deprecated("single-vm-sandbox")
 
     assert "single-vm-sandbox" not in {e["id"] for e in cat.gallery()}
-    assert "single-vm-sandbox" in {e["id"] for e in cat.gallery(include_deprecated=True)}
+    assert "single-vm-sandbox" not in {e["id"] for e in cat.entries()}
+    assert "single-vm-sandbox" in {e["id"] for e in cat.entries(include_deprecated=True)}
 
     with pytest.raises(TemplateDeprecatedError) as err:
         cat.instantiate("single-vm-sandbox", tenant=TENANT)

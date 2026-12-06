@@ -532,7 +532,8 @@ class TemplateCatalog:
     def deprecate(
         self, template_id: str, *, actor: str, at: datetime, reason: str = ""
     ) -> dict[str, Any]:
-        """Retire a platform template so no new scenario can be instantiated from it."""
+        """Retire a platform template in memory for the catalog's lifetime so no new scenario
+        can be instantiated from it."""
         self.template(template_id)
         if looks_like_secret_value(reason):
             raise DomainValidationError(
@@ -550,12 +551,17 @@ class TemplateCatalog:
         }
         return self.entry(template_id)
 
-    def gallery(self, *, include_deprecated: bool = False) -> tuple[dict[str, Any], ...]:
-        """Gallery entries for the designer templates page, sorted by ID."""
+    def entries(self, *, include_deprecated: bool = False) -> tuple[dict[str, Any], ...]:
+        """Template entries including deprecation status fields for ``/api/v1/templates``."""
         ordered = sorted(self._templates.values(), key=lambda t: t.id)
         return tuple(
             self.entry(t.id) for t in ordered if include_deprecated or t.id not in self._deprecated
         )
+
+    def gallery(self) -> tuple[dict[str, Any], ...]:
+        """Gallery entries for the legacy ``/catalog/templates`` contract, sorted by ID."""
+        ordered = sorted(self._templates.values(), key=lambda t: t.id)
+        return tuple(t.gallery_entry() for t in ordered if t.id not in self._deprecated)
 
     # ---------------------------------------------------------- instantiation
 
