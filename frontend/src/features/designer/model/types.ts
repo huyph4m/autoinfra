@@ -342,13 +342,211 @@ export interface DiffView {
 
 export interface InstanceSummary {
   id: string
+  tenant?: string
+  project?: string | null
+  owner?: string
+  title?: string
   scenario_id?: string | null
   revision_id?: string | null
-  reservation_id?: string
-  range_id?: string
   state: string
-  updated_at?: string
+  window_start?: string | null
+  window_end?: string | null
+  expires_at?: string | null
+  extensions?: number
+  connection?: string | null
+  reservation_id?: string
+  range_id?: string | null
+  nodes?: string[]
+  shared_with?: string[]
+  warnings?: string[]
+  approval_rules?: string[]
+  variables?: Record<string, unknown>
+  created_by?: string
   created_at?: string
+  updated_at?: string
+  archived_at?: string | null
+}
+
+export interface InstanceView {
+  id: string
+  tenant: string
+  project: string | null
+  owner: string
+  title: string
+  scenario_id: string
+  revision_id: string
+  state: string
+  window_start: string | null
+  window_end: string | null
+  expires_at: string | null
+  extensions: number
+  connection: string | null
+  reservation_id: string
+  range_id: string | null
+  nodes: string[]
+  shared_with: string[]
+  warnings: string[]
+  approval_rules: string[]
+  variables: Record<string, unknown>
+  created_by: string
+  created_at: string
+  updated_at: string
+  archived_at: string | null
+}
+
+export type NodeStepState = 'pending' | 'running' | 'succeeded' | 'failed'
+
+export interface NodeStatusView {
+  node: string
+  state: NodeStepState | string
+  steps: number
+  succeeded: number
+  failed: number
+}
+
+export interface StepView {
+  step_id: string
+  stage: string
+  operation: string
+  target: string | null
+  status: string
+  attempts: number
+  started_at: string | null
+  updated_at: string | null
+  error_code: string | null
+}
+
+export interface WorkflowRefView {
+  id: string
+  kind: string
+  status: string
+}
+
+export interface InstanceStatusView {
+  instance_id: string
+  state: string
+  window_start: string | null
+  window_end: string | null
+  nodes: NodeStatusView[]
+  timeline: StepView[]
+  workflow: WorkflowRefView | null
+  operation_in_progress: string | null
+}
+
+export interface InstanceEventView {
+  seq: number
+  at: string
+  kind: 'launch' | 'state' | 'node' | 'step' | 'operation' | 'expiry' | 'sharing' | 'access' | string
+  name: string
+  data: Record<string, unknown>
+}
+
+export interface InstanceEventListView {
+  items: InstanceEventView[]
+  count: number
+  last_seq: number
+}
+
+export interface ExecutionView {
+  id: string
+  kind: string
+  status: string
+  outcome: 'running' | 'succeeded' | 'failed' | string
+  actor: string
+  started_at: string
+  finished_at: string | null
+  duration_seconds: number | null
+  steps: number
+  error_code: string | null
+  parameters: Record<string, string>
+}
+
+export interface OperatorActionView {
+  step_id: string
+  operation: string
+  code: string
+  detail: string
+  resource_ids?: string[]
+}
+
+export interface JobView {
+  id: string
+  kind: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | string
+  subject_type: string
+  subject_id: string
+  requested_by: string
+  created_at: string
+  updated_at: string
+  result?: Record<string, unknown> | null
+  error?: Problem | null
+}
+
+export interface LaunchInstancePayload {
+  scenario_id: string
+  revision_id?: string | null
+  window: { start: string; end: string }
+  variables?: Record<string, unknown>
+  connection?: string | null
+  project?: string | null
+  title?: string | null
+}
+
+export interface LaunchView {
+  instance: InstanceView
+  job: JobView
+  replayed: boolean
+}
+
+export interface OperationView {
+  instance: InstanceView
+  job: JobView
+}
+
+export interface ConnectionProbeView {
+  status: string
+  reason: string
+  latency_ms: number
+  observed_at: string
+}
+
+export interface ConnectionView {
+  id: string
+  name: string
+  connection_type: string
+  scope?: string | null
+  tenant?: string | null
+  status?: string | null
+  last_probe?: ConnectionProbeView | null
+  can_manage?: boolean
+}
+
+export interface IntegrationMaintenanceView {
+  enabled: boolean
+  reason: string | null
+  since: string | null
+  by?: string | null
+}
+
+export interface IntegrationView {
+  id: string
+  kind: string
+  name: string
+  connection_type: string | null
+  scope: string | null
+  status: string
+  availability: string
+  reason: string
+  observed_status: string
+  observed_reason: string
+  latency_ms: number
+  last_checked_at: string | null
+  next_check_at: string | null
+  status_since: string | null
+  consecutive_failures: number
+  detail: Record<string, string | number | boolean>
+  maintenance: IntegrationMaintenanceView
+  can_manage: boolean
 }
 
 export interface RangeSummary {
@@ -366,11 +564,11 @@ export interface ReservationSummary {
 }
 
 export interface Problem {
-  type: string
-  title: string
-  status: number
+  type?: string
+  title?: string
+  status?: number
   code: string
-  detail: string
+  detail?: string
   details?: Record<string, unknown>
 }
 

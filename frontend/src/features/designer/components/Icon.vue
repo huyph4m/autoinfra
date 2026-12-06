@@ -40,6 +40,12 @@ const PATHS: Record<string, string> = {
   user: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 20c0-4 4-6 8-6s8 2 8 6',
   gear: 'M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1',
   keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10',
+  rocket: 'M14 4c3.5 0 6 2.5 6 6-2 4-5.5 7-10 8l-4-4c1-4.5 4-8 8-10zM9 15l-4 5 5-4M14.5 9.5h.01',
+  pause: 'M8 5h3v14H8zM13 5h3v14h-3z',
+  refresh: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
+  clock: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  stop: 'M6 6h12v12H6z',
 }
 
 const d = computed(() => PATHS[props.name] ?? PATHS.vm)

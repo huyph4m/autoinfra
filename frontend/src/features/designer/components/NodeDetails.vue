@@ -17,6 +17,7 @@ import Icon from './Icon.vue'
 
 const d = useDesigner()
 const node = computed<TopoNode | undefined>(() => d.topoNodes.find((n) => n.id === d.detailsId))
+const overlay = computed(() => (node.value ? (d.nodeOverlays[node.value.id] ?? null) : null))
 const resolved = computed(() => (node.value ? d.resolveNodeInfo(node.value) : null))
 const legacyEntry = computed(() =>
   node.value?.component ? d.legacyComponentsById.get(node.value.component) : undefined,
@@ -196,6 +197,47 @@ const subtitleText = computed(() => {
       </button>
     </header>
     <div class="scroll">
+      <!-- Live Instance Runtime Execution Overlay (T61 Criterion 1 & 4 — strictly display-only) -->
+      <section v-if="overlay" data-testid="node-runtime-section">
+        <h3>Instance runtime</h3>
+        <div
+          class="def-pin-card"
+          :class="{ 'is-bad': overlay.state === 'failed' }"
+        >
+          <div class="def-pin-header">
+            <span>
+              <strong>Step state</strong>
+              <small class="muted" style="margin-left: 6px">
+                ({{ overlay.succeeded }}/{{ overlay.steps }} succeeded<template v-if="overlay.failed > 0">, {{ overlay.failed }} failed</template>)
+              </small>
+            </span>
+            <StatusBadge :status="overlay.state" data-testid="details-node-step-state" />
+          </div>
+          <div
+            v-if="overlay.state === 'failed'"
+            class="field-diag-box"
+            role="alert"
+            data-testid="details-node-error"
+          >
+            <code>{{ overlay.errorCode ?? 'step_failed' }}</code> —
+            {{ overlay.errorMessage ?? 'Node execution step failed.' }}
+          </div>
+          <div v-if="overlay.state === 'failed'" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px">
+            <small class="muted">{{ overlay.redeployReason }}</small>
+            <button
+              type="button"
+              class="btn small danger"
+              :disabled="!overlay.canRedeploy"
+              :title="overlay.redeployReason"
+              data-testid="details-redeploy-node"
+              @click="d.promptLifecycleConfirm('redeploy', node.id)"
+            >
+              Redeploy node
+            </button>
+          </div>
+        </div>
+      </section>
+
       <!-- Node Definition Pin & Status (Criterion 1 & 5) -->
       <section v-if="resolved?.pinned && resolved.pin" data-testid="node-definition-pin">
         <h3>Node definition</h3>
