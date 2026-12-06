@@ -1414,7 +1414,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | merged |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | merged |
-| T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | in_progress |
+| T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | merged |
 | T62 | Knowledge center screens | H-T36 | M4 | T49 T55 | TR-6 | merged |
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | in_progress |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | merged |
