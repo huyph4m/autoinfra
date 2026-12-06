@@ -209,3 +209,101 @@ def test_no_route_echoes_a_planted_variable_name(sapp: SessionApp, alice: Person
         assert response.status_code == 422, response.text
         assert response.json()["code"] == "variable_unknown"
         assert MARKER not in response.text and "password-" not in response.text
+
+
+# ------------------------------------------------------- T51 carry / T63 deprecation
+
+
+def test_platform_template_deprecation_is_restricted_to_platform_admin_and_audited(
+    sapp: SessionApp, root: Person, alice: Person, viewer: Person, carol: Person
+) -> None:
+    for non_admin in (alice, viewer, carol):
+        denied = sapp.post(
+            "/templates/single-vm-sandbox/deprecate",
+            non_admin,
+            {"reason": "should not work"},
+        )
+        assert denied.status_code == 403, denied.text
+        assert denied.json()["code"] == "policy_denied"
+
+    # Secret-like reason is rejected without echoing
+    bad_reason = sapp.post(
+        "/templates/single-vm-sandbox/deprecate",
+        root,
+        {"reason": f"password={MARKER}"},
+    )
+    assert bad_reason.status_code == 422, bad_reason.text
+    assert bad_reason.json()["code"] == "secret_value_forbidden"
+    assert MARKER not in bad_reason.text
+
+    # Unknown template returns 404
+    missing = sapp.post("/templates/nope/deprecate", root, {"reason": "gone"})
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "template_not_found"
+
+    # Platform admin retires the starter template
+    retired = sapp.post(
+        "/templates/single-vm-sandbox/deprecate",
+        root,
+        {"reason": "Superseded by segmented-network"},
+    )
+    assert retired.status_code == 200, retired.text
+    body = retired.json()
+    assert body["id"] == "single-vm-sandbox"
+    assert body["status"] == "deprecated"
+    assert body["deprecated_by"] == root.id
+    assert body["deprecation_reason"] == "Superseded by segmented-network"
+
+    # Hidden from default gallery, visible with include_deprecated=true and direct GET
+    active_ids = {i["id"] for i in sapp.get("/templates", alice).json()["items"]}
+    assert "single-vm-sandbox" not in active_ids
+    all_items = sapp.get("/templates", alice, params={"include_deprecated": "true"}).json()["items"]
+    assert any(i["id"] == "single-vm-sandbox" and i["status"] == "deprecated" for i in all_items)
+    assert sapp.get("/templates/single-vm-sandbox", alice).json()["status"] == "deprecated"
+
+    # Preview, create-from-template, and second deprecate all fail closed with 409
+    assert sapp.post("/templates/single-vm-sandbox/preview", alice, {}).status_code == 409
+    assert make(sapp, alice, "single-vm-sandbox").status_code == 409
+    again = sapp.post("/templates/single-vm-sandbox/deprecate", root, {"reason": "twice"})
+    assert again.status_code == 409
+    assert again.json()["code"] == "template_deprecated"
+
+    # Audit trail records both the denied attempts and the platform-admin deprecation
+    events = [
+        item["event"]
+        for item in sapp.get("/audit", root, params={"action": "template.deprecate"}).json()[
+            "items"
+        ]
+    ]
+    assert any(e["outcome"] == "denied" and e["actor"] == alice.id for e in events)
+    assert any(
+        e["outcome"] == "success"
+        and e["actor"] == root.id
+        and e["subject_id"] == "single-vm-sandbox"
+        for e in events
+    )
+
+
+def test_platform_starter_definition_deprecation_over_http(
+    sapp: SessionApp, root: Person, alice: Person
+) -> None:
+    defs = sapp.get("/definitions", alice).json()["items"]
+    switch = next(d for d in defs if d["definition_id"] == "switch" and d["scope"] == "platform")
+
+    denied = sapp.post(f"/definitions/{switch['id']}/deprecate", alice, {"reason": "nope"})
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["code"] == "definition_permission_denied"
+
+    retired = sapp.post(
+        f"/definitions/{switch['id']}/deprecate",
+        root,
+        {"reason": "Retired starter switch 1.0.0"},
+    )
+    assert retired.status_code == 200, retired.text
+    assert retired.json()["status"] == "deprecated"
+    assert retired.json()["deprecation_reason"] == "Retired starter switch 1.0.0"
+
+    preview = sapp.post("/templates/single-vm-sandbox/preview", alice, {})
+    assert preview.status_code == 200, preview.text
+    codes = {d["code"] for d in preview.json()["validation"]["diagnostics"]}
+    assert "definition_deprecated" in codes

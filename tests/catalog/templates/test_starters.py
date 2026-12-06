@@ -16,15 +16,19 @@ from cyberrange.catalog import (
     DefinitionRegistry,
     TemplateCatalog,
     TemplateCategory,
+    TemplateDeprecatedError,
     TemplateError,
     TemplateNotFoundError,
     VariableError,
     install_starters,
 )
 from cyberrange.domain import (
+    DomainValidationError,
     FixedClock,
     NodeRole,
     NodeType,
+    PlatformRole,
+    Principal,
     RecordingAuditSink,
     SequentialIdFactory,
 )
@@ -554,11 +558,10 @@ def test_a_deprecated_starter_definition_fails_validation_and_nothing_is_substit
     from cyberrange.domain import DefinitionStatus
 
     registry = _registry()
-    # Platform definitions are read-only through callers; deprecate through the internal
-    # transition, as an operator tool would.
-    record = registry._store.find(None, "switch", "1.0.0")
-    assert record is not None
-    registry._advance(record, DefinitionStatus.DEPRECATED, "ops", None)
+    admin = Principal(id="ops", tenant=TENANT, roles=(PlatformRole.PLATFORM_ADMIN.value,))
+    switch = next(r for r in registry.list(admin) if r.definition_id == "switch")
+    retired = registry.deprecate(admin, switch.id, reason="retired in test")
+    assert retired.status is DefinitionStatus.DEPRECATED
     catalog = TemplateCatalog.load_default(components, starters=True, definitions=registry.lookup)
     _, report = catalog.instantiate_validated("single-vm-sandbox", {}, tenant=TENANT)
     bad = [d for d in report.errors if d.code == "definition_deprecated"]
@@ -567,3 +570,47 @@ def test_a_deprecated_starter_definition_fails_validation_and_nothing_is_substit
     # the other starters still validate; the deprecated one is never swapped for another
     _, other = catalog.instantiate_validated("web-app-waf-proxy", {}, tenant=TENANT)
     assert not other.errors
+
+
+def test_deprecating_a_platform_template_hides_it_and_refuses_instantiation(
+    components: ComponentCatalog, registry: DefinitionRegistry
+) -> None:
+    clock = FixedClock()
+    cat = TemplateCatalog.load_default(components, starters=True, definitions=registry.lookup)
+    assert not cat.is_deprecated("single-vm-sandbox")
+    assert cat.entry("single-vm-sandbox")["status"] == "approved"
+
+    with pytest.raises(DomainValidationError) as secret_err:
+        cat.deprecate(
+            "single-vm-sandbox",
+            actor="admin-1",
+            at=clock.now(),
+            reason="password=marker-secret-991",
+        )
+    assert secret_err.value.code == "secret_value_forbidden"
+    assert not cat.is_deprecated("single-vm-sandbox")
+
+    retired = cat.deprecate(
+        "single-vm-sandbox",
+        actor="admin-1",
+        at=clock.now(),
+        reason="Replaced by segmented-network",
+    )
+    assert retired["status"] == "deprecated"
+    assert retired["deprecated_by"] == "admin-1"
+    assert retired["deprecation_reason"] == "Replaced by segmented-network"
+    assert cat.is_deprecated("single-vm-sandbox")
+
+    assert "single-vm-sandbox" not in {e["id"] for e in cat.gallery()}
+    assert "single-vm-sandbox" not in {e["id"] for e in cat.entries()}
+    assert "single-vm-sandbox" in {e["id"] for e in cat.entries(include_deprecated=True)}
+
+    with pytest.raises(TemplateDeprecatedError) as err:
+        cat.instantiate("single-vm-sandbox", tenant=TENANT)
+    assert err.value.code == "template_deprecated"
+
+    with pytest.raises(TemplateDeprecatedError):
+        cat.instantiate_validated("single-vm-sandbox", {}, tenant=TENANT)
+
+    with pytest.raises(TemplateDeprecatedError):
+        cat.deprecate("single-vm-sandbox", actor="admin-1", at=clock.now(), reason="again")

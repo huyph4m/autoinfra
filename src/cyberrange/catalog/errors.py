@@ -30,6 +30,12 @@ class TemplateNotFoundError(NotFoundError):
     default_code = "template_not_found"
 
 
+class TemplateDeprecatedError(ConflictError):
+    """A retired platform template cannot be instantiated or deprecated twice."""
+
+    default_code = "template_deprecated"
+
+
 class TemplateError(CyberRangeError):
     """A template cannot be instantiated (bad variable, broken body)."""
 

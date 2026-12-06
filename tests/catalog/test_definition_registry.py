@@ -49,6 +49,7 @@ from .definition_support import (
     OTHER_TENANT,
     OTHER_TENANT_APPROVER,
     OTHER_TENANT_AUTHOR,
+    PLATFORM_ADMIN,
     READER,
     SIM_FILE,
     TENANT,
@@ -545,15 +546,62 @@ def test_visibility_and_tenant_scope_on_every_read_path(env) -> None:
     assert "acme-shared" in seen(READER) and "acme-private" not in seen(READER)
     with pytest.raises(DefinitionNotFoundError):
         registry.get(colleague, private.id)
-    # another tenant cannot mutate either, and a platform record is not mutable by callers
+    # another tenant cannot mutate either, and a platform record cannot be deprecated by non-admins
     with pytest.raises(DefinitionNotFoundError):
         registry.approve(OTHER_TENANT_APPROVER, mine.id)
     switch = next(r for r in registry.list(AUTHOR) if r.definition_id == "switch")
     with pytest.raises(DefinitionNotFoundError):
+        registry.submit(AUTHOR, switch.id)
+    with pytest.raises(DefinitionPermissionError):
         registry.deprecate(AUTHOR, switch.id)
     # only PRIVATE, SHARED and TENANT are available to registered definitions
     with pytest.raises(PackageRejectedError):
         registry.register(AUTHOR, manifest(id="acme-plat"), files(), visibility=Visibility.PLATFORM)
+
+
+def test_platform_definition_deprecation_requires_platform_admin_and_is_audited(env) -> None:
+    registry, audit, _ = env
+    install_starters(registry)
+    switch = next(r for r in registry.list(AUTHOR) if r.definition_id == "switch")
+    pin = switch.manifest.pin()
+
+    for denied_caller in (AUTHOR, APPROVER, READER):
+        with pytest.raises(DefinitionPermissionError) as err:
+            registry.deprecate(denied_caller, switch.id, reason="unauthorized")
+        assert err.value.code == "definition_permission_denied"
+        denied_ev = audit.find(action="definition.deprecate")[-1]
+        assert denied_ev.outcome is AuditOutcome.DENIED
+        assert denied_ev.details["reason"] == "platform_admin_required"
+        assert denied_ev.details["scope"] == "platform"
+
+    assert registry.get(AUTHOR, switch.id).status is DefinitionStatus.APPROVED
+
+    from cyberrange.domain import DomainValidationError
+
+    with pytest.raises(DomainValidationError) as secret_err:
+        registry.deprecate(PLATFORM_ADMIN, switch.id, reason=f"password={MARKER}")
+    assert secret_err.value.code == "secret_value_forbidden"
+    assert MARKER not in str(secret_err.value)
+    assert registry.get(AUTHOR, switch.id).status is DefinitionStatus.APPROVED
+
+    retired = registry.deprecate(PLATFORM_ADMIN, switch.id, reason="Superseded by switch 2.0")
+    assert retired.status is DefinitionStatus.DEPRECATED
+    assert retired.tenant is None
+    assert retired.deprecated_by == PLATFORM_ADMIN.id
+    assert retired.deprecation_reason == "Superseded by switch 2.0"
+    ok_ev = audit.find(action="definition.deprecate")[-1]
+    assert ok_ev.outcome is AuditOutcome.SUCCESS
+    assert ok_ev.actor == PLATFORM_ADMIN.id
+    assert ok_ev.details["scope"] == "platform"
+    assert ok_ev.details["reason"] == "Superseded by switch 2.0"
+
+    assert registry.resolve(pin).status is DefinitionResolutionStatus.DEPRECATED
+    assert "switch" not in {
+        e["definition_id"] for g in registry.palette(AUTHOR).values() for e in g
+    }
+
+    with pytest.raises(DefinitionStateError):
+        registry.deprecate(PLATFORM_ADMIN, switch.id, reason="twice")
 
 
 def test_a_private_draft_is_unknown_to_a_colleagues_lookup(env) -> None:
