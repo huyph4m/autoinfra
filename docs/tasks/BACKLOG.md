@@ -1420,7 +1420,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | merged |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
 | T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | pending |
-| T67 | Evaluation & POC operations screens | A3 | M4 | T49 | eval / POC (§6–§7, §9, §10.3–§10.5) | in_progress |
+| T67 | Evaluation & POC operations screens | A3 | M4 | T49 | eval / POC (§6–§7, §9, §10.3–§10.5) | merged |
 
 T37 (API status-code polish) is folded into T45 as its criterion 9.
 
