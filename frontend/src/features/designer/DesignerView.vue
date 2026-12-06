@@ -5,8 +5,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { authStore } from '../../shell/auth/store'
 import Canvas from './components/Canvas.vue'
 import ConnectDialog from './components/ConnectDialog.vue'
+import ExecutionsDrawer from './components/ExecutionsDrawer.vue'
 import IdentityDialog from './components/IdentityDialog.vue'
 import ImportExportDialog from './components/ImportExportDialog.vue'
+import InstanceExecutionBar from './components/InstanceExecutionBar.vue'
+import LaunchDialog from './components/LaunchDialog.vue'
 import LinkDetails from './components/LinkDetails.vue'
 import NodeCreator from './components/NodeCreator.vue'
 import NodeDetails from './components/NodeDetails.vue'
@@ -34,7 +37,7 @@ function isCanvasPaneFocus(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null
   if (!el || el === document.body || el === document.documentElement) return true
   if (['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return false
-  if (el.closest('.node-card, .side-panel, .topbar, .problems, .modal-backdrop, .cr-modal-backdrop, .cr-rail, .cr-topbar')) {
+  if (el.closest('.node-card, .side-panel, .topbar, .instance-exec-bar, .problems, .modal-backdrop, .cr-modal-backdrop, .cr-drawer-backdrop, .cr-rail, .cr-topbar')) {
     return false
   }
   return Boolean(el.closest('[data-testid="canvas"]')) || el.id === 'main-workspace'
@@ -57,14 +60,16 @@ function onKey(e: KeyboardEvent) {
   }
 
   if (e.key === 'Escape') {
-    if (d.dialog) d.closeDialog()
+    if (d.pendingConfirm) d.cancelLifecycleConfirm()
+    else if (d.executionsOpen) void d.toggleExecutions(false)
+    else if (d.dialog) d.closeDialog()
     else if (d.panel) d.closePanel()
     else if (d.problemsOpen) d.problemsOpen = false
     return
   }
 
   if (isTypingControl(e.target)) return
-  if (d.dialog) return
+  if (d.dialog || d.pendingConfirm || d.executionsOpen) return
 
   // Preserve A2 `Tab` shortcut when focus is on the empty canvas pane, while keeping normal
   // WCAG Tab focus navigation across all interactive buttons, nodes, ports, and drawers!
@@ -189,6 +194,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   setDesignerRouteSync(null)
+  d.stopInstanceStream()
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('beforeunload', onBeforeUnload)
   clearInterval(timer)
@@ -220,6 +226,7 @@ watch(
 <template>
   <div class="app designer-root" data-testid="designer-root">
     <TopBar />
+    <InstanceExecutionBar />
 
     <!-- Optimistic Concurrency Version Conflict Banner (T47 / T54 Criterion 2) -->
     <div
@@ -268,6 +275,8 @@ watch(
     </div>
 
     <ConnectDialog />
+    <LaunchDialog />
+    <ExecutionsDrawer />
     <TemplatesGallery v-if="d.dialog === 'templates'" />
     <RevisionsDialog v-if="d.dialog === 'revisions'" />
     <ImportExportDialog v-if="d.dialog === 'import'" />

@@ -236,9 +236,10 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/audit", resource=False),
     Route("GET", "/catalog/components", resource=False),
     Route("GET", "/catalog/components/{component}", resource=False),
-    # scenario templates (T51)
+    # scenario templates (T51, T63)
     Route("GET", "/templates", resource=False),
     Route("GET", "/templates/inline-dut", resource=False),
+    Route("POST", "/templates/inline-dut/deprecate", lambda w: {}, resource=False),
     Route("POST", "/templates/inline-dut/preview", lambda w: {}, resource=False),
     Route("POST", "/templates/inline-dut/scenarios", lambda w: {}, resource=False),
     Route("GET", "/catalog/templates", resource=False),

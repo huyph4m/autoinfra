@@ -33,6 +33,7 @@ import functools
 import importlib.resources as resources
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Self
 
@@ -48,6 +49,7 @@ from cyberrange.catalog.components import (
 )
 from cyberrange.catalog.errors import (
     CatalogLoadError,
+    TemplateDeprecatedError,
     TemplateError,
     TemplateNotFoundError,
     VariableError,
@@ -66,6 +68,7 @@ from cyberrange.domain import (
     SafetyClass,
     Text,
     Topology,
+    looks_like_secret_value,
 )
 from cyberrange.topology import DefinitionSource, ValidationReport, validate_topology
 from cyberrange.topology.definitions import lookup_for
@@ -435,6 +438,7 @@ class TemplateCatalog:
         self.definitions = definitions
         """Where :meth:`instantiate_validated` resolves node definition pins (per tenant)."""
         self._templates = {t.id: t for t in sorted(templates, key=lambda t: t.id)}
+        self._deprecated: dict[str, dict[str, Any]] = {}
         for template in self._templates.values():
             try:
                 self.instantiate(template.id, tenant="catalog-check")
@@ -500,10 +504,64 @@ class TemplateCatalog:
                 f"no template {template_id!r}", details={"template": template_id}
             ) from None
 
-    def gallery(self) -> tuple[dict[str, Any], ...]:
-        """Gallery entries for the designer templates page, sorted by ID."""
+    def entry(self, template_id: str) -> dict[str, Any]:
+        """Gallery representation of one template, including deprecation metadata."""
+        template = self.template(template_id)
+        base = template.gallery_entry()
+        dep = self._deprecated.get(template_id)
+        if dep is not None:
+            return {
+                **base,
+                "status": "deprecated",
+                "deprecated_by": dep["deprecated_by"],
+                "deprecated_at": dep["deprecated_at"],
+                "deprecation_reason": dep["deprecation_reason"],
+            }
+        return {
+            **base,
+            "status": "approved",
+            "deprecated_by": None,
+            "deprecated_at": None,
+            "deprecation_reason": "",
+        }
+
+    def is_deprecated(self, template_id: str) -> bool:
+        self.template(template_id)
+        return template_id in self._deprecated
+
+    def deprecate(
+        self, template_id: str, *, actor: str, at: datetime, reason: str = ""
+    ) -> dict[str, Any]:
+        """Retire a platform template in memory for the catalog's lifetime so no new scenario
+        can be instantiated from it."""
+        self.template(template_id)
+        if looks_like_secret_value(reason):
+            raise DomainValidationError(
+                "the reason looks like a credential", code="secret_value_forbidden"
+            )
+        if template_id in self._deprecated:
+            raise TemplateDeprecatedError(
+                f"template {template_id!r} is already deprecated",
+                details={"template": template_id},
+            )
+        self._deprecated[template_id] = {
+            "deprecated_by": actor,
+            "deprecated_at": at.isoformat(),
+            "deprecation_reason": reason[:500],
+        }
+        return self.entry(template_id)
+
+    def entries(self, *, include_deprecated: bool = False) -> tuple[dict[str, Any], ...]:
+        """Template entries including deprecation status fields for ``/api/v1/templates``."""
         ordered = sorted(self._templates.values(), key=lambda t: t.id)
-        return tuple(t.gallery_entry() for t in ordered)
+        return tuple(
+            self.entry(t.id) for t in ordered if include_deprecated or t.id not in self._deprecated
+        )
+
+    def gallery(self) -> tuple[dict[str, Any], ...]:
+        """Gallery entries for the legacy ``/catalog/templates`` contract, sorted by ID."""
+        ordered = sorted(self._templates.values(), key=lambda t: t.id)
+        return tuple(t.gallery_entry() for t in ordered if t.id not in self._deprecated)
 
     # ---------------------------------------------------------- instantiation
 
@@ -522,6 +580,11 @@ class TemplateCatalog:
         topology.
         """
         template = self.template(template_id)
+        if template_id in self._deprecated:
+            raise TemplateDeprecatedError(
+                f"template {template_id!r} is deprecated and cannot be instantiated",
+                details={"template": template_id},
+            )
         values = template.resolve_variables(variables)
         scope: dict[str, Any] = dict(values)
         for dname in sorted(template.derived):

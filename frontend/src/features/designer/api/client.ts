@@ -8,16 +8,27 @@ import {
   type ListResponse,
   type QueryParams,
   apiClient,
+  authStore,
   createIdempotencyKey,
 } from '../../../shell'
 import type {
+  ConnectionView,
   DefinitionPaletteResponse,
   DefinitionRecordView,
   DiagnosticsView,
   DiffView,
+  ExecutionView,
+  InstanceEventListView,
+  InstanceStatusView,
   InstanceSummary,
+  InstanceView,
+  IntegrationView,
+  JobView,
+  LaunchInstancePayload,
+  LaunchView,
   LayoutDoc,
   LegacyComponentEntry,
+  OperationView,
   RangeSummary,
   ReservationSummary,
   RevisionView,
@@ -70,7 +81,11 @@ export function currentIdentity(): Identity | null {
 }
 
 function testHeaders(): Record<string, string> | undefined {
-  // Refresh from storage in case Playwright `addInitScript` populated `localStorage` after module eval.
+  // Never attach test headers on an authenticated cookie session; only forward on the legacy
+  // non-production header harness (`--mode test-headers`).
+  if (authStore.isAuthenticated.value || !authStore.state.nonProductionHeaderMode) {
+    return undefined
+  }
   const active = identity ?? loadIdentity()
   if (!active) return undefined
   identity = active
@@ -89,12 +104,15 @@ async function request<T>(
   body?: unknown,
   query?: QueryParams,
   idempotentPrefix?: string,
+  explicitIdempotencyKey?: string,
 ): Promise<T> {
   const extraHeaders = testHeaders()
+  const idemKey =
+    explicitIdempotencyKey ?? (idempotentPrefix ? createIdempotencyKey(idempotentPrefix) : undefined)
   return apiClient.request<T>(method, path, body, {
     query,
     headers: extraHeaders,
-    idempotencyKey: idempotentPrefix ? createIdempotencyKey(idempotentPrefix) : undefined,
+    idempotencyKey: idemKey,
     skipAuthRedirect: Boolean(extraHeaders),
   })
 }
@@ -222,14 +240,131 @@ export const api = {
   revision: (revisionId: string) =>
     request<RevisionView>('GET', `/revisions/${revisionId}`),
 
-  // Live range/instance state display (read-only on canvas)
-  instances: async (scenarioId?: string) =>
+  // T46 / T50 Connections & Pre-flight Integration Health
+  connections: async () =>
+    (await request<ListResponse<ConnectionView>>('GET', '/connections', undefined, { limit: 100 }))
+      .items,
+  integrations: async () =>
+    (
+      await request<ListResponse<IntegrationView>>('GET', '/integrations', undefined, {
+        limit: 100,
+      })
+    ).items,
+
+  // T53 / T61 In-Canvas Instance Launch, Status, Stream/Events, Executions & Lifecycle Operations
+  instances: async (scenarioId?: string, state?: string) =>
     (
       await request<ListResponse<InstanceSummary>>('GET', '/instances', undefined, {
         scenario_id: scenarioId,
+        state,
         limit: 50,
       })
     ).items,
+  scenarioInstances: async (scenarioId: string, state = 'all') =>
+    (
+      await request<ListResponse<InstanceView>>('GET', '/instances', undefined, {
+        scenario_id: scenarioId,
+        state,
+        limit: 50,
+      })
+    ).items,
+  launchInstance: (payload: LaunchInstancePayload, idempotencyKey?: string) =>
+    request<LaunchView>(
+      'POST',
+      '/instances',
+      payload,
+      undefined,
+      'dsg-launch',
+      idempotencyKey,
+    ),
+  instance: (instanceId: string) =>
+    request<InstanceView>('GET', `/instances/${instanceId}`),
+  instanceStatus: (instanceId: string) =>
+    request<InstanceStatusView>('GET', `/instances/${instanceId}/status`),
+  instanceEvents: (instanceId: string, after = 0, limit = 500) =>
+    request<InstanceEventListView>('GET', `/instances/${instanceId}/events`, undefined, {
+      after,
+      limit,
+    }),
+  instanceExecutions: async (instanceId: string) =>
+    (
+      await request<ListResponse<ExecutionView>>(
+        'GET',
+        `/instances/${instanceId}/executions`,
+        undefined,
+        { limit: 100 },
+      )
+    ).items,
+  suspendInstance: (instanceId: string, idempotencyKey?: string) =>
+    request<OperationView>(
+      'POST',
+      `/instances/${instanceId}/suspend`,
+      undefined,
+      undefined,
+      'dsg-suspend',
+      idempotencyKey,
+    ),
+  resumeInstance: (instanceId: string, idempotencyKey?: string) =>
+    request<OperationView>(
+      'POST',
+      `/instances/${instanceId}/resume`,
+      undefined,
+      undefined,
+      'dsg-resume',
+      idempotencyKey,
+    ),
+  resetInstance: (instanceId: string, idempotencyKey?: string) =>
+    request<OperationView>(
+      'POST',
+      `/instances/${instanceId}/reset`,
+      undefined,
+      undefined,
+      'dsg-reset',
+      idempotencyKey,
+    ),
+  redeployInstanceNode: (instanceId: string, node: string, idempotencyKey?: string) =>
+    request<OperationView>(
+      'POST',
+      `/instances/${instanceId}/nodes/${encodeURIComponent(node)}/redeploy`,
+      undefined,
+      undefined,
+      'dsg-redeploy',
+      idempotencyKey,
+    ),
+  extendInstance: (instanceId: string, newEndIso: string, idempotencyKey?: string) =>
+    request<InstanceView>(
+      'POST',
+      `/instances/${instanceId}/extend`,
+      { new_end: newEndIso },
+      undefined,
+      'dsg-extend',
+      idempotencyKey,
+    ),
+  teardownInstance: (instanceId: string, reason = 'closeout', idempotencyKey?: string) =>
+    request<OperationView>(
+      'POST',
+      `/instances/${instanceId}/teardown`,
+      { reason },
+      undefined,
+      'dsg-teardown',
+      idempotencyKey,
+    ),
+  forceCleanupInstance: (
+    instanceId: string,
+    reason: string,
+    confirm: string,
+    idempotencyKey?: string,
+  ) =>
+    request<OperationView>(
+      'POST',
+      `/instances/${instanceId}/force-cleanup`,
+      { reason, confirm },
+      undefined,
+      'dsg-cleanup',
+      idempotencyKey,
+    ),
+  job: (jobId: string) => request<JobView>('GET', `/jobs/${jobId}`),
+
   ranges: async () => (await request<ListResponse<RangeSummary>>('GET', '/ranges')).items,
   reservations: async () => (await request<ListResponse<ReservationSummary>>('GET', '/reservations')).items,
 }

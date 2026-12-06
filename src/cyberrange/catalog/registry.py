@@ -70,6 +70,7 @@ from cyberrange.domain import (
     Node,
     NodeDefinition,
     NodeDefinitionPin,
+    PlatformRole,
     Principal,
     Visibility,
     classify_definition,
@@ -533,6 +534,7 @@ class DefinitionRegistry:
             digest=record.manifest.digest,
             from_status=record.status.value,
             to_status=to.value,
+            **({"scope": "platform"} if record.tenant is None else {}),
             **({"reason": reason} if reason else {}),
         )
         return updated
@@ -596,9 +598,34 @@ class DefinitionRegistry:
     def deprecate(
         self, principal: Principal, record_id: str, *, reason: str = ""
     ) -> DefinitionRecord:
-        """Approved -> deprecated: no new topology may use it; existing pins report it."""
-        record = self._own(principal, record_id)
-        self._require(principal, PERMISSION_MANAGE, "definition.deprecate", record.id)
+        """Approved -> deprecated: no new topology may use it; existing pins report it.
+        Platform-owned records may only be deprecated by a platform administrator."""
+        record = self.get(principal, record_id)
+        if record.tenant is None:
+            if PlatformRole.PLATFORM_ADMIN.value not in principal.roles or not self.can_manage(
+                principal
+            ):
+                self._emit(
+                    "definition.deprecate",
+                    principal.id,
+                    principal.tenant,
+                    record.id,
+                    AuditOutcome.DENIED,
+                    reason="platform_admin_required",
+                    scope="platform",
+                )
+                raise DefinitionPermissionError(
+                    "platform definitions may only be deprecated by a platform administrator",
+                    details={
+                        "permission": PERMISSION_MANAGE,
+                        "role": PlatformRole.PLATFORM_ADMIN.value,
+                        "rule_ids": ["role.platform_admin"],
+                    },
+                )
+        elif record.tenant != principal.tenant:
+            raise DefinitionNotFoundError("definition not found")
+        else:
+            self._require(principal, PERMISSION_MANAGE, "definition.deprecate", record.id)
         if looks_like_secret_value(reason):
             raise DomainValidationError(
                 "the reason looks like a credential", code="secret_value_forbidden"

@@ -222,6 +222,19 @@ function rename(e: Event) {
       <button
         type="button"
         class="btn"
+        :class="{ on: d.executionsOpen }"
+        title="Executions history and step timelines"
+        data-testid="toggle-executions"
+        @click="d.toggleExecutions()"
+      >
+        <Icon name="list" :size="16" /> Executions
+        <span v-if="d.scenarioExecutions.length > 0" class="badge b-exec-count" data-testid="executions-count">
+          {{ d.scenarioExecutions.length }}
+        </span>
+      </button>
+      <button
+        type="button"
+        class="btn"
         :disabled="d.validating"
         data-testid="validate"
         @click="d.validate()"
@@ -257,6 +270,23 @@ function rename(e: Event) {
       >
         <Icon name="play" :size="14" /> Submit for review
       </button>
+      <span
+        class="launch-gate-wrap"
+        :title="d.launchGate.reason"
+        data-testid="launch-gate-wrap"
+      >
+        <button
+          type="button"
+          class="btn launch-btn"
+          :disabled="!d.launchGate.enabled || d.opBusy"
+          :title="d.launchGate.reason"
+          :data-disabled-reason="!d.launchGate.enabled ? d.launchGate.reason : undefined"
+          data-testid="open-launch"
+          @click="d.openLaunchDialog()"
+        >
+          <Icon name="rocket" :size="15" /> Launch
+        </button>
+      </span>
     </div>
     <button
       type="button"
