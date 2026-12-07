@@ -844,7 +844,7 @@ def test_active_users_follows_configured_window_t40_activity_and_excludes_disabl
 def test_summary_answers_within_fixed_store_call_budget_independent_of_instance_count(
     make_harness: HarnessFactory,
 ) -> None:
-    def measure_store_calls(instance_count: int) -> tuple[int, int, int]:
+    def measure_store_calls(instance_count: int) -> tuple[int, int, int, int]:
         h = make_harness(dashboard_config=DashboardConfig(cache_ttl_seconds=30.0))
         scn = h.approved_scenario(ACME_BOB)
         for idx in range(instance_count):
@@ -852,12 +852,19 @@ def test_summary_answers_within_fixed_store_call_budget_independent_of_instance_
             provision = idx % 5 != 0  # mix of launching and active instances
             h.launch_instance(ACME_BOB, scn, win=win, provision=provision)
 
+        # Poll every virtualization platform so virtualization_capacity and provisioned_vms are
+        # populated over the full set of active instances as well (T77 c4).
+        for platform in h.services.virtualization.list_platforms(PLATFORM_ADMIN):
+            h.services.virtualization.poll_platform(PLATFORM_ADMIN, platform.id)
+
         calls: list[str] = []
+        virt_calls: list[str] = []
 
         class StoreProxy:
-            def __init__(self, label: str, target: Any) -> None:
+            def __init__(self, label: str, target: Any, bucket: list[str] = calls) -> None:
                 self._label = label
                 self._target = target
+                self._bucket = bucket
 
             def __getattr__(self, name: str) -> Any:
                 attr = getattr(self._target, name)
@@ -865,7 +872,10 @@ def test_summary_answers_within_fixed_store_call_budget_independent_of_instance_
                     return attr
 
                 def counted(*args: Any, **kwargs: Any) -> Any:
-                    calls.append(f"{self._label}.{name}")
+                    entry = f"{self._label}.{name}"
+                    calls.append(entry)
+                    if self._bucket is not calls:
+                        self._bucket.append(entry)
                     return attr(*args, **kwargs)
 
                 return counted
@@ -881,33 +891,56 @@ def test_summary_answers_within_fixed_store_call_budget_independent_of_instance_
         svc.connections.store = StoreProxy("connections", svc.connections.store)
         svc.dashboard._audit = StoreProxy("audit", svc.dashboard._audit)
         svc.dashboard._store = StoreProxy("dashboard", svc.dashboard._store)
+        svc.virtualization.store = StoreProxy(  # type: ignore[assignment]
+            "virt_platforms", svc.virtualization.store, virt_calls
+        )
+        svc.virtualization.snapshots = StoreProxy(  # type: ignore[assignment]
+            "virt_snapshots", svc.virtualization.snapshots, virt_calls
+        )
+
+        expected_active_instances = sum(1 for idx in range(instance_count) if idx % 5 != 0)
 
         h.dashboard.invalidate()
         calls.clear()
+        virt_calls.clear()
         tenant_summary = h.dashboard.summary(ACME_ADMIN)
         assert tenant_summary.instances.total == instance_count
+        assert tenant_summary.virtualization_capacity is None
+        assert tenant_summary.provisioned_vms.has_data is True
+        assert (
+            tenant_summary.provisioned_vms.running is not None
+            and tenant_summary.provisioned_vms.running >= expected_active_instances
+        )
         cold_tenant_calls = len(calls)
+        cold_base_tenant_calls = len(calls) - len(virt_calls)
 
         # Immediate second read within TTL is served from cache with 0 store calls.
         calls.clear()
+        virt_calls.clear()
         cached_summary = h.dashboard.summary(ACME_ADMIN)
         assert cached_summary is tenant_summary
         cached_calls = len(calls)
 
         calls.clear()
+        virt_calls.clear()
         plat_summary = h.dashboard.summary(PLATFORM_ADMIN)
         assert plat_summary.instances.total == instance_count
+        assert plat_summary.virtualization_capacity is not None
+        assert plat_summary.virtualization_capacity.has_data is True
+        assert plat_summary.provisioned_vms.total == tenant_summary.provisioned_vms.total
         cold_platform_calls = len(calls)
 
-        return cold_tenant_calls, cached_calls, cold_platform_calls
+        return cold_tenant_calls, cold_base_tenant_calls, cached_calls, cold_platform_calls
 
-    small_tenant, small_cached, small_plat = measure_store_calls(5)
-    large_tenant, large_cached, large_plat = measure_store_calls(60)
+    small_tenant, small_base_tenant, small_cached, small_plat = measure_store_calls(5)
+    large_tenant, large_base_tenant, large_cached, large_plat = measure_store_calls(60)
 
     assert small_cached == large_cached == 0
     assert small_tenant == large_tenant
+    assert small_base_tenant == large_base_tenant
     assert small_plat == large_plat
-    assert large_tenant <= 15
+    assert large_base_tenant <= 15
+    assert large_tenant <= 21
     assert large_plat <= 35
 
 

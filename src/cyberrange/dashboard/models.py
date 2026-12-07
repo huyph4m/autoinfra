@@ -7,9 +7,11 @@ free-form exception string is carried by any model here.
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Literal
 
-from pydantic import Field, NonNegativeInt, PositiveInt
+from pydantic import Field, NonNegativeInt, PositiveInt, field_validator
+from pydantic_core import PydanticCustomError
 
 from cyberrange.domain import (
     AuditEventId,
@@ -17,12 +19,16 @@ from cyberrange.domain import (
     DomainModel,
     FrozenMap,
     HealthStatus,
+    InstanceId,
     Name,
     QuotaRequest,
     ScenarioId,
     Text,
     UserId,
     UtcDatetime,
+    VirtualizationPlatformId,
+    find_forbidden_content,
+    looks_like_secret_value,
 )
 
 LAUNCHING_STATES: frozenset[str] = frozenset(
@@ -57,6 +63,7 @@ class DashboardConfig(DomainModel):
     vpn_items_limit: PositiveInt = 100
     active_users_limit: PositiveInt = 100
     orphans_limit: PositiveInt = 100
+    provisioned_vms_limit: PositiveInt = 25
     cache_ttl_seconds: float = Field(default=5.0, ge=0.0, le=300.0)
     max_cache_entries: PositiveInt = 256
     max_stream_events: PositiveInt = 1000
@@ -268,6 +275,195 @@ class ReconciliationSnapshot(DomainModel):
     orphans: tuple[OrphanedResourceItem, ...] = ()
 
 
+def _screen_dashboard_text(value: str, *, max_length: int = 1024) -> str:
+    if len(value) > max_length:
+        raise PydanticCustomError(
+            "value_too_long",
+            "field exceeds maximum length of {limit}",
+            {"limit": max_length},
+        )
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise PydanticCustomError(
+            "control_characters_forbidden",
+            "field must not contain control characters",
+        )
+    if (
+        "secret://" in value.lower()
+        or looks_like_secret_value(value)
+        or find_forbidden_content({"text": value})
+    ):
+        raise PydanticCustomError(
+            "secret_value_forbidden",
+            "field must not contain secret- or credential-like text",
+        )
+    return value
+
+
+class VirtualizationWidgetStatus(StrEnum):
+    """Explicit readiness/data status for dashboard virtualization widgets (amendment A4.5, T77)."""
+
+    OK = "ok"
+    STALE = "stale"
+    NO_PLATFORMS = "no_platforms"
+    MONITORING_OFF = "monitoring_off"
+    NO_DATA = "no_data"
+
+
+class DashboardHostCapacityItem(DomainModel):
+    """Expandable ESXi host row under a virtualization platform capacity card (amendment A4.5)."""
+
+    name: str = Field(min_length=1, max_length=256)
+    cluster: str | None = None
+    state: str = Field(min_length=1, max_length=32)
+    connection_state: str = Field(min_length=1, max_length=32)
+    power_state: str = Field(min_length=1, max_length=32)
+    maintenance_mode: bool = False
+    physical_cores: NonNegativeInt
+    cpu_usage_percent: float = Field(ge=0.0, le=100.0)
+    memory_usage_percent: float = Field(ge=0.0, le=100.0)
+    memory_total_mb: NonNegativeInt = 0
+    memory_used_mb: NonNegativeInt = 0
+    running_vms: NonNegativeInt
+    total_vms: NonNegativeInt
+    uptime_seconds: NonNegativeInt | None = None
+
+    @field_validator("name", "state", "connection_state", "power_state")
+    @classmethod
+    def _safe_host_strings(cls, value: str) -> str:
+        return _screen_dashboard_text(value, max_length=256)
+
+    @field_validator("cluster")
+    @classmethod
+    def _safe_cluster(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _screen_dashboard_text(value, max_length=256)
+
+
+class DashboardPlatformCapacityItem(DomainModel):
+    """Per-platform capacity, reservation marker, and host rows (Widget 1, amendment A4.5).
+
+    Per decision D21, a monitored vCenter or simulated hypervisor is always called a
+    **virtualization platform**, never a "tenant". When ``has_data=False`` (before the first poll),
+    all observed measurement and reservation-marker fields remain ``None`` so zeros are never
+    presented as measurements (T77 criterion 6).
+    """
+
+    platform_id: VirtualizationPlatformId
+    name: str = Field(min_length=1, max_length=100)
+    kind: str = Field(min_length=1, max_length=32)
+    simulated: bool
+    enabled: bool = True
+    status: str = Field(min_length=1, max_length=32)
+    has_data: bool = False
+    linked_site: Name | None = None
+    last_poll_at: UtcDatetime | None = None
+    last_good_poll_at: UtcDatetime | None = None
+    last_error_code: str | None = None
+    hosts_connected: NonNegativeInt | None = None
+    hosts_total: NonNegativeInt | None = None
+    physical_cores: NonNegativeInt | None = None
+    vms_running: NonNegativeInt | None = None
+    vms_total: NonNegativeInt | None = None
+    cpu_used_mhz: NonNegativeInt | None = None
+    cpu_capacity_mhz: NonNegativeInt | None = None
+    cpu_usage_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    memory_used_mb: NonNegativeInt | None = None
+    memory_capacity_mb: NonNegativeInt | None = None
+    memory_usage_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    storage_used_bytes: NonNegativeInt | None = None
+    storage_capacity_bytes: NonNegativeInt | None = None
+    storage_free_bytes: NonNegativeInt | None = None
+    storage_used_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    reserved_vcpu: NonNegativeInt | None = None
+    reserved_cpu_mhz: NonNegativeInt | None = None
+    reserved_memory_mb: NonNegativeInt | None = None
+    reserved_storage_gb: NonNegativeInt | None = None
+    reserved_storage_bytes: NonNegativeInt | None = None
+    hosts: tuple[DashboardHostCapacityItem, ...] = ()
+
+    @field_validator("name", "kind", "status")
+    @classmethod
+    def _safe_platform_strings(cls, value: str) -> str:
+        return _screen_dashboard_text(value, max_length=100)
+
+    @field_validator("last_error_code")
+    @classmethod
+    def _safe_error_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _screen_dashboard_text(value, max_length=64)
+
+
+class VirtualizationCapacityFigures(DomainModel):
+    """Platform-administrator virtualization capacity figure (Widget 1, amendment A4.5, T77)."""
+
+    status: VirtualizationWidgetStatus
+    monitoring_enabled: bool = False
+    has_platforms: bool = False
+    has_data: bool = False
+    platforms: tuple[DashboardPlatformCapacityItem, ...] = ()
+
+
+class DashboardProvisionedVmItem(DomainModel):
+    """One provisioned VM row in Widget 2 with every column of amendment A4.5 (task T77)."""
+
+    moid: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=256)
+    power_state: str = Field(min_length=1, max_length=32)
+    instance_id: InstanceId
+    instance_title: str = Field(min_length=1, max_length=256)
+    tenant: Name | None = None
+    platform_id: VirtualizationPlatformId
+    platform_name: str = Field(min_length=1, max_length=100)
+    platform_kind: str = Field(min_length=1, max_length=32)
+    simulated: bool
+    folder_path: str = Field(min_length=1, max_length=1024)
+    vcpu: NonNegativeInt
+    memory_mb: NonNegativeInt
+    storage_used_bytes: NonNegativeInt
+    storage_provisioned_bytes: NonNegativeInt
+    running_seconds: NonNegativeInt | None = None
+    powered_on_since: UtcDatetime | None = None
+
+    @field_validator(
+        "moid", "name", "power_state", "instance_title", "platform_name", "platform_kind"
+    )
+    @classmethod
+    def _safe_vm_strings(cls, value: str) -> str:
+        return _screen_dashboard_text(value, max_length=256)
+
+    @field_validator("folder_path")
+    @classmethod
+    def _safe_folder_path(cls, value: str) -> str:
+        return _screen_dashboard_text(value, max_length=1024)
+
+
+class ProvisionedVmsFigures(DomainModel):
+    """Visibility-scoped provisioned VMs figure (Widget 2, amendment A4.5, T77).
+
+    When ``has_data=False`` (no platform, monitoring off without data, or before the first poll),
+    all power-state counts and running-VM resource totals remain ``None`` so zeros are never
+    presented as measurements (T77 criterion 6).
+    """
+
+    may_view: bool = True
+    status: VirtualizationWidgetStatus = VirtualizationWidgetStatus.NO_PLATFORMS
+    monitoring_enabled: bool = False
+    has_platforms: bool = False
+    has_data: bool = False
+    running: NonNegativeInt | None = None
+    powered_off: NonNegativeInt | None = None
+    suspended: NonNegativeInt | None = None
+    total: NonNegativeInt | None = None
+    counts_by_power_state: FrozenMap[str, NonNegativeInt] | None = None
+    running_vcpu: NonNegativeInt | None = None
+    running_memory_mb: NonNegativeInt | None = None
+    running_storage_used_bytes: NonNegativeInt | None = None
+    running_storage_provisioned_bytes: NonNegativeInt | None = None
+    items: tuple[DashboardProvisionedVmItem, ...] = ()
+
+
 class DashboardSummary(DomainModel):
     """Complete read model returned by ``GET /dashboard``."""
 
@@ -282,6 +478,8 @@ class DashboardSummary(DomainModel):
     capacity_and_quota: CapacityQuotaRollup
     recent_activity: RecentActivityFigures
     orphaned_resources: OrphanedResourcesFigures
+    virtualization_capacity: VirtualizationCapacityFigures | None = None
+    provisioned_vms: ProvisionedVmsFigures = Field(default_factory=ProvisionedVmsFigures)
 
 
 class DashboardEvent(DomainModel):

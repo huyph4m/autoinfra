@@ -2626,6 +2626,97 @@
         "title": "CreateScenarioRequest",
         "type": "object"
       },
+      "DashboardHostCapacityView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "connection_state": {
+            "title": "Connection State",
+            "type": "string"
+          },
+          "cpu_usage_percent": {
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "maintenance_mode": {
+            "title": "Maintenance Mode",
+            "type": "boolean"
+          },
+          "memory_total_mb": {
+            "title": "Memory Total Mb",
+            "type": "integer"
+          },
+          "memory_usage_percent": {
+            "title": "Memory Usage Percent",
+            "type": "number"
+          },
+          "memory_used_mb": {
+            "title": "Memory Used Mb",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_cores": {
+            "title": "Physical Cores",
+            "type": "integer"
+          },
+          "power_state": {
+            "title": "Power State",
+            "type": "string"
+          },
+          "running_vms": {
+            "title": "Running Vms",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "total_vms": {
+            "title": "Total Vms",
+            "type": "integer"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "connection_state",
+          "power_state",
+          "maintenance_mode",
+          "physical_cores",
+          "cpu_usage_percent",
+          "memory_usage_percent",
+          "memory_total_mb",
+          "memory_used_mb",
+          "running_vms",
+          "total_vms"
+        ],
+        "title": "DashboardHostCapacityView",
+        "type": "object"
+      },
       "DashboardIntegrationView": {
         "additionalProperties": false,
         "properties": {
@@ -2723,6 +2814,437 @@
         "title": "DashboardIntegrationView",
         "type": "object"
       },
+      "DashboardPlatformCapacityView": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_capacity_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Capacity Mhz"
+          },
+          "cpu_usage_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Usage Percent"
+          },
+          "cpu_used_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Used Mhz"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardHostCapacityView"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "hosts_connected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosts Connected"
+          },
+          "hosts_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosts Total"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_good_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Good Poll At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "linked_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Site"
+          },
+          "memory_capacity_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Capacity Mb"
+          },
+          "memory_usage_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Usage Percent"
+          },
+          "memory_used_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Used Mb"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_cores": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physical Cores"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "reserved_cpu_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Cpu Mhz"
+          },
+          "reserved_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Memory Mb"
+          },
+          "reserved_storage_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Storage Bytes"
+          },
+          "reserved_storage_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Storage Gb"
+          },
+          "reserved_vcpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Vcpu"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "storage_capacity_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Capacity Bytes"
+          },
+          "storage_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Free Bytes"
+          },
+          "storage_used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Used Bytes"
+          },
+          "storage_used_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Used Percent"
+          },
+          "vms_running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vms Running"
+          },
+          "vms_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vms Total"
+          }
+        },
+        "required": [
+          "platform_id",
+          "name",
+          "kind",
+          "simulated",
+          "enabled",
+          "status",
+          "has_data",
+          "hosts"
+        ],
+        "title": "DashboardPlatformCapacityView",
+        "type": "object"
+      },
+      "DashboardProvisionedVmView": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_path": {
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "instance_title": {
+            "title": "Instance Title",
+            "type": "string"
+          },
+          "memory_mb": {
+            "title": "Memory Mb",
+            "type": "integer"
+          },
+          "moid": {
+            "title": "Moid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "title": "Platform Kind",
+            "type": "string"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "power_state": {
+            "title": "Power State",
+            "type": "string"
+          },
+          "powered_on_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Powered On Since"
+          },
+          "running_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Seconds"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "storage_provisioned_bytes": {
+            "title": "Storage Provisioned Bytes",
+            "type": "integer"
+          },
+          "storage_used_bytes": {
+            "title": "Storage Used Bytes",
+            "type": "integer"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "vcpu": {
+            "title": "Vcpu",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "moid",
+          "name",
+          "power_state",
+          "instance_id",
+          "instance_title",
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "folder_path",
+          "vcpu",
+          "memory_mb",
+          "storage_used_bytes",
+          "storage_provisioned_bytes"
+        ],
+        "title": "DashboardProvisionedVmView",
+        "type": "object"
+      },
       "DashboardSummaryView": {
         "additionalProperties": false,
         "properties": {
@@ -2750,6 +3272,9 @@
           "orphaned_resources": {
             "$ref": "#/components/schemas/OrphanedResourcesSummaryView"
           },
+          "provisioned_vms": {
+            "$ref": "#/components/schemas/ProvisionedVmsSummaryView"
+          },
           "recent_activity": {
             "$ref": "#/components/schemas/RecentActivitySummaryView"
           },
@@ -2758,6 +3283,16 @@
           },
           "scope": {
             "$ref": "#/components/schemas/ScopeView"
+          },
+          "virtualization_capacity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VirtualizationCapacitySummaryView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "vpn": {
             "$ref": "#/components/schemas/VpnSummaryView"
@@ -2774,7 +3309,8 @@
           "integrations",
           "capacity_and_quota",
           "recent_activity",
-          "orphaned_resources"
+          "orphaned_resources",
+          "provisioned_vms"
         ],
         "title": "DashboardSummaryView",
         "type": "object"
@@ -7403,6 +7939,149 @@
           "reservation_id"
         ],
         "title": "ProvisionRequest",
+        "type": "object"
+      },
+      "ProvisionedVmsSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "counts_by_power_state": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts By Power State"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "has_platforms": {
+            "title": "Has Platforms",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardProvisionedVmView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "may_view": {
+            "title": "May View",
+            "type": "boolean"
+          },
+          "monitoring_enabled": {
+            "title": "Monitoring Enabled",
+            "type": "boolean"
+          },
+          "powered_off": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Powered Off"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running"
+          },
+          "running_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Memory Mb"
+          },
+          "running_storage_provisioned_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Storage Provisioned Bytes"
+          },
+          "running_storage_used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Storage Used Bytes"
+          },
+          "running_vcpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Vcpu"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VirtualizationWidgetStatus"
+          },
+          "suspended": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "may_view",
+          "status",
+          "monitoring_enabled",
+          "has_platforms",
+          "has_data",
+          "items"
+        ],
+        "title": "ProvisionedVmsSummaryView",
         "type": "object"
       },
       "PublishDraftRequest": {
@@ -13362,6 +14041,54 @@
         "title": "VideoView",
         "type": "object"
       },
+      "VirtualizationCapacitySummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "has_platforms": {
+            "title": "Has Platforms",
+            "type": "boolean"
+          },
+          "monitoring_enabled": {
+            "title": "Monitoring Enabled",
+            "type": "boolean"
+          },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardPlatformCapacityView"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VirtualizationWidgetStatus"
+          }
+        },
+        "required": [
+          "status",
+          "monitoring_enabled",
+          "has_platforms",
+          "has_data",
+          "platforms"
+        ],
+        "title": "VirtualizationCapacitySummaryView",
+        "type": "object"
+      },
+      "VirtualizationWidgetStatus": {
+        "description": "Explicit readiness/data status for dashboard virtualization widgets (amendment A4.5, T77).",
+        "enum": [
+          "ok",
+          "stale",
+          "no_platforms",
+          "monitoring_off",
+          "no_data"
+        ],
+        "title": "VirtualizationWidgetStatus",
+        "type": "string"
+      },
       "Visibility": {
         "description": "Who can see a scenario, definition, library entry or connection (T39, D7/D9).",
         "enum": [
@@ -16980,6 +17707,18 @@
               ],
               "description": "Platform administrators only: filter figures to a single tenant.",
               "title": "Tenant"
+            }
+          },
+          {
+            "description": "Include powered-off and suspended provisioned VMs alongside running VMs.",
+            "in": "query",
+            "name": "include_inactive_vms",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include powered-off and suspended provisioned VMs alongside running VMs.",
+              "title": "Include Inactive Vms",
+              "type": "boolean"
             }
           }
         ],
