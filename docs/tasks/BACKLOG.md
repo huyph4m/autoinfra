@@ -1414,7 +1414,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T54 | Designer: authoring inside the shell on node definitions | H-T17 adj. | M2 | T43 T47 T49 | TR-2 | merged |
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | merged |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | merged |
-| T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | in_progress |
+| T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | merged |
 | T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | merged |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | merged |
@@ -2110,11 +2110,11 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 |---|---|---|---|---|---|---|---|
 | T68 | Kernel revision for settings, virtualization and knowledge kinds | A4 | M6 | — (runs alone) | TR-13 TR-14 TR-15 | `worker_complex` | merged |
 | T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | merged |
-| T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | pending |
+| T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | in_progress |
 | T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | pending |
 | T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
 | T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | pending |
-| T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | pending |
+| T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | in_progress |
 | T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | pending |
 | T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | pending |
 | T77 | Dashboard read models: virtualization capacity and provisioned VMs | A4.5 | M7 | T59 T75 | TR-14 | `worker_complex` | pending |
