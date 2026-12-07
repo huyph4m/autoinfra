@@ -204,6 +204,21 @@ role is valid data that grants nothing until `cyberrange.policy` knows it, and t
 approver roles are still decided there. `Permission` is a dotted identifier with the shape
 of audit actions (`definition.approve`); the catalog lives in `cyberrange.policy`.
 
+## Settings, virtualization and knowledge kinds (T68, amendment A4)
+
+- **Prefixed IDs.** `IdPrefix.VIRTUALIZATION_PLATFORM` (`vpl`) with
+  `VirtualizationPlatformId` (`vpl_<alphanumeric>`) identifies a monitored virtualization
+  platform (never called a "tenant", decision D21). `IdPrefix.SETTING_CHANGE` (`stg`) with
+  `SettingChangeId` (`stg_<alphanumeric>`) identifies a recorded platform setting change.
+- **Knowledge Center entry kinds.** `KnowledgeKind` enumerates the four Knowledge Center
+  asset kinds of amendment A4.6: `scenario`, `blog`, `presentation`, and `video_demo`.
+- **Setting apply classes.** `SettingApply` enumerates when a platform setting change takes
+  effect (amendment A4.2): `live` (applied without restart), `restart` (stored now,
+  effective on next start), and `deployment` (supplied only from environment or mounted
+  deployment files).
+- **Audit subjects.** `AuditEvent.subject_type` remains a free-form `Name`, so settings and
+  virtualization events require no kernel enum change.
+
 ## Lifecycles
 
 `RangeState` (plan §4.3) and `RunState` (plan §9), each described by a `LifecycleSpec`
@@ -274,7 +289,7 @@ Exception states, in both lifecycles:
 | `IdFactory` | Protocol: `new_id(prefix) -> "<prefix>_<suffix>"`. |
 | `SequentialIdFactory` | Deterministic per-prefix counters (`run_000001`); thread-safe. |
 | `RandomIdFactory` | 80-bit random suffix (CSPRNG, or a seeded `random.Random`). |
-| `IdPrefix` | Registered prefixes (`top`, `rev`, `res`, `rng`, `run`, `cor`, `evt`, ...). |
+| `IdPrefix` | Registered prefixes (`top`, `rev`, `res`, `rng`, `run`, `cor`, `evt`, ..., `vpl`, `stg`). |
 | `EntityId` | Field type: any well-formed prefixed ID. |
 | `TopologyId` | Field type: `top_` ID. |
 | `RevisionId` | Field type: `rev_` ID. |
@@ -293,6 +308,8 @@ Exception states, in both lifecycles:
 | `UserId` | Field type: ID with the `usr_` prefix. |
 | `SessionId` | Field type: ID with the `ssn_` prefix. |
 | `RoleId` | Field type: ID with the `rol_` prefix. |
+| `VirtualizationPlatformId` | Field type: ID with the `vpl_` prefix (`IdPrefix.VIRTUALIZATION_PLATFORM`). |
+| `SettingChangeId` | Field type: ID with the `stg_` prefix (`IdPrefix.SETTING_CHANGE`). |
 | `prefixed_id` | Build a field type accepting only IDs with a given `IdPrefix`. |
 | `is_entity_id` | True if a string is a well-formed ID (optionally with a prefix). |
 | `id_prefix` | Prefix of a well-formed ID; malformed IDs raise. |
@@ -376,6 +393,8 @@ Exception states, in both lifecycles:
 | `PrincipalKind` | user, service. |
 | `Visibility` | private, shared, tenant, platform. |
 | `HealthStatus` | healthy, degraded, down, unknown. |
+| `KnowledgeKind` | Knowledge Center entry kind (amendment A4.6): `scenario`, `blog`, `presentation`, `video_demo`. |
+| `SettingApply` | Platform setting apply class (amendment A4.2): `live`, `restart`, `deployment`. |
 
 ### Identity (`identity`)
 
