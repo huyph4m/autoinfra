@@ -70,6 +70,7 @@ from cyberrange.knowledge import (
     EntryVersion,
     KnowledgeService,
     PresentationContent,
+    PresentationOutline,
     RelatedEntry,
     ScriptVersion,
     Upload,
@@ -145,6 +146,24 @@ class VideoView(m.View):
     asset_id: str | None
 
 
+class PresentationSlideView(m.View):
+    number: int
+    title: str
+    notes: str
+
+
+class PresentationOutlineView(m.View):
+    slide_count: int
+    slides: list[PresentationSlideView]
+    thumbnail_asset_id: str | None
+
+
+class PresentationContentView(m.View):
+    deck_asset_id: str | None
+    pdf_asset_id: str | None
+    outline: PresentationOutlineView
+
+
 class AssetView(m.View):
     id: str
     kind: AssetKindLiteral
@@ -155,6 +174,10 @@ class AssetView(m.View):
     created_by: str
     created_at: datetime
     download: str = Field(description="Authorised on every request; supports Range.")
+    outline: PresentationOutlineView | None = Field(
+        default=None,
+        description="Extracted slide outline when the uploaded asset is a .pptx presentation.",
+    )
 
 
 class TopologySummary(m.View):
@@ -194,24 +217,6 @@ class VideoDemoContentView(m.View):
     description: str
     description_html: str = Field(description="Safe HTML rendered from the Markdown description.")
     chapters: list[VideoChapterView]
-
-
-class PresentationSlideView(m.View):
-    number: int
-    title: str
-    notes: str
-
-
-class PresentationOutlineView(m.View):
-    slide_count: int
-    slides: list[PresentationSlideView]
-    thumbnail_asset_id: str | None
-
-
-class PresentationContentView(m.View):
-    deck_asset_id: str | None
-    pdf_asset_id: str | None
-    outline: PresentationOutlineView
 
 
 class RelatedEntryView(m.View):
@@ -267,6 +272,10 @@ class EntrySummary(m.View):
     change_note: str
     published_at: datetime | None
     has_video: bool
+    slide_count: int | None = Field(
+        default=None,
+        description="Extracted slide count for presentation entries (None for other kinds).",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -620,6 +629,19 @@ def _video_view(v: Any) -> VideoView | None:
     return VideoView(kind=v.kind, url=v.url, asset_id=v.asset_id)
 
 
+def _outline_view(outline: PresentationOutline | None) -> PresentationOutlineView | None:
+    if outline is None:
+        return None
+    return PresentationOutlineView(
+        slide_count=outline.slide_count,
+        slides=[
+            PresentationSlideView(number=s.number, title=s.title, notes=s.notes)
+            for s in outline.slides
+        ],
+        thumbnail_asset_id=outline.thumbnail_asset_id,
+    )
+
+
 def _asset_view(entry_id: str, a: Asset) -> AssetView:
     return AssetView(
         id=a.id,
@@ -631,6 +653,7 @@ def _asset_view(entry_id: str, a: Asset) -> AssetView:
         created_by=a.created_by,
         created_at=a.created_at,
         download=f"/api/v1/knowledge/entries/{entry_id}/assets/{a.id}",
+        outline=_outline_view(a.outline),
     )
 
 
@@ -693,18 +716,12 @@ def _video_demo_view(vd: VideoDemoContent | None) -> VideoDemoContentView | None
 def _presentation_view(pres: PresentationContent | None) -> PresentationContentView | None:
     if pres is None:
         return None
-    outline = pres.outline
+    outline_view = _outline_view(pres.outline)
+    assert outline_view is not None
     return PresentationContentView(
         deck_asset_id=pres.deck_asset_id,
         pdf_asset_id=pres.pdf_asset_id,
-        outline=PresentationOutlineView(
-            slide_count=outline.slide_count,
-            slides=[
-                PresentationSlideView(number=s.number, title=s.title, notes=s.notes)
-                for s in outline.slides
-            ],
-            thumbnail_asset_id=outline.thumbnail_asset_id,
-        ),
+        outline=outline_view,
     )
 
 
@@ -751,6 +768,7 @@ def _summary_fields(
     published_at: datetime | None,
     right: Right,
     has_video: bool,
+    slide_count: int | None,
 ) -> dict[str, Any]:
     return {
         "id": entry.id,
@@ -777,6 +795,7 @@ def _summary_fields(
         "change_note": meta.change_note,
         "published_at": published_at,
         "has_video": has_video,
+        "slide_count": slide_count,
         "created_at": entry.created_at,
         "updated_at": entry.updated_at,
     }
@@ -792,6 +811,7 @@ def _row_view(row: EntryRow) -> EntrySummary:
             published_at=row.published_at,
             right=row.right,
             has_video=row.has_video,
+            slide_count=row.slide_count,
         )
     )
 
@@ -848,6 +868,7 @@ def _detail_view(d: EntryDetail) -> EntryView:
             published_at=d.published_at,
             right=d.right,
             has_video=has_video,
+            slide_count=d.slide_count,
         ),
         manage=d.manage,
         revision=entry.revision,

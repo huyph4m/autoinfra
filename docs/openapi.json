@@ -573,6 +573,17 @@
             "title": "Name",
             "type": "string"
           },
+          "outline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresentationOutlineView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Extracted slide outline when the uploaded asset is a .pptx presentation."
+          },
           "size": {
             "title": "Size",
             "type": "integer"
@@ -3405,6 +3416,18 @@
           "sharing": {
             "$ref": "#/components/schemas/cyberrange__api__routers__knowledge__SharingView"
           },
+          "slide_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Extracted slide count for presentation entries (None for other kinds).",
+            "title": "Slide Count"
+          },
           "status": {
             "$ref": "#/components/schemas/EntryStatus"
           },
@@ -3627,6 +3650,18 @@
           },
           "sharing": {
             "$ref": "#/components/schemas/cyberrange__api__routers__knowledge__SharingView"
+          },
+          "slide_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Extracted slide count for presentation entries (None for other kinds).",
+            "title": "Slide Count"
           },
           "source_revision_id": {
             "anyOf": [

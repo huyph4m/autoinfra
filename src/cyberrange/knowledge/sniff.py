@@ -1,24 +1,38 @@
-"""Content sniffing for uploads (task T55, invariant 14).
+"""Content sniffing for uploads (tasks T55, T82; invariant 14).
 
 The type of an upload is decided from its *bytes*, never from its file name, and the type the
 client declared must agree with what the bytes are. The allow-list is closed: MP4, WebM and Ogg
-video, PDF, PNG, JPEG, GIF and plain text. HTML, SVG, scripts, archives and anything unknown
-are refused (fail closed). A plain text file must be valid UTF-8 without control characters
-and must not look like markup, so a text upload cannot smuggle active content.
+video, PDF, macro-free OOXML ``.pptx`` and ``.docx`` documents (validated as containers in
+:mod:`cyberrange.knowledge.office`), PNG, JPEG, GIF and plain text. HTML, SVG, scripts, plain ZIP
+archives and anything unknown are refused (fail closed). A plain text file must be valid UTF-8
+without control characters and must not look like markup, so a text upload cannot smuggle active
+content.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from cyberrange.knowledge.office import (
+    OOXML_DOCX_TYPE,
+    OOXML_PPTX_TYPE,
+    sniff_ooxml,
+)
+
 VIDEO_TYPES = frozenset({"video/mp4", "video/webm", "video/ogg"})
 IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif"})
-OOXML_DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-OOXML_PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 DOCUMENT_TYPES = frozenset({"application/pdf", "text/plain", OOXML_DOCX_TYPE, OOXML_PPTX_TYPE})
 PRESENTATION_TYPES = frozenset({OOXML_PPTX_TYPE})
 ATTACHMENT_TYPES = frozenset(
-    {"application/pdf", "image/png", "image/jpeg", "image/gif", "text/plain"}
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "text/plain",
+        OOXML_DOCX_TYPE,
+        OOXML_PPTX_TYPE,
+    }
 )
 TEXT_DECLARATIONS = frozenset({"text/plain", "text/markdown", "text/csv"})
 HEAD_BYTES = 4096
@@ -64,6 +78,8 @@ def sniff(head: bytes) -> str | None:
         return "image/jpeg"
     if head[:6] in (b"GIF87a", b"GIF89a"):
         return "image/gif"
+    if head[:4] == b"PK\x03\x04":
+        return sniff_ooxml(head)
     return "text/plain" if _is_plain_text(head) else None
 
 
