@@ -1,8 +1,8 @@
-"""The knowledge center service (tasks T55, T81; decisions D12, D15, D24; amendment A4.6).
+"""The knowledge center service (tasks T55, T81, T82; decisions D12, D15, D24; amendment A4.6).
 
 Supports all four :class:`~cyberrange.domain.KnowledgeKind` entry kinds: ``scenario``, ``blog``,
-``presentation`` (declared here, Office container validation and outline extraction in T82) and
-``video_demo``. See :mod:`cyberrange.knowledge.models`.
+``presentation`` and ``video_demo``. See :mod:`cyberrange.knowledge.models` and
+:mod:`cyberrange.knowledge.office`.
 
 Safety properties
     * **Tenant and audience scope on every read path** (invariant 16): list, counts, search,
@@ -33,6 +33,7 @@ Safety properties
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -96,6 +97,7 @@ from cyberrange.knowledge.models import (
     EntryVersion,
     KindCounts,
     PresentationContent,
+    PresentationOutline,
     RelatedEntry,
     ScriptVersion,
     Upload,
@@ -103,6 +105,15 @@ from cyberrange.knowledge.models import (
     VideoRef,
     clean_text,
     safe_filename,
+)
+from cyberrange.knowledge.office import (
+    MAX_OOXML_COMPRESSION_RATIO,
+    MAX_OOXML_ENTRIES,
+    MAX_OOXML_UNCOMPRESSED_BYTES,
+    OOXML_DOCX_TYPE,
+    OOXML_TYPES,
+    OoxmlLimits,
+    inspect_ooxml,
 )
 from cyberrange.knowledge.sniff import (
     ATTACHMENT_TYPES,
@@ -149,6 +160,7 @@ _LIFTED_VALIDATION_CODES = frozenset(
         "too_many_related_entries",
         "video_required",
         "presentation_deck_required",
+        "outline_mismatch",
         "slide_numbers_invalid",
         "slide_count_mismatch",
         "control_characters",
@@ -183,6 +195,9 @@ class Limits:
     leave the quota and its staged file is deleted) and continuing it is not found."""
     max_uploads_per_tenant: int = 20
     """Uploads in progress at once per tenant."""
+    max_ooxml_entries: int = MAX_OOXML_ENTRIES
+    max_ooxml_uncompressed_bytes: int = MAX_OOXML_UNCOMPRESSED_BYTES
+    max_ooxml_compression_ratio: float = MAX_OOXML_COMPRESSION_RATIO
 
 
 @dataclass(frozen=True)
@@ -238,6 +253,17 @@ class EntryRow:
             return blog is not None and any(isinstance(b, BlogVideoBlock) for b in blog.blocks)
         return False
 
+    @property
+    def slide_count(self) -> int | None:
+        if self.entry.kind is not KnowledgeKind.PRESENTATION:
+            return None
+        pres = (
+            self.version.presentation
+            if self.version is not None
+            else (self.entry.draft.presentation if self.entry.draft else None)
+        )
+        return pres.outline.slide_count if pres is not None else 0
+
 
 @dataclass(frozen=True)
 class EntryDetail:
@@ -271,6 +297,17 @@ class EntryDetail:
     @property
     def version_number(self) -> int:
         return self.version.number if self.version is not None else 0
+
+    @property
+    def slide_count(self) -> int | None:
+        if self.entry.kind is not KnowledgeKind.PRESENTATION:
+            return None
+        pres = (
+            self.version.presentation
+            if self.version is not None
+            else (self.entry.draft.presentation if self.entry.draft else None)
+        )
+        return pres.outline.slide_count if pres is not None else 0
 
 
 @dataclass(frozen=True)
@@ -731,9 +768,31 @@ class KnowledgeService:
         if content.poster_asset_id is not None:
             self._require_entry_asset(entry_id, content.poster_asset_id, IMAGE_TYPES, role="poster")
 
+    def _ooxml_limits(self, limits: Limits | None = None) -> OoxmlLimits:
+        lim = limits or self._limits
+        return OoxmlLimits(
+            max_entries=lim.max_ooxml_entries,
+            max_uncompressed_bytes=lim.max_ooxml_uncompressed_bytes,
+            max_compression_ratio=lim.max_ooxml_compression_ratio,
+        )
+
+    def _outline_for_deck(self, deck_asset: Asset) -> PresentationOutline:
+        if deck_asset.outline is not None:
+            return deck_asset.outline
+        with self._blobs.open_verified(deck_asset.digest) as handle:
+            inspected = inspect_ooxml(
+                handle,
+                max_bytes=max(deck_asset.size, 1),
+                limits=self._ooxml_limits(),
+            )
+        return inspected.outline if inspected.outline is not None else PresentationOutline()
+
     def _parse_presentation(
         self, entry_id: str | None, raw: PresentationContent | Mapping[str, Any] | None
     ) -> PresentationContent:
+        outline_supplied = isinstance(raw, PresentationContent) or (
+            isinstance(raw, Mapping) and "outline" in raw and raw["outline"] is not None
+        )
         if raw is None:
             content = PresentationContent()
         elif isinstance(raw, PresentationContent):
@@ -745,6 +804,21 @@ class KnowledgeService:
                 _lift_validation_error(exc, default_code="presentation_invalid")
 
         self._validate_presentation_refs(entry_id, content)
+        if content.deck_asset_id is not None and entry_id is not None:
+            deck_asset = self._store.asset(entry_id, content.deck_asset_id)
+            authoritative = self._outline_for_deck(deck_asset)
+            if not outline_supplied or content.outline == PresentationOutline():
+                content = content.evolve(outline=authoritative)
+            elif content.outline != authoritative:
+                raise DomainValidationError(
+                    "presentation outline must match the uploaded deck",
+                    code="outline_mismatch",
+                )
+        elif content.deck_asset_id is None and content.outline != PresentationOutline():
+            raise DomainValidationError(
+                "a presentation requires a deck before setting an outline",
+                code="presentation_deck_required",
+            )
         return content
 
     def _validate_presentation_refs(
@@ -1504,13 +1578,13 @@ class KnowledgeService:
                         "a video demo requires a video before publishing",
                         code="video_required",
                     )
-                if entry.kind is KnowledgeKind.PRESENTATION and (
-                    pres is None or pres.deck_asset_id is None
-                ):
-                    raise DomainValidationError(
-                        "a presentation requires a deck before publishing",
-                        code="presentation_deck_required",
-                    )
+                if entry.kind is KnowledgeKind.PRESENTATION:
+                    if pres is None or pres.deck_asset_id is None:
+                        raise DomainValidationError(
+                            "a presentation requires a deck before publishing",
+                            code="presentation_deck_required",
+                        )
+                    self._validate_presentation_refs(entry.id, pres)
                 digest = canonical_hash(
                     {
                         "kind": entry.kind.value,
@@ -1934,7 +2008,7 @@ class KnowledgeService:
             return limits.max_video_bytes
         if declared in PRESENTATION_TYPES or kind == "presentation":
             return limits.max_presentation_bytes
-        if kind == "document":
+        if kind == "document" or declared == OOXML_DOCX_TYPE:
             return limits.max_document_bytes
         return limits.max_attachment_bytes
 
@@ -1945,7 +2019,7 @@ class KnowledgeService:
         if kind == "image":
             return IMAGE_TYPES
         if kind == "document":
-            return (ATTACHMENT_TYPES - IMAGE_TYPES) | TEXT_DECLARATIONS
+            return DOCUMENT_TYPES | TEXT_DECLARATIONS
         return ATTACHMENT_TYPES | TEXT_DECLARATIONS
 
     @staticmethod
@@ -2138,20 +2212,35 @@ class KnowledgeService:
                     principal, entry.id, cid, "upload_overrun", "more bytes than were declared"
                 )
             if upload.received == 0:
-                found = sniff(data[:HEAD_BYTES])
                 if (
-                    found is None
-                    or not check_declared(upload.declared_type, found)
-                    or not self._matches_upload_kind(upload.kind, found)
+                    len(data) >= 4
+                    and data[:4] == b"\xd0\xcf\x11\xe0"
+                    and upload.declared_type in OOXML_TYPES
                 ):
                     self._abort(upload)
                     raise self._reject(
                         principal,
                         entry.id,
                         cid,
-                        "type_mismatch" if found is not None else "type_not_allowed",
-                        "the content is not the declared type or is not allowed",
+                        "office_encrypted",
+                        "encrypted Office packages are not allowed",
                     )
+                is_zip_prefix = data[: min(len(data), 4)] == b"PK\x03\x04"[: min(len(data), 4)]
+                if not is_zip_prefix:
+                    found = sniff(data[:HEAD_BYTES])
+                    if (
+                        found is None
+                        or not check_declared(upload.declared_type, found)
+                        or not self._matches_upload_kind(upload.kind, found)
+                    ):
+                        self._abort(upload)
+                        raise self._reject(
+                            principal,
+                            entry.id,
+                            cid,
+                            "type_mismatch" if found is not None else "type_not_allowed",
+                            "the content is not the declared type or is not allowed",
+                        )
             path = self._blobs.stage(upload.id)
             with path.open("ab") as handle:
                 handle.write(data)
@@ -2175,7 +2264,32 @@ class KnowledgeService:
                     principal, entry.id, cid, "upload_incomplete", "not every byte has arrived"
                 )
             head = self._blobs.head(upload.id, HEAD_BYTES)
-            found = sniff(head)
+            limits = self._limits
+            inspection = None
+            if head[:4] == b"\xd0\xcf\x11\xe0" and upload.declared_type in OOXML_TYPES:
+                self._abort(upload)
+                raise self._reject(
+                    principal,
+                    entry.id,
+                    cid,
+                    "office_encrypted",
+                    "encrypted Office packages are not allowed",
+                )
+            if head[:4] == b"PK\x03\x04":
+                staged_path = self._blobs.stage(upload.id)
+                try:
+                    inspection = inspect_ooxml(
+                        staged_path,
+                        max_bytes=upload.declared_size,
+                        limits=self._ooxml_limits(limits),
+                    )
+                except UploadRejectedError as exc:
+                    self._abort(upload)
+                    raise self._reject(principal, entry.id, cid, exc.code, exc.message) from None
+                found: str | None = inspection.media_type
+            else:
+                found = sniff(head)
+
             if found is None or not check_declared(upload.declared_type, found):
                 self._abort(upload)
                 raise self._reject(
@@ -2190,6 +2304,58 @@ class KnowledgeService:
                 raise self._reject(
                     principal, entry.id, cid, "type_mismatch", "the content does not fit the kind"
                 )
+
+            asset_outline: PresentationOutline | None = None
+            new_thumb_asset: Asset | None = None
+            if inspection is not None and inspection.outline is not None:
+                asset_outline = inspection.outline
+                if entry.kind is KnowledgeKind.PRESENTATION and inspection.thumbnail is not None:
+                    thumb = inspection.thumbnail
+                    thumb_digest = "sha256:" + hashlib.sha256(thumb.data).hexdigest()
+                    existing_assets = self._store.assets(entry.id)
+                    existing_thumb = next(
+                        (
+                            a
+                            for a in existing_assets
+                            if a.kind == "image" and a.digest == thumb_digest
+                        ),
+                        None,
+                    )
+                    if existing_thumb is not None:
+                        thumb_asset_id = existing_thumb.id
+                    else:
+                        if len(existing_assets) + 2 > limits.max_assets_per_entry:
+                            self._abort(upload)
+                            raise self._reject(
+                                principal,
+                                entry.id,
+                                cid,
+                                "too_many_assets",
+                                "the entry holds too many assets",
+                            )
+                        try:
+                            self._check_quota(entry.tenant, len(thumb.data), limits=limits)
+                        except KnowledgeQuotaError:
+                            self._abort(upload)
+                            raise
+                        thumb_id = self._ids.new_id(IdPrefix.ASSET)
+                        self._blobs.stage(thumb_id).write_bytes(thumb.data)
+                        t_digest, t_size, _ = self._blobs.commit(thumb_id)
+                        new_thumb_asset = Asset(
+                            id=thumb_id,
+                            entry_id=entry.id,
+                            tenant=entry.tenant,
+                            kind="image",
+                            name=safe_filename(thumb.name),
+                            media_type=thumb.media_type,
+                            size=t_size,
+                            digest=t_digest,
+                            created_by=principal.id,
+                            created_at=self._clock.now(),
+                        )
+                        thumb_asset_id = new_thumb_asset.id
+                    asset_outline = asset_outline.evolve(thumbnail_asset_id=thumb_asset_id)
+
             digest, size, _ = self._blobs.commit(upload.id)
             asset = Asset(
                 id=upload.id,
@@ -2202,8 +2368,11 @@ class KnowledgeService:
                 digest=digest,
                 created_by=principal.id,
                 created_at=self._clock.now(),
+                outline=asset_outline,
             )
             self._store.delete_upload(upload.id)  # the quota now counts the asset, not the upload
+            if new_thumb_asset is not None:
+                self._store.add_asset(new_thumb_asset)
             self._store.add_asset(asset)
             if upload.kind == "video" and entry.kind is KnowledgeKind.SCENARIO:
                 self._replace_video(
@@ -2247,15 +2416,25 @@ class KnowledgeService:
         self._need(principal, KNOWLEDGE_PUBLISH, "knowledge.asset.remove")
         with self._lock, self._attempt("knowledge.asset.remove", principal, entry_id, cid):
             entry, right = self._entry(principal, entry_id, Right.EDIT)
-            self._store.asset(entry.id, asset_id)  # AssetNotFoundError
+            target_asset = self._store.asset(entry.id, asset_id)  # AssetNotFoundError
+            published_ids = (
+                self._published_asset_ids(entry.id)
+                if entry.kind is not KnowledgeKind.SCENARIO
+                else frozenset()
+            )
+            draft_ids = (
+                entry.draft.referenced_asset_ids()
+                if entry.kind is not KnowledgeKind.SCENARIO and entry.draft is not None
+                else frozenset()
+            )
             if entry.kind is not KnowledgeKind.SCENARIO:
-                if asset_id in self._published_asset_ids(entry.id):
+                if asset_id in published_ids:
                     raise EntryStateError(
                         "cannot remove an asset referenced by a published version",
                         code="asset_in_published_version",
                         details={"asset_id": asset_id},
                     )
-                if entry.draft is not None and asset_id in entry.draft.referenced_asset_ids():
+                if asset_id in draft_ids:
                     raise EntryStateError(
                         "detach the asset from draft content before removing it",
                         code="asset_in_use",
@@ -2265,6 +2444,23 @@ class KnowledgeService:
                 entry = self._replace_video(entry, None)  # drops the asset as well
             else:
                 self._drop_asset(entry.id, asset_id)
+                thumb_id = (
+                    target_asset.outline.thumbnail_asset_id
+                    if target_asset.outline is not None
+                    else None
+                )
+                if (
+                    thumb_id is not None
+                    and thumb_id not in published_ids
+                    and thumb_id not in draft_ids
+                ):
+                    still_used = any(
+                        a.outline is not None and a.outline.thumbnail_asset_id == thumb_id
+                        for a in self._store.assets(entry.id)
+                    )
+                    if not still_used:
+                        with contextlib.suppress(AssetNotFoundError):
+                            self._drop_asset(entry.id, thumb_id)
             self._emit(
                 "knowledge.asset.remove", entry.id, principal, cid, details={"asset_id": asset_id}
             )

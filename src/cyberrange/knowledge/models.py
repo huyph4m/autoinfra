@@ -685,6 +685,7 @@ class Asset(DomainModel):
     digest: ContentHash
     created_by: Name
     created_at: UtcDatetime
+    outline: PresentationOutline | None = None
 
 
 class Upload(DomainModel):
