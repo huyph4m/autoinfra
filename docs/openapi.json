@@ -558,7 +558,9 @@
           "kind": {
             "enum": [
               "video",
-              "attachment"
+              "attachment",
+              "image",
+              "document"
             ],
             "title": "Kind",
             "type": "string"
@@ -1158,6 +1160,266 @@
           "readings"
         ],
         "title": "BaselineRequest",
+        "type": "object"
+      },
+      "BlogBlockRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "alt": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alt"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "video",
+              "document",
+              "image"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "maxLength": 600000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoRefRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "BlogBlockRequest",
+        "type": "object"
+      },
+      "BlogBlockView": {
+        "additionalProperties": false,
+        "properties": {
+          "alt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alt"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "html": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Safe HTML for text blocks: scripts and unsafe schemes neutralized.",
+            "title": "Html"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "video",
+              "document",
+              "image"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "title": "BlogBlockView",
+        "type": "object"
+      },
+      "BlogContentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BlogBlockRequest"
+            },
+            "maxItems": 500,
+            "title": "Blocks",
+            "type": "array"
+          },
+          "cover_asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Asset Id"
+          }
+        },
+        "title": "BlogContentRequest",
+        "type": "object"
+      },
+      "BlogContentView": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BlogBlockView"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "cover_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Asset Id"
+          }
+        },
+        "required": [
+          "cover_asset_id",
+          "blocks"
+        ],
+        "title": "BlogContentView",
         "type": "object"
       },
       "BusinessBaselineIn": {
@@ -2494,6 +2756,113 @@
         "title": "DiffView",
         "type": "object"
       },
+      "DraftView": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "blog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlogContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "change_note": {
+            "title": "Change Note",
+            "type": "string"
+          },
+          "difficulty": {
+            "title": "Difficulty",
+            "type": "string"
+          },
+          "estimated_duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Duration Minutes"
+          },
+          "estimated_resources": {
+            "$ref": "#/components/schemas/ResourcesView"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresentationContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "products": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "video_demo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoDemoContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "category",
+          "tags",
+          "products",
+          "difficulty",
+          "estimated_duration_minutes",
+          "estimated_resources",
+          "change_note",
+          "author",
+          "updated_at"
+        ],
+        "title": "DraftView",
+        "type": "object"
+      },
       "DuplicateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2750,6 +3119,28 @@
         "title": "EntryAudience",
         "type": "string"
       },
+      "EntryCountsView": {
+        "additionalProperties": false,
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_kind"
+        ],
+        "title": "EntryCountsView",
+        "type": "object"
+      },
       "EntryList": {
         "additionalProperties": false,
         "properties": {
@@ -2757,6 +3148,14 @@
             "description": "Items on this page.",
             "title": "Count",
             "type": "integer"
+          },
+          "counts_by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Visible entry counts per kind under the non-kind filters.",
+            "title": "Counts By Kind",
+            "type": "object"
           },
           "items": {
             "items": {
@@ -2804,6 +3203,7 @@
       },
       "EntryStatus": {
         "enum": [
+          "draft",
           "published",
           "unpublished"
         ],
@@ -2856,6 +3256,9 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/KnowledgeKind"
+          },
           "owner": {
             "title": "Owner",
             "type": "string"
@@ -2868,9 +3271,16 @@
             "type": "array"
           },
           "published_at": {
-            "format": "date-time",
-            "title": "Published At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "right": {
             "$ref": "#/components/schemas/Right",
@@ -2913,6 +3323,7 @@
         },
         "required": [
           "id",
+          "kind",
           "tenant",
           "owner",
           "status",
@@ -2951,6 +3362,16 @@
             "title": "Author",
             "type": "string"
           },
+          "blog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlogContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -2968,6 +3389,17 @@
             "title": "Difficulty",
             "type": "string"
           },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Working draft shown only to holders of edit or manage rights."
+          },
           "estimated_duration_minutes": {
             "anyOf": [
               {
@@ -2982,6 +3414,12 @@
           "estimated_resources": {
             "$ref": "#/components/schemas/ResourcesView"
           },
+          "has_unpublished_draft": {
+            "default": false,
+            "description": "True for editors/curators when unpublished draft edits exist.",
+            "title": "Has Unpublished Draft",
+            "type": "boolean"
+          },
           "has_video": {
             "title": "Has Video",
             "type": "boolean"
@@ -2989,6 +3427,9 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/KnowledgeKind"
           },
           "manage": {
             "description": "The caller may unpublish and re-share (owner or curator).",
@@ -2999,6 +3440,16 @@
             "title": "Owner",
             "type": "string"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresentationContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "products": {
             "items": {
               "type": "string"
@@ -3007,14 +3458,41 @@
             "type": "array"
           },
           "published_at": {
-            "format": "date-time",
-            "title": "Published At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "related_entries": {
+            "description": "Related entries visible to the caller (others omitted without hint).",
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntryView"
+            },
+            "title": "Related Entries",
+            "type": "array"
+          },
+          "revision": {
+            "description": "Entry compare-and-set revision.",
+            "title": "Revision",
+            "type": "integer"
           },
           "revision_digest": {
-            "description": "Content hash of the pinned approved revision.",
-            "title": "Revision Digest",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Content hash of the active published version (None on a v0 draft).",
+            "title": "Revision Digest"
           },
           "right": {
             "$ref": "#/components/schemas/Right",
@@ -3080,7 +3558,14 @@
             "type": "string"
           },
           "topology": {
-            "$ref": "#/components/schemas/TopologySummary"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopologySummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "format": "date-time",
@@ -3100,10 +3585,21 @@
                 "type": "null"
               }
             ]
+          },
+          "video_demo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoDemoContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
+          "kind",
           "tenant",
           "owner",
           "status",
@@ -3125,6 +3621,7 @@
           "created_at",
           "updated_at",
           "manage",
+          "revision",
           "revision_digest",
           "source_scenario_id",
           "source_revision_id",
@@ -4549,6 +5046,17 @@
         "title": "JobView",
         "type": "object"
       },
+      "KnowledgeKind": {
+        "description": "Kind of Knowledge Center entry (amendment A4.6, T68).",
+        "enum": [
+          "scenario",
+          "blog",
+          "presentation",
+          "video_demo"
+        ],
+        "title": "KnowledgeKind",
+        "type": "string"
+      },
       "LaunchBody": {
         "additionalProperties": false,
         "properties": {
@@ -4969,7 +5477,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 20,
+            "maxItems": 30,
             "title": "Products",
             "type": "array"
           },
@@ -4995,7 +5503,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 20,
+            "maxItems": 30,
             "title": "Tags",
             "type": "array"
           },
@@ -5470,6 +5978,194 @@
         "title": "PolicyView",
         "type": "object"
       },
+      "PresentationContentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deck_asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deck Asset Id"
+          },
+          "outline": {
+            "$ref": "#/components/schemas/PresentationOutlineRequest"
+          },
+          "pdf_asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Asset Id"
+          }
+        },
+        "title": "PresentationContentRequest",
+        "type": "object"
+      },
+      "PresentationContentView": {
+        "additionalProperties": false,
+        "properties": {
+          "deck_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deck Asset Id"
+          },
+          "outline": {
+            "$ref": "#/components/schemas/PresentationOutlineView"
+          },
+          "pdf_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Asset Id"
+          }
+        },
+        "required": [
+          "deck_asset_id",
+          "pdf_asset_id",
+          "outline"
+        ],
+        "title": "PresentationContentView",
+        "type": "object"
+      },
+      "PresentationOutlineRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "slide_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Slide Count",
+            "type": "integer"
+          },
+          "slides": {
+            "items": {
+              "$ref": "#/components/schemas/PresentationSlideRequest"
+            },
+            "maxItems": 600,
+            "title": "Slides",
+            "type": "array"
+          },
+          "thumbnail_asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Asset Id"
+          }
+        },
+        "title": "PresentationOutlineRequest",
+        "type": "object"
+      },
+      "PresentationOutlineView": {
+        "additionalProperties": false,
+        "properties": {
+          "slide_count": {
+            "title": "Slide Count",
+            "type": "integer"
+          },
+          "slides": {
+            "items": {
+              "$ref": "#/components/schemas/PresentationSlideView"
+            },
+            "title": "Slides",
+            "type": "array"
+          },
+          "thumbnail_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Asset Id"
+          }
+        },
+        "required": [
+          "slide_count",
+          "slides",
+          "thumbnail_asset_id"
+        ],
+        "title": "PresentationOutlineView",
+        "type": "object"
+      },
+      "PresentationSlideRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "notes": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "PresentationSlideRequest",
+        "type": "object"
+      },
+      "PresentationSlideView": {
+        "additionalProperties": false,
+        "properties": {
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "notes"
+        ],
+        "title": "PresentationSlideView",
+        "type": "object"
+      },
       "PreviewRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5637,9 +6333,62 @@
         "title": "ProvisionRequest",
         "type": "object"
       },
+      "PublishDraftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "change_note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Note"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          }
+        },
+        "title": "PublishDraftRequest",
+        "type": "object"
+      },
       "PublishRequest": {
         "additionalProperties": false,
         "properties": {
+          "blog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlogContentRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "category": {
             "maxLength": 40,
             "minLength": 1,
@@ -5679,12 +6428,35 @@
           "estimated_resources": {
             "$ref": "#/components/schemas/ResourcesRequest"
           },
+          "kind": {
+            "$ref": "#/components/schemas/KnowledgeKind",
+            "default": "scenario",
+            "description": "Entry kind; defaults to scenario (one-step publish). Other kinds start as draft."
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresentationContentRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "products": {
             "items": {
               "type": "string"
             },
-            "maxItems": 20,
+            "maxItems": 30,
             "title": "Products",
+            "type": "array"
+          },
+          "related_entry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Related Entry Ids",
             "type": "array"
           },
           "revision_id": {
@@ -5701,22 +6473,29 @@
             "title": "Revision Id"
           },
           "scenario_id": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Scenario Id",
-            "type": "string"
-          },
-          "script": {
             "anyOf": [
               {
-                "maxLength": 300000,
+                "maxLength": 100,
+                "minLength": 1,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The demo script (Markdown).",
+            "title": "Scenario Id"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "maxLength": 600000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The demo script (Markdown, scenario only).",
             "title": "Script"
           },
           "sharing": {
@@ -5732,7 +6511,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 20,
+            "maxItems": 30,
             "title": "Tags",
             "type": "array"
           },
@@ -5741,12 +6520,21 @@
             "minLength": 1,
             "title": "Title",
             "type": "string"
+          },
+          "video_demo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoDemoContentRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "title",
-          "category",
-          "scenario_id"
+          "category"
         ],
         "title": "PublishRequest",
         "type": "object"
@@ -6224,6 +7012,62 @@
           "manifest"
         ],
         "title": "RegisterRequest",
+        "type": "object"
+      },
+      "RelatedEntriesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "related_entry_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Related Entry Ids",
+            "type": "array"
+          }
+        },
+        "title": "RelatedEntriesRequest",
+        "type": "object"
+      },
+      "RelatedEntryView": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/KnowledgeKind"
+          },
+          "right": {
+            "$ref": "#/components/schemas/Right"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EntryStatus"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "title",
+          "summary",
+          "category",
+          "right"
+        ],
+        "title": "RelatedEntryView",
         "type": "object"
       },
       "RenderedConfigView": {
@@ -7591,46 +8435,6 @@
         "title": "SampleView",
         "type": "object"
       },
-      "SaveDraftRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "comment": {
-            "default": "",
-            "maxLength": 4000,
-            "title": "Comment",
-            "type": "string"
-          },
-          "expected_version": {
-            "description": "The scenario's current version; a stale one is 409 version_conflict.",
-            "minimum": 1.0,
-            "title": "Expected Version",
-            "type": "integer"
-          },
-          "layout": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Layout"
-          },
-          "topology": {
-            "additionalProperties": true,
-            "title": "Topology",
-            "type": "object"
-          }
-        },
-        "required": [
-          "topology",
-          "expected_version"
-        ],
-        "title": "SaveDraftRequest",
-        "type": "object"
-      },
       "SaveLayoutRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8170,7 +8974,7 @@
             "title": "Expected Version"
           },
           "markdown": {
-            "maxLength": 300000,
+            "maxLength": 600000,
             "title": "Markdown",
             "type": "string"
           }
@@ -9654,7 +10458,9 @@
           "kind": {
             "enum": [
               "video",
-              "attachment"
+              "attachment",
+              "image",
+              "document"
             ],
             "title": "Kind",
             "type": "string"
@@ -9707,7 +10513,9 @@
           "kind": {
             "enum": [
               "video",
-              "attachment"
+              "attachment",
+              "image",
+              "document"
             ],
             "title": "Kind",
             "type": "string"
@@ -10337,6 +11145,16 @@
             "title": "Author",
             "type": "string"
           },
+          "blog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlogContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -10349,9 +11167,22 @@
             "title": "Difficulty",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/KnowledgeKind"
+          },
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresentationContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "products": {
             "items": {
@@ -10383,10 +11214,21 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "video_demo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoDemoContentView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "number",
+          "kind",
           "title",
           "summary",
           "category",
@@ -10401,11 +11243,144 @@
         "title": "VersionView",
         "type": "object"
       },
+      "VideoChapterRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "timestamp_seconds": {
+            "title": "Timestamp Seconds",
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "timestamp_seconds"
+        ],
+        "title": "VideoChapterRequest",
+        "type": "object"
+      },
+      "VideoChapterView": {
+        "additionalProperties": false,
+        "properties": {
+          "timestamp_seconds": {
+            "title": "Timestamp Seconds",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "timestamp_seconds"
+        ],
+        "title": "VideoChapterView",
+        "type": "object"
+      },
+      "VideoDemoContentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/VideoChapterRequest"
+            },
+            "maxItems": 500,
+            "title": "Chapters",
+            "type": "array"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 600000,
+            "title": "Description",
+            "type": "string"
+          },
+          "poster_asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Asset Id"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoRefRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "VideoDemoContentRequest",
+        "type": "object"
+      },
+      "VideoDemoContentView": {
+        "additionalProperties": false,
+        "properties": {
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/VideoChapterView"
+            },
+            "title": "Chapters",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "description_html": {
+            "description": "Safe HTML rendered from the Markdown description.",
+            "title": "Description Html",
+            "type": "string"
+          },
+          "poster_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Asset Id"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "video",
+          "poster_asset_id",
+          "description",
+          "description_html",
+          "chapters"
+        ],
+        "title": "VideoDemoContentView",
+        "type": "object"
+      },
       "VideoLinkRequest": {
         "additionalProperties": false,
         "properties": {
           "url": {
-            "maxLength": 2048,
+            "maxLength": 4096,
             "minLength": 1,
             "title": "Url",
             "type": "string"
@@ -10415,6 +11390,48 @@
           "url"
         ],
         "title": "VideoLinkRequest",
+        "type": "object"
+      },
+      "VideoRefRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "kind": {
+            "enum": [
+              "link",
+              "asset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "VideoRefRequest",
         "type": "object"
       },
       "VideoView": {
@@ -10809,6 +11826,141 @@
         "title": "SharingView",
         "type": "object"
       },
+      "cyberrange__api__routers__knowledge__SaveDraftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "blog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlogContentRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "change_note": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Change Note",
+            "type": "string"
+          },
+          "difficulty": {
+            "default": "intermediate",
+            "enum": [
+              "beginner",
+              "intermediate",
+              "advanced",
+              "expert"
+            ],
+            "title": "Difficulty",
+            "type": "string"
+          },
+          "estimated_duration_minutes": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Duration Minutes"
+          },
+          "estimated_resources": {
+            "$ref": "#/components/schemas/ResourcesRequest"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresentationContentRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "products": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Products",
+            "type": "array"
+          },
+          "related_entry_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Entry Ids"
+          },
+          "summary": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 30,
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "video_demo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoDemoContentRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "category"
+        ],
+        "title": "SaveDraftRequest",
+        "type": "object"
+      },
       "cyberrange__api__routers__knowledge__SharingRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10824,7 +11976,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 100,
+            "maxItems": 200,
             "title": "Users",
             "type": "array"
           }
@@ -10892,6 +12044,46 @@
           "conditional"
         ],
         "title": "GrantView",
+        "type": "object"
+      },
+      "cyberrange__api__routers__scenarios__SaveDraftRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Comment",
+            "type": "string"
+          },
+          "expected_version": {
+            "description": "The scenario's current version; a stale one is 409 version_conflict.",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout"
+          },
+          "topology": {
+            "additionalProperties": true,
+            "title": "Topology",
+            "type": "object"
+          }
+        },
+        "required": [
+          "topology",
+          "expected_version"
+        ],
+        "title": "SaveDraftRequest",
         "type": "object"
       },
       "cyberrange__api__routers__scenarios__SharingRequest": {
@@ -18005,9 +19197,25 @@
     },
     "/api/v1/knowledge/entries": {
       "get": {
-        "description": "Tenant- and audience-scoped; ``q`` searches title, summary, category, tags, products and\nthe demo script. Default order: title, then ID. Unpublished entries are listed only to their\nowner and the tenant's curators, with ``status=unpublished``.",
+        "description": "Tenant- and audience-scoped; ``q`` searches title, summary, category, tags, products and\nbody text. Default order: title, then ID. Draft and unpublished entries are listed only to\ntheir owner and the tenant's curators, with ``status=draft`` or ``status=unpublished``.",
         "operationId": "list_entries_api_v1_knowledge_entries_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/KnowledgeKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
           {
             "in": "query",
             "name": "category",
@@ -18058,12 +19266,35 @@
           },
           {
             "in": "query",
+            "name": "difficulty",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "beginner",
+                    "intermediate",
+                    "advanced",
+                    "expert"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Difficulty"
+            }
+          },
+          {
+            "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
                   "enum": [
+                    "draft",
                     "published",
                     "unpublished"
                   ],
@@ -18322,13 +19553,304 @@
             "description": "Invalid request or document."
           }
         },
-        "summary": "Publish an approved scenario revision as a library entry (version 1)",
+        "summary": "Publish a scenario entry (default) or create a draft blog / video_demo / presentation",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/v1/knowledge/entries/counts": {
+      "get": {
+        "operationId": "entry_counts_api_v1_knowledge_entries_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "product",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "difficulty",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "beginner",
+                    "intermediate",
+                    "advanced",
+                    "expert"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Difficulty"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "published",
+                    "unpublished"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryCountsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Visible entry counts per kind (zero hint of entries outside the caller's scope)",
         "tags": [
           "knowledge"
         ]
       }
     },
     "/api/v1/knowledge/entries/{entry_id}": {
+      "delete": {
+        "operationId": "delete_draft_entry_api_v1_knowledge_entries__entry_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Revision"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Delete a draft entry, removing its assets and freeing tenant quota",
+        "tags": [
+          "knowledge"
+        ]
+      },
       "get": {
         "operationId": "get_entry_api_v1_knowledge_entries__entry_id__get",
         "parameters": [
@@ -18711,9 +20233,111 @@
         ]
       }
     },
+    "/api/v1/knowledge/entries/{entry_id}/draft": {
+      "put": {
+        "operationId": "save_entry_draft_api_v1_knowledge_entries__entry_id__draft_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/cyberrange__api__routers__knowledge__SaveDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Replace working draft metadata and content (blog, video_demo or presentation)",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
     "/api/v1/knowledge/entries/{entry_id}/launch": {
       "post": {
-        "description": "Needs the *use* right on the entry. The copy is approved on the spot only when the caller\nholds the submit and approve permissions; otherwise the copy is kept as a draft and the\nanswer is 409 ``copy_needs_approval`` naming it (launch refuses unapproved content).\nEverything after that is the instance launch of ``POST /instances``, unchanged.",
+        "description": "Needs the *use* right on a published ``scenario`` entry. The copy is approved on the spot\nonly when the caller holds the submit and approve permissions; otherwise the copy is kept as\na draft and the answer is 409 ``copy_needs_approval`` naming it (launch refuses unapproved\ncontent). Everything after that is the instance launch of ``POST /instances``, unchanged.",
         "operationId": "launch_entry_api_v1_knowledge_entries__entry_id__launch_post",
         "parameters": [
           {
@@ -18824,7 +20448,229 @@
             "description": "Invalid request or document."
           }
         },
-        "summary": "Use the entry, then launch it through the normal instance launch checks",
+        "summary": "Use a scenario entry, then launch it through the normal instance launch checks",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/v1/knowledge/entries/{entry_id}/publish": {
+      "post": {
+        "operationId": "publish_entry_draft_api_v1_knowledge_entries__entry_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishDraftRequest",
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Publish a draft as immutable v1, or publish staged draft edits as the next version",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/v1/knowledge/entries/{entry_id}/related": {
+      "put": {
+        "operationId": "set_related_entries_api_v1_knowledge_entries__entry_id__related_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelatedEntriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Set related entries (invisible related entries are omitted for readers)",
         "tags": [
           "knowledge"
         ]
@@ -19597,7 +21443,7 @@
             "description": "Invalid request or document."
           }
         },
-        "summary": "Declare an upload of a demo video or an attachment (chunked)",
+        "summary": "Declare an upload of a video, image, document or attachment (chunked)",
         "tags": [
           "knowledge"
         ]
@@ -19717,7 +21563,7 @@
             "description": "Invalid request or document."
           }
         },
-        "summary": "Copy the entry into a new scenario of the caller's own (needs the use right)",
+        "summary": "Copy a scenario entry into a new scenario of the caller's own (needs the use right)",
         "tags": [
           "knowledge"
         ]
@@ -31512,7 +33358,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SaveDraftRequest"
+                "$ref": "#/components/schemas/cyberrange__api__routers__scenarios__SaveDraftRequest"
               }
             }
           },
