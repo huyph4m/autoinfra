@@ -87,11 +87,20 @@ describe('T62 & T83 Knowledge Center feature registration, kind registry & pure 
     expect(scenarioMod.supportedRights).toEqual(['view', 'use', 'edit'])
     expect(scenarioMod.createModal).toBeTruthy()
 
-    const blogFallback = getKnowledgeKindModule('blog', kinds)
-    expect(blogFallback.isFallback).toBe(true)
-    expect(blogFallback.createMode).toBe('draft')
-    expect(blogFallback.supportsDraft).toBe(true)
-    expect(blogFallback.supportedRights).toEqual(['view', 'edit'])
+    const blogMod = getKnowledgeKindModule('blog', kinds)
+    expect(blogMod.isFallback).toBeUndefined()
+    expect(blogMod.createMode).toBe('draft')
+    expect(blogMod.supportsDraft).toBe(true)
+    expect(blogMod.supportedRights).toEqual(['view', 'edit'])
+
+    const videoDemoMod = getKnowledgeKindModule('video_demo', kinds)
+    expect(videoDemoMod.isFallback).toBeUndefined()
+    expect(videoDemoMod.createMode).toBe('draft')
+    expect(videoDemoMod.supportsDraft).toBe(true)
+    expect(videoDemoMod.supportedRights).toEqual(['view', 'edit'])
+
+    const presentationFallback = getKnowledgeKindModule('presentation', kinds)
+    expect(presentationFallback.isFallback).toBe(true)
   })
 
   it('registers a dummy kind solely by adding a folder under kinds/, with zero other files modified (T83 c2)', async () => {
