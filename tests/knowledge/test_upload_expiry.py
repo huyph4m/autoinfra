@@ -119,3 +119,20 @@ def test_nobody_copies_an_entry_they_cannot_list(world: World) -> None:
         with pytest.raises(Exception) as denied:
             world.service.use_right(who, eid)
         assert getattr(denied.value, "code", "") == "policy_denied"
+
+
+def test_live_limits_provider_applies_to_next_upload_without_interrupting_in_progress(
+    tmp_path: Path,
+) -> None:
+    box = {"limits": Limits(max_attachment_bytes=4096, upload_ttl_seconds=3600)}
+    w = build(tmp_path, "memory", limits=lambda: box["limits"])
+    eid = w.publish(ALICE).entry.id
+    payload = PDF + b"%" * (2000 - len(PDF))
+    started = declare(w, eid, size=len(payload))
+    box["limits"] = Limits(max_attachment_bytes=500, upload_ttl_seconds=60)
+    with pytest.raises(UploadRejectedError) as over:
+        declare(w, eid, size=1000)
+    assert over.value.code == "upload_too_large"
+    w.clock.advance(120)
+    w.service.append_chunk(ALICE, started.id, 0, payload)
+    assert w.service.complete_upload(ALICE, started.id).size == len(payload)

@@ -701,3 +701,4 @@ class Upload(DomainModel):
     declared_size: PositiveInt
     received: Annotated[int, Field(ge=0)] = 0
     created_at: UtcDatetime
+    expires_at: UtcDatetime | None = None

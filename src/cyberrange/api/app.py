@@ -17,6 +17,7 @@ Authorization is always the policy engine, tenant scoping is always applied (see
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -95,29 +96,81 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        runner = None
-        if settings.health_scheduler:
-            runner = SchedulerThread(
-                HealthScheduler(services.integration_health),
-                period_seconds=settings.health_period_seconds,
-            )
-            app.state.health_thread = runner
-            runner.start()
-        sweeper = None
-        if settings.instance_sweeper:
-            sweeper = SweeperThread(
-                services.instance_sweeper,
-                period_seconds=settings.instance_sweeper_period_seconds,
-            )
-            app.state.instance_sweeper_thread = sweeper
-            sweeper.start()
+        live = services.platform_settings.live
+        lifecycle_lock = threading.Lock()
+        active = True
+        runner: SchedulerThread | None = None
+        sweeper: SweeperThread | None = None
+
+        def sync_health() -> None:
+            nonlocal runner
+            if not active:
+                return
+            if live.health_scheduler_enabled():
+                if runner is None or not runner.alive:
+                    runner = SchedulerThread(
+                        HealthScheduler(services.integration_health),
+                        period_seconds=live.health_period_seconds,
+                    )
+                    app.state.health_thread = runner
+                    runner.start()
+                else:
+                    runner.wake()
+            elif runner is not None:
+                runner.stop()
+                runner = None
+                if hasattr(app.state, "health_thread"):
+                    delattr(app.state, "health_thread")
+
+        def sync_sweeper() -> None:
+            nonlocal sweeper
+            if not active:
+                return
+            if live.instance_sweeper_enabled():
+                if sweeper is None or not sweeper.alive:
+                    sweeper = SweeperThread(
+                        services.instance_sweeper,
+                        period_seconds=live.instance_sweeper_period_seconds,
+                    )
+                    app.state.instance_sweeper_thread = sweeper
+                    sweeper.start()
+                else:
+                    sweeper.wake()
+            elif sweeper is not None:
+                sweeper.stop()
+                sweeper = None
+                if hasattr(app.state, "instance_sweeper_thread"):
+                    delattr(app.state, "instance_sweeper_thread")
+
+        def on_scheduler_setting_change(_event: Any) -> None:
+            with lifecycle_lock:
+                sync_health()
+                sync_sweeper()
+
+        with lifecycle_lock:
+            sync_health()
+            sync_sweeper()
+        unsubscribe = live.subscribe(
+            on_scheduler_setting_change,
+            keys=(
+                "health_scheduler",
+                "health_period_seconds",
+                "instance_sweeper",
+                "instance_sweeper_period_seconds",
+            ),
+        )
         try:
             yield
         finally:
-            if sweeper is not None:
-                sweeper.stop()
-            if runner is not None:
-                runner.stop()
+            unsubscribe()
+            with lifecycle_lock:
+                active = False
+                if sweeper is not None:
+                    sweeper.stop()
+                    sweeper = None
+                if runner is not None:
+                    runner.stop()
+                    runner = None
             services.close()
 
     app = FastAPI(

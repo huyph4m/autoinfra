@@ -23,6 +23,7 @@ from cyberrange.domain import (
     RecordingAuditSink,
     Role,
     SequentialIdFactory,
+    SettingApply,
 )
 from cyberrange.inventory import sample_inventory_text
 from cyberrange.platform_settings import (
@@ -163,9 +164,14 @@ def test_every_editable_item_stores_valid_value_and_is_effective_after_restart(
             assert not replayed
             assert updated.has_stored_value is True
             assert updated.stored_value == new_val
-            # Before restart in T70, effective_value is unchanged and pending_restart is True.
-            assert updated.pending_restart is True
-            assert updated.pending_value == new_val
+            if updated.entry.apply is SettingApply.LIVE:
+                assert updated.effective_value == new_val, key
+                assert updated.source is SettingSource.SETTINGS, key
+                assert updated.pending_restart is False, key
+                assert updated.pending_value is None, key
+            else:
+                assert updated.pending_restart is True, key
+                assert updated.pending_value == new_val, key
         assert len(audit.find(action="settings.update", outcome=AuditOutcome.SUCCESS)) == len(
             editable_keys
         )

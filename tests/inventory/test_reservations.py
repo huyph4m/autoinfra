@@ -21,6 +21,7 @@ from cyberrange.domain import (
 from cyberrange.inventory import (
     AllocationKind,
     AllocationRequest,
+    DynamicQuotaLimits,
     NoApprovalRequired,
     RequireApproval,
     ReservationService,
@@ -766,3 +767,42 @@ def test_release_guards_against_the_wrong_reservation(env: Env) -> None:
     # the correct reservation id releases it
     done = env.allocations.release(alloc.id, actor="a", expected_reservation_id=a.record.id)
     assert not done.is_live
+
+
+def test_dynamic_quota_limits_applies_live_changes_without_revoking_held_reservations(
+    store_factory: StoreFactory,
+) -> None:
+    current = {"tenants": {"acme": QuotaRequest(vcpu=6, memory_mb=8192, storage_gb=100)}}
+    fallback = StaticQuotaLimits(
+        {"fallback-tenant": QuotaRequest(vcpu=4, memory_mb=8192, storage_gb=100)}
+    )
+    dynamic = DynamicQuotaLimits(lambda: current["tenants"], fallback=fallback)
+    base_env = build_env(store_factory())
+    svc = ReservationService(
+        inventory=base_env.inventory,
+        store=base_env.store,
+        clock=base_env.clock,
+        ids=base_env.ids,
+        audit=base_env.audit,
+        quotas=dynamic,
+        approvals=NoApprovalRequired(),
+    )
+
+    # Fallback tenant is denied while explicit tenant_quotas is non-empty; unlisted is denied
+    with pytest.raises(PolicyDeniedError) as err_unlisted:
+        svc.reserve(request(tenant="globex", compute={"vcpu": 1}), actor="g")
+    assert err_unlisted.value.code == "quota_undefined"
+
+    held = svc.reserve(request(tenant="acme", compute={"vcpu": 5}), actor="a").record
+    assert held.state is ReservationState.HELD
+
+    # Lowering quota below held usage does NOT revoke held reservation, and blocks next request
+    current["tenants"] = {"acme": QuotaRequest(vcpu=2, memory_mb=8192, storage_gb=100)}
+    assert svc.get(held.id).state is ReservationState.HELD
+    with pytest.raises(PolicyDeniedError) as err_over:
+        svc.reserve(request(tenant="acme", compute={"vcpu": 1}), actor="a")
+    assert err_over.value.code == "quota_exceeded"
+
+    # Empty configured quotas fall back to fallback bundle limits
+    current["tenants"] = {}
+    assert svc.reserve(request(tenant="fallback-tenant", compute={"vcpu": 2}), actor="f").created

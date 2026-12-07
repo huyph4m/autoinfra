@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,11 +35,13 @@ from cyberrange.domain import (
     Clock,
     CyberRangeError,
     DomainValidationError,
+    FrozenDict,
     IdFactory,
     IdPrefix,
     JsonData,
     PlatformRole,
     Principal,
+    QuotaRequest,
     SecretRef,
     SettingApply,
     canonical_hash,
@@ -57,6 +60,12 @@ from cyberrange.platform_settings.errors import (
     SettingNotFoundError,
     SettingsPermissionError,
     StoredSettingInvalidError,
+)
+from cyberrange.platform_settings.live import (
+    LiveSettingsProvider,
+    SettingChangeCallback,
+    SettingChangeEvent,
+    SettingsChangeNotifier,
 )
 from cyberrange.platform_settings.models import (
     BootstrapAssignmentStatus,
@@ -441,6 +450,40 @@ def validate_candidate_write(
     return normalized, built
 
 
+def _non_stored_sources(
+    base_settings: Settings, environ: Mapping[str, str] | None
+) -> dict[str, SettingSource]:
+    """Compute each catalog entry's source on ``base_settings`` (ignoring stored overrides)."""
+    env = os.environ if environ is None else environ
+    has_secret_env = bool(env.get(SECRET_DIR_VARIABLE)) or any(
+        k.startswith("CR_SECRET_") and bool(v) for k, v in env.items()
+    )
+    sources: dict[str, SettingSource] = {}
+    for entry in CATALOG_ENTRIES:
+        if entry.settings_field is None:
+            sources[entry.key] = (
+                SettingSource.ENVIRONMENT if has_secret_env else SettingSource.DEFAULT
+            )
+        elif entry.settings_field in base_settings.env_variables_by_field:
+            sources[entry.key] = SettingSource.ENVIRONMENT
+        elif entry.settings_field == "identity_config":
+            ic_set = (
+                base_settings.identity_config.model_fields_set
+                if "identity_config" in base_settings.model_fields_set
+                else set()
+            )
+            sources[entry.key] = (
+                SettingSource.ENVIRONMENT
+                if bool(set(entry.sub_fields) & ic_set)
+                else SettingSource.DEFAULT
+            )
+        elif entry.settings_field in base_settings.model_fields_set:
+            sources[entry.key] = SettingSource.ENVIRONMENT
+        else:
+            sources[entry.key] = SettingSource.DEFAULT
+    return sources
+
+
 def resolve_effective_settings(
     base_settings: Settings,
     *,
@@ -504,36 +547,13 @@ def resolve_effective_settings(
     else:
         effective = base_settings
 
-    env = os.environ if environ is None else environ
-    has_secret_env = bool(env.get(SECRET_DIR_VARIABLE)) or any(
-        k.startswith("CR_SECRET_") and bool(v) for k, v in env.items()
-    )
-
-    initial_sources: dict[str, SettingSource] = {}
-    for entry in CATALOG_ENTRIES:
-        if entry.key in stored_by_key:
-            initial_sources[entry.key] = SettingSource.SETTINGS
-        elif entry.settings_field is None:
-            initial_sources[entry.key] = (
-                SettingSource.ENVIRONMENT if has_secret_env else SettingSource.DEFAULT
-            )
-        elif entry.settings_field in base_settings.env_variables_by_field:
-            initial_sources[entry.key] = SettingSource.ENVIRONMENT
-        elif entry.settings_field == "identity_config":
-            ic_set = (
-                base_settings.identity_config.model_fields_set
-                if "identity_config" in base_settings.model_fields_set
-                else set()
-            )
-            initial_sources[entry.key] = (
-                SettingSource.ENVIRONMENT
-                if bool(set(entry.sub_fields) & ic_set)
-                else SettingSource.DEFAULT
-            )
-        elif entry.settings_field in base_settings.model_fields_set:
-            initial_sources[entry.key] = SettingSource.ENVIRONMENT
-        else:
-            initial_sources[entry.key] = SettingSource.DEFAULT
+    base_sources = _non_stored_sources(base_settings, environ)
+    initial_sources: dict[str, SettingSource] = {
+        entry.key: (
+            SettingSource.SETTINGS if entry.key in stored_by_key else base_sources[entry.key]
+        )
+        for entry in CATALOG_ENTRIES
+    }
 
     overridden: list[OverriddenEnvVar] = []
     for record in stored_list:
@@ -601,6 +621,36 @@ class PlatformSettingsService:
         self._connections_provider = connections_provider or (lambda: ())
         self._inventory_sites_provider = inventory_sites_provider or (lambda: ())
         self._overrides_logged = False
+        self._lock = threading.RLock()
+        self._base_sources = _non_stored_sources(resolution.base_settings, environ)
+        self._live_effective_settings: Settings = resolution.effective_settings
+        self._live_sources: dict[str, SettingSource] = dict(resolution.initial_sources)
+        self._parsed_tenant_quotas: FrozenDict[str, QuotaRequest] = self._parse_quotas(
+            self._live_effective_settings
+        )
+        self.notifier = SettingsChangeNotifier()
+        self.live = LiveSettingsProvider(self)
+
+    @staticmethod
+    def _parse_quotas(settings: Settings) -> FrozenDict[str, QuotaRequest]:
+        return FrozenDict(
+            {t: QuotaRequest.parse(dict(q)) for t, q in settings.tenant_quotas.items()}
+        )
+
+    def bind_status_providers(
+        self,
+        *,
+        has_platform_admin: Callable[[], bool] | None = None,
+        connections_provider: Callable[[], Iterable[Any]] | None = None,
+        inventory_sites_provider: Callable[[], Iterable[Any]] | None = None,
+    ) -> None:
+        """Bind late-composed status inspection callbacks during service root assembly."""
+        if has_platform_admin is not None:
+            self._has_platform_admin = has_platform_admin
+        if connections_provider is not None:
+            self._connections_provider = connections_provider
+        if inventory_sites_provider is not None:
+            self._inventory_sites_provider = inventory_sites_provider
 
     @property
     def base_settings(self) -> Settings:
@@ -608,10 +658,106 @@ class PlatformSettingsService:
 
     @property
     def effective_settings(self) -> Settings:
-        return self.resolution.effective_settings
+        with self._lock:
+            return self._live_effective_settings
 
     def overridden_env_vars(self) -> tuple[OverriddenEnvVar, ...]:
-        return self.resolution.overridden_env_vars
+        with self._lock:
+            eff = self._live_effective_settings
+            sources = dict(self._live_sources)
+        overridden: list[OverriddenEnvVar] = []
+        for key in sorted(SETTINGS_CATALOG):
+            entry = SETTINGS_CATALOG[key]
+            if entry.settings_field is None or sources.get(key) is not SettingSource.SETTINGS:
+                continue
+            for var_name in self.base_settings.env_variables_by_field.get(entry.settings_field, ()):
+                overridden.append(
+                    OverriddenEnvVar(
+                        key=entry.key,
+                        variable=var_name,
+                        environment_value=extract_entry_value(self.base_settings, entry),
+                        effective_value=extract_entry_value(eff, entry),
+                    )
+                )
+        return tuple(overridden)
+
+    # ---------------------------------------------- live notifier & accessors
+
+    def subscribe(
+        self,
+        callback: SettingChangeCallback,
+        *,
+        keys: Iterable[str] | None = None,
+    ) -> Callable[[], None]:
+        """Subscribe ``callback`` to ``SettingApply.LIVE`` updates and resets (task T71)."""
+        return self.notifier.subscribe(callback, keys=keys)
+
+    def _apply_live_value(
+        self, entry: CatalogEntry, raw_value: Any, *, source: SettingSource
+    ) -> None:
+        with self._lock:
+            raw_live = _settings_to_raw_dict(self._live_effective_settings)
+            checked = _check_strict_json_shape(entry, raw_value)
+            _apply_overlay_item(raw_live, entry, checked)
+            updated = _build_validated_settings(raw_live, key=entry.key).with_env_provenance(
+                self.base_settings.env_variables_by_field
+            )
+            self._live_effective_settings = updated
+            self._live_sources[entry.key] = source
+            if entry.key == "tenant_quotas":
+                self._parsed_tenant_quotas = self._parse_quotas(updated)
+
+    def health_scheduler_enabled(self) -> bool:
+        return self.effective_settings.health_scheduler
+
+    def health_period_seconds(self) -> float:
+        return float(self.effective_settings.health_period_seconds)
+
+    def instance_sweeper_enabled(self) -> bool:
+        return self.effective_settings.instance_sweeper
+
+    def instance_sweeper_period_seconds(self) -> float:
+        return float(self.effective_settings.instance_sweeper_period_seconds)
+
+    def tenant_quotas(self) -> Mapping[str, QuotaRequest]:
+        with self._lock:
+            return self._parsed_tenant_quotas
+
+    def knowledge_max_video_bytes(self) -> int:
+        return self.effective_settings.knowledge_max_video_bytes
+
+    def knowledge_max_attachment_bytes(self) -> int:
+        return self.effective_settings.knowledge_max_attachment_bytes
+
+    def knowledge_max_presentation_bytes(self) -> int:
+        return self.effective_settings.knowledge_max_presentation_bytes
+
+    def knowledge_max_document_bytes(self) -> int:
+        return self.effective_settings.knowledge_max_document_bytes
+
+    def knowledge_tenant_quota_bytes(self) -> int:
+        return self.effective_settings.knowledge_tenant_quota_bytes
+
+    def knowledge_upload_ttl_seconds(self) -> int:
+        return self.effective_settings.knowledge_upload_ttl_seconds
+
+    def knowledge_max_uploads_per_tenant(self) -> int:
+        return self.effective_settings.knowledge_max_uploads_per_tenant
+
+    def virtualization_monitor_enabled(self) -> bool:
+        return self.effective_settings.virtualization_monitor
+
+    def virtualization_poll_seconds(self) -> int:
+        return self.effective_settings.virtualization_poll_seconds
+
+    def virtualization_poll_timeout_seconds(self) -> int:
+        return self.effective_settings.virtualization_poll_timeout_seconds
+
+    def virtualization_history_days(self) -> int:
+        return self.effective_settings.virtualization_history_days
+
+    def virtualization_issue_thresholds(self) -> Any:
+        return self.effective_settings.virtualization_issue_thresholds
 
     def log_startup_overrides_once(self, logger: logging.Logger) -> bool:
         """Emit a single start-up warning when stored settings override environment variables."""
@@ -897,14 +1043,19 @@ class PlatformSettingsService:
             if entry.settings_field is None and secret_summary is None
             else secret_summary
         )
-        effective_val = extract_entry_value(self.effective_settings, entry, secret_summary=summary)
+        with self._lock:
+            eff_settings = self._live_effective_settings
+            source = self._live_sources[entry.key]
+        effective_val = extract_entry_value(eff_settings, entry, secret_summary=summary)
         stored = (
             stored_by_key.get(entry.key) if stored_by_key is not None else self.store.get(entry.key)
         )
         rev = self.store.current_revision(entry.key)
         base_val = extract_entry_value(self.base_settings, entry, secret_summary=summary)
         next_val = stored.value if stored is not None else base_val
-        pending = entry.editable and (next_val != effective_val)
+        pending = (
+            entry.apply is SettingApply.RESTART and entry.editable and (next_val != effective_val)
+        )
 
         return SettingValueState(
             entry=entry,
@@ -913,7 +1064,7 @@ class PlatformSettingsService:
             has_stored_value=stored is not None,
             pending_value=next_val if pending else None,
             pending_restart=pending,
-            source=self.resolution.initial_sources[entry.key],
+            source=source,
             revision=rev,
             change_id=stored.change_id if stored is not None else None,
             updated_at=stored.updated_at if stored is not None else None,
@@ -1010,6 +1161,8 @@ class PlatformSettingsService:
             payload_hash=payload_hash,
         )
         if not replayed:
+            if entry.apply is SettingApply.LIVE:
+                self._apply_live_value(entry, record.value, source=SettingSource.SETTINGS)
             self._emit(
                 principal,
                 "settings.update",
@@ -1024,6 +1177,19 @@ class PlatformSettingsService:
                     "change_id": record.change_id,
                 },
             )
+            if entry.apply is SettingApply.LIVE:
+                self.notifier.notify(
+                    SettingChangeEvent(
+                        key=key,
+                        old_value=old_value,
+                        new_value=record.value,
+                        source=SettingSource.SETTINGS,
+                        revision=record.revision,
+                        change_id=record.change_id,
+                        updated_at=record.updated_at,
+                        updated_by=record.updated_by,
+                    )
+                )
         return self._state_for(entry, principal=principal), replayed
 
     def reset_setting(
@@ -1077,6 +1243,9 @@ class PlatformSettingsService:
 
         had_stored, new_rev = self.store.unset(key, expected_revision=expected_revision)
         new_value = extract_entry_value(self.base_settings, entry)
+        reset_at = self.clock.now()
+        if entry.apply is SettingApply.LIVE:
+            self._apply_live_value(entry, new_value, source=self._base_sources[key])
         self._emit(
             principal,
             "settings.reset",
@@ -1091,6 +1260,19 @@ class PlatformSettingsService:
                 "revision": new_rev,
             },
         )
+        if entry.apply is SettingApply.LIVE:
+            self.notifier.notify(
+                SettingChangeEvent(
+                    key=key,
+                    old_value=old_value,
+                    new_value=new_value,
+                    source=self._base_sources[key],
+                    revision=new_rev,
+                    change_id=None,
+                    updated_at=reset_at,
+                    updated_by=principal.id,
+                )
+            )
         return self._state_for(entry, principal=principal)
 
     def status(self, principal: Principal) -> PlatformSettingsStatus:
@@ -1164,7 +1346,7 @@ class PlatformSettingsService:
                 else None
             ),
             pending_restarts=pending_items,
-            overridden_env_vars=self.resolution.overridden_env_vars,
+            overridden_env_vars=self.overridden_env_vars(),
             redundant_stored_settings=redundant,
             bootstrap=bootstrap,
             secret_references=secret_refs,

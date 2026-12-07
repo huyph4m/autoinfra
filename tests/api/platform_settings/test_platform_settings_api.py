@@ -118,10 +118,11 @@ def test_settings_api_put_get_delete_restart_status_cas_idempotency_and_audit(
         assert put1.status_code == 200, put1.text
         assert put1.headers["Idempotent-Replayed"] == "false"
         b1 = put1.json()
-        assert b1["effective_value"] == 12.0  # effective at next start in T70
+        assert b1["effective_value"] == 25.0  # SettingApply.LIVE applies immediately (T71)
+        assert b1["source"] == "settings"
         assert b1["stored_value"] == 25.0
-        assert b1["pending_value"] == 25.0
-        assert b1["pending_restart"] is True
+        assert b1["pending_value"] is None
+        assert b1["pending_restart"] is False
         assert b1["revision"] == 1
 
         # Replay with same Idempotency-Key returns first response without conflict
@@ -152,9 +153,20 @@ def test_settings_api_put_get_delete_restart_status_cas_idempotency_and_audit(
         assert put_stale.status_code == 409
         assert put_stale.json()["code"] == "revision_conflict"
 
-        # Status lists pending_restarts
+        # Restart-class setting stays pending restart while live setting does not (T71)
+        put_restart = client.put(
+            f"{API}/settings/job_workers",
+            headers=root.headers(),
+            json={"value": 8, "revision": 0},
+        )
+        assert put_restart.status_code == 200
+        assert put_restart.json()["effective_value"] == 4
+        assert put_restart.json()["pending_value"] == 8
+        assert put_restart.json()["pending_restart"] is True
+
+        # Status lists only restart-class items in pending_restarts
         st1 = client.get(f"{API}/settings/status", headers=root.headers()).json()
-        assert [p["key"] for p in st1["pending_restarts"]] == ["health_period_seconds"]
+        assert [p["key"] for p in st1["pending_restarts"]] == ["job_workers"]
 
         # Read-only / deployment setting refuses write with setting_not_editable
         ro = client.put(
@@ -222,7 +234,7 @@ def test_settings_api_put_get_delete_restart_status_cas_idempotency_and_audit(
         assert refs["secret://bootstrap/platform-admin"]["resolved"] is True
         assert refs["secret://tenants/acme/vc"]["resolved"] is True
 
-        # Reset DELETE /settings/health_period_seconds restores env value for next start
+        # Reset DELETE /settings/health_period_seconds (live) restores env value immediately
         deleted = client2.delete(
             f"{API}/settings/health_period_seconds",
             headers=root2.headers(),
@@ -230,8 +242,21 @@ def test_settings_api_put_get_delete_restart_status_cas_idempotency_and_audit(
         )
         assert deleted.status_code == 200
         assert deleted.json()["has_stored_value"] is False
-        assert deleted.json()["pending_restart"] is True
-        assert deleted.json()["pending_value"] == 12.0
+        assert deleted.json()["effective_value"] == 12.0
+        assert deleted.json()["source"] == "environment"
+        assert deleted.json()["pending_restart"] is False
+        assert deleted.json()["pending_value"] is None
+
+        # Reset DELETE /settings/job_workers (restart) waits for next restart
+        deleted_restart = client2.delete(
+            f"{API}/settings/job_workers",
+            headers=root2.headers(),
+            params={"revision": 1},
+        )
+        assert deleted_restart.status_code == 200
+        assert deleted_restart.json()["effective_value"] == 8
+        assert deleted_restart.json()["pending_restart"] is True
+        assert deleted_restart.json()["pending_value"] == 4
 
         # Audit check & marker secret scan across every response, audit record and log line
         audit_resp = client2.get(f"{API}/audit", headers=root2.headers(), params={"limit": 500})

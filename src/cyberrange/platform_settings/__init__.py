@@ -15,6 +15,12 @@ from cyberrange.platform_settings.errors import (
     SettingsPermissionError,
     StoredSettingInvalidError,
 )
+from cyberrange.platform_settings.live import (
+    LiveSettingsProvider,
+    SettingChangeCallback,
+    SettingChangeEvent,
+    SettingsChangeNotifier,
+)
 from cyberrange.platform_settings.models import (
     BootstrapAssignmentStatus,
     BootstrapStatus,
@@ -59,6 +65,7 @@ __all__ = [
     "CatalogEntry",
     "CatalogSettingsPermissions",
     "InMemorySettingsStore",
+    "LiveSettingsProvider",
     "OverriddenEnvVar",
     "PendingRestartItem",
     "PlatformSettingsService",
@@ -67,12 +74,15 @@ __all__ = [
     "SecretReferenceUsage",
     "SecretVersionStatus",
     "SettingBounds",
+    "SettingChangeCallback",
+    "SettingChangeEvent",
     "SettingNotEditableError",
     "SettingNotFoundError",
     "SettingRevisionConflictError",
     "SettingSource",
     "SettingValueState",
     "SettingValueType",
+    "SettingsChangeNotifier",
     "SettingsPermissionError",
     "SettingsPermissions",
     "SettingsResolution",

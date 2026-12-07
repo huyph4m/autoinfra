@@ -65,6 +65,17 @@ def test_serve_without_a_handler_records_the_error_class(h: Harness) -> None:
     assert h.scheduler.last_error == "KeyError"
 
 
+def test_serve_reads_live_period_provider_on_each_pass(h: Harness) -> None:
+    periods = iter([2.0, 7.5, 12.0])
+    sleeps: list[float] = []
+    h.scheduler.serve(
+        stopped=lambda: len(sleeps) >= 3,
+        sleep=sleeps.append,
+        period_seconds=lambda: next(periods),
+    )
+    assert sleeps == [2.0, 7.5, 12.0]
+
+
 BAD_NOTES = [
     "see secret://tenants/acme/vc1",
     "SECRET://tenants/acme/vc1",
