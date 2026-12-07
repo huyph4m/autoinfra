@@ -2108,8 +2108,8 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 
 | ID | Task | From | Milestone | Depends | Targets | Suggested worker | Status |
 |---|---|---|---|---|---|---|---|
-| T68 | Kernel revision for settings, virtualization and knowledge kinds | A4 | M6 | — (runs alone) | TR-13 TR-14 TR-15 | `worker_complex` | in_progress |
-| T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | pending |
+| T68 | Kernel revision for settings, virtualization and knowledge kinds | A4 | M6 | — (runs alone) | TR-13 TR-14 TR-15 | `worker_complex` | merged |
+| T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | in_progress |
 | T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | pending |
 | T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | pending |
 | T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
@@ -2121,7 +2121,7 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | pending |
 | T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | pending |
 | T80 | Operations Dashboard widgets | A4.5 | M7 | T64 T69 T77 | TR-14 | `worker_standard` | pending |
-| T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | pending |
+| T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | in_progress |
 | T82 | Office document uploads and the presentation kind | A4.6; D24 | M8 | T71 T81 | TR-15 | `worker_complex` | pending |
 | T83 | Knowledge Center UX refresh: library, entry workspace, scenario publishing | A4.7 | M8 | T62 T69 T81 | TR-16 | `worker_complex` | pending |
 | T84 | Blog and video-demo editors and readers | A4.7 | M8 | T83 | TR-15 TR-16 | `worker_standard` | pending |
