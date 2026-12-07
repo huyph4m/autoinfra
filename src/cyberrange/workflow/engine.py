@@ -31,7 +31,7 @@ Outcomes
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any, Protocol
 
@@ -39,6 +39,7 @@ from cyberrange.adapters import (
     Adapter,
     AdapterRegistry,
     AdapterRequest,
+    ConnectionRef,
     ExecutionReceipt,
     ReceiptStatus,
     WorkloadContext,
@@ -106,6 +107,7 @@ class WorkflowEngine:
         ids: IdFactory,
         audit: AuditSink,
         context_ttl: timedelta = DEFAULT_CONTEXT_TTL,
+        connections_for: Callable[[StepOwner], Mapping[str, ConnectionRef]] | None = None,
     ) -> None:
         self._store = store
         self._registry = registry
@@ -113,6 +115,7 @@ class WorkflowEngine:
         self._ids = ids
         self._audit = audit
         self._ttl = context_ttl
+        self._connections_for = connections_for
 
     # -- creation -------------------------------------------------------------------
 
@@ -260,7 +263,11 @@ class WorkflowEngine:
             if record.status.failed:
                 return self._on_failure(workflow, step, record, adapters)
             record, _ = self.execute_step(
-                workflow, adapters[step.adapter.family], step.request, step.id
+                workflow,
+                adapters[step.adapter.family],
+                step.request,
+                step.id,
+                step_connections=step.connections,
             )
             if record.status is StepStatus.SUCCEEDED:
                 return workflow
@@ -378,6 +385,7 @@ class WorkflowEngine:
             on_success=StepStatus.COMPENSATED,
             on_failure=StepStatus.COMPENSATION_FAILED,
             base=record,
+            step_connections=step.connections,
         )
 
     # -- one adapter call with retries ----------------------------------------------
@@ -392,6 +400,7 @@ class WorkflowEngine:
         on_success: StepStatus = StepStatus.SUCCEEDED,
         on_failure: StepStatus | None = None,
         base: StepRecord | None = None,
+        step_connections: Mapping[str, ConnectionRef] | None = None,
     ) -> tuple[StepRecord, ExecutionReceipt]:
         """Run one adapter call, retrying a retryable failure within the step's budget.
 
@@ -400,7 +409,7 @@ class WorkflowEngine:
         status (the forward pass); for compensation it is ``compensation_failed``."""
         record = base if base is not None else self._store.get_step(workflow.id, step_id)
         assert record is not None
-        context = self._context(workflow, adapter)
+        context = self._context(workflow, adapter, step_connections=step_connections)
         attempts = record.attempts
         # A step found already ``running`` is a crashed-and-resumed in-flight attempt, not a
         # new one: re-running it with the same key does not consume a retry slot (repeated
@@ -500,10 +509,33 @@ class WorkflowEngine:
             for pin in plan.adapters
         }
 
-    def _context(self, workflow: StepOwner, adapter: Adapter) -> WorkloadContext:
+    def _plan_connections(self, workflow: StepOwner) -> dict[str, ConnectionRef]:
+        plan: ExecutionPlan | None = None
+        if isinstance(workflow, WorkflowRecord):
+            plan = self._store.load_plan(workflow.id)
+        else:
+            prov = self._store.find_workflow(
+                reservation_id=workflow.reservation_id, kind=WorkflowKind.PROVISION
+            )
+            if prov is not None:
+                plan = self._store.load_plan(prov.id)
+        return dict(plan.connections) if plan is not None else {}
+
+    def _context(
+        self,
+        workflow: StepOwner,
+        adapter: Adapter,
+        *,
+        step_connections: Mapping[str, ConnectionRef] | None = None,
+    ) -> WorkloadContext:
         now = self._clock.now()
         refs = sorted(adapter.manifest.policy.secret_references)
         credentials = {ref: f"secret://{workflow.site}/workflow/{ref}" for ref in refs}
+        connections = self._plan_connections(workflow)
+        if self._connections_for is not None:
+            connections.update(self._connections_for(workflow))
+        if step_connections is not None:
+            connections.update(step_connections)
         return WorkloadContext(
             reservation_id=workflow.reservation_id,
             tenant=workflow.tenant,
@@ -514,6 +546,7 @@ class WorkflowEngine:
             issued_at=now,
             expires_at=now + self._ttl,
             credentials=credentials,
+            connections=connections,
             range_id=workflow.range_id,
         )
 

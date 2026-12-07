@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
 
-from cyberrange.adapters import Adapter, AdapterRegistry, WorkloadContext
+from cyberrange.adapters import Adapter, AdapterRegistry, ConnectionRef, WorkloadContext
 from cyberrange.compiler import ExecutionPlan, TeardownStage
 from cyberrange.domain import (
     RANGE_LIFECYCLE,
@@ -822,7 +822,7 @@ class RangeLifecycleService:
         adapters = self._resolve(plan)
         for step in steps:
             adapter = adapters[step.adapter.family]
-            context = self._context(record, adapter)
+            context = self._context(record, adapter, plan=plan, step_connections=step.connections)
             attempts = 0
             while True:
                 attempts += 1
@@ -905,9 +905,25 @@ class RangeLifecycleService:
             for pin in plan.adapters
         }
 
-    def _context(self, record: RangeRecord, adapter: Adapter) -> WorkloadContext:
+    def _context(
+        self,
+        record: RangeRecord,
+        adapter: Adapter,
+        *,
+        plan: ExecutionPlan | None = None,
+        step_connections: Mapping[str, ConnectionRef] | None = None,
+    ) -> WorkloadContext:
         now = self._clock.now()
         refs = sorted(adapter.manifest.policy.secret_references)
+        resolved_plan = plan
+        if resolved_plan is None:
+            try:
+                resolved_plan = self._plan_of(record)
+            except WorkflowNotFoundError:
+                resolved_plan = None
+        connections = dict(resolved_plan.connections) if resolved_plan is not None else {}
+        if step_connections is not None:
+            connections.update(step_connections)
         return WorkloadContext(
             reservation_id=record.reservation_id,
             tenant=record.tenant,
@@ -918,6 +934,7 @@ class RangeLifecycleService:
             issued_at=now,
             expires_at=now + self._ttl,
             credentials={ref: f"secret://{record.site}/workflow/{ref}" for ref in refs},
+            connections=connections,
             range_id=record.id,
         )
 

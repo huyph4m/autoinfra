@@ -17,12 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from cyberrange.access import RouteMatrix
 from cyberrange.adapters import (
     OPERATIONS,
     AdapterRequest,
+    ConnectionRef,
     Effect,
     RegisteredAdapter,
 )
@@ -51,6 +53,7 @@ from cyberrange.compiler.realize import (
     is_segment_node,
 )
 from cyberrange.domain import (
+    AccessGrantSpec,
     AdapterFamily,
     AdapterPin,
     LinkType,
@@ -58,6 +61,7 @@ from cyberrange.domain import (
     NodeRole,
     Plane,
     Topology,
+    VpnProtocol,
     canonical_hash,
     derive_key,
 )
@@ -159,6 +163,15 @@ def _hex16(*parts: Any) -> str:
     return canonical_hash(list(parts)).split(":", 1)[1][:16]
 
 
+@dataclass(frozen=True)
+class ResolvedGrant:
+    """One requested VPN grantee resolved to concrete range routes and expiry."""
+
+    spec: AccessGrantSpec
+    routes: tuple[str, ...]
+    expires_at: datetime
+
+
 @dataclass
 class _Raw:
     """An internal, pre-ID description of one planned command."""
@@ -174,6 +187,7 @@ class _Raw:
     covers_links: frozenset[str] = frozenset()
     summary: str = ""
     binding: DefinitionBinding | None = None
+    connections: dict[str, ConnectionRef] = field(default_factory=dict)
 
 
 @dataclass
@@ -187,6 +201,7 @@ class _TRaw:
     depends: tuple[str, ...] = ()
     summary: str = ""
     binding: DefinitionBinding | None = None
+    connections: dict[str, ConnectionRef] = field(default_factory=dict)
 
 
 def _segment_for_link(topology: Topology, link: object, segment_nodes: set[str]) -> str:
@@ -225,10 +240,16 @@ class _Builder:
         matrices: Mapping[str, RouteMatrix] | None = None,
         definitions: Mapping[str, ResolvedDefinition] | None = None,
         connection: str | None = None,
+        grants: Sequence[ResolvedGrant] | None = None,
+        grant_specs: Sequence[AccessGrantSpec] = (),
+        vpn_gateway: ConnectionRef | None = None,
     ) -> None:
         self.definitions = definitions or {}
         self.connection = connection
         self.matrices = matrices
+        self.grants = grants
+        self.grant_specs = tuple(grant_specs)
+        self.vpn_gateway = vpn_gateway
         self.topology = topology
         self.site = site
         self.placement = placement
@@ -275,6 +296,7 @@ class _Builder:
         self._compute()
         self._bindings_and_routes()
         self._tunnels()
+        self._grants()
         self._telemetry()
         self._bootstrap()
         self._readiness()
@@ -702,6 +724,59 @@ class _Builder:
                     )
                 )
 
+    def _grants(self) -> None:
+        """One ``access.grant.issue`` per requested grantee when a ``vpn_gateway`` connection
+        reference is bound for the instance (task T66, carried from T56/T57).
+
+        ``self.grants is None`` is used only by the pre-reservation operation-support check,
+        which checks ``access.grant.issue`` and ``access.grant.revoke`` against the bound
+        access adapter before any reservation is made."""
+        if self.vpn_gateway is None:
+            return
+        gateway_conn = {"vpn_gateway": self.vpn_gateway}
+        if self.grants is None:
+            for spec in self.grant_specs:
+                self._add(
+                    _Raw(
+                        ref=f"grant:{spec.principal}",
+                        stage=PlanStage.ACCESS_AND_TOOLS,
+                        family=AdapterFamily.ACCESS,
+                        operation="access.grant.issue",
+                        target=spec.principal,
+                        connections=dict(gateway_conn),
+                        summary=f"issue VPN grant for {spec.principal}",
+                    )
+                )
+            return
+        for resolved in self.grants:
+            spec = resolved.spec
+            deps: list[str] = []
+            for target_node in spec.targets:
+                if target_node in self.segment_nodes:
+                    deps.append(f"segment:{target_node}")
+                elif target_node in self.compute_nodes:
+                    deps.append(f"compute:{target_node}")
+            protocol = (spec.protocol or VpnProtocol.WIREGUARD).value
+            self._add(
+                _Raw(
+                    ref=f"grant:{spec.principal}",
+                    stage=PlanStage.ACCESS_AND_TOOLS,
+                    family=AdapterFamily.ACCESS,
+                    operation="access.grant.issue",
+                    target=spec.principal,
+                    params={
+                        "principal": spec.principal,
+                        "routes": list(resolved.routes),
+                        "expires_at": resolved.expires_at.isoformat(),
+                        "protocol": protocol,
+                        "kind": spec.kind.value,
+                    },
+                    depends=tuple(sorted(set(deps))),
+                    connections=dict(gateway_conn),
+                    summary=f"issue VPN grant for {spec.principal}",
+                )
+            )
+
     def _telemetry(self) -> None:
         if (
             not any(n.role is NodeRole.COLLECTOR for n in self.topology.nodes)
@@ -871,6 +946,11 @@ class _Builder:
         bootstrap = tuple(sorted(r.ref for r in self.raws if r.stage is PlanStage.BOOTSTRAP))
         access = tuple(sorted(r.ref for r in self.raws if r.family is AdapterFamily.ACCESS))
         for family in sorted(self.bound, key=lambda f: f.value):
+            conns = (
+                {"vpn_gateway": self.vpn_gateway}
+                if family is AdapterFamily.ACCESS and self.vpn_gateway is not None
+                else {}
+            )
             self._add(
                 _Raw(
                     ref=f"readiness:{family.value}",
@@ -879,6 +959,7 @@ class _Builder:
                     operation="lifecycle.observe",
                     depends=(*bootstrap, *access) if family is AdapterFamily.ACCESS else bootstrap,
                     summary=f"readiness check via {family.value} adapter",
+                    connections=conns,
                 )
             )
 
@@ -955,6 +1036,7 @@ def _make_step(
         retry_backoff_seconds=retry.backoff_seconds,
         summary=raw.summary,
         realisation=raw.binding,
+        connections=raw.connections,
     )
 
 
@@ -986,6 +1068,7 @@ def _make_teardown(
         retry_backoff_seconds=retry.backoff_seconds,
         summary=raw.summary,
         realisation=raw.binding,
+        connections=raw.connections,
     )
 
 
@@ -1004,7 +1087,9 @@ def _removal_binding(binding: DefinitionBinding | None) -> DefinitionBinding | N
 
 
 def _teardown_raws(
-    raws: Sequence[_Raw], bound: Mapping[AdapterFamily, RegisteredAdapter]
+    raws: Sequence[_Raw],
+    bound: Mapping[AdapterFamily, RegisteredAdapter],
+    vpn_gateway: ConnectionRef | None = None,
 ) -> list[_TRaw]:
     """Reverse-dependency-order compensations plus stop / collect-evidence / reconcile."""
     out: list[_TRaw] = []
@@ -1107,6 +1192,7 @@ def _teardown_raws(
                 depends=depends,
                 summary=f"{comp} {raw.target}",
                 binding=_removal_binding(raw.binding),
+                connections=dict(raw.connections),
             )
         )
     # Access is revoked before any workload or network goes (plan §4.3 step 6; invariant 7):
@@ -1119,6 +1205,11 @@ def _teardown_raws(
     # Reconcile: an idempotent cleanup sweep per adapter, last of all.
     others = tuple(sorted(r.ref for r in out))
     for family in sorted(bound, key=lambda f: f.value):
+        conns = (
+            {"vpn_gateway": vpn_gateway}
+            if family is AdapterFamily.ACCESS and vpn_gateway is not None
+            else {}
+        )
         out.append(
             _TRaw(
                 ref=f"reconcile:{family.value}",
@@ -1127,6 +1218,7 @@ def _teardown_raws(
                 operation="lifecycle.cleanup",
                 depends=others,
                 summary=f"reconcile {family.value} provider state",
+                connections=conns,
             )
         )
     return out
@@ -1144,6 +1236,8 @@ def build_program(
     matrices: Mapping[str, RouteMatrix] | None = None,
     definitions: Mapping[str, ResolvedDefinition] | None = None,
     connection: str | None = None,
+    grants: Sequence[ResolvedGrant] = (),
+    vpn_gateway: ConnectionRef | None = None,
 ) -> tuple[tuple[PlanStep, ...], TeardownPlan, ConnectivityMatrix, tuple[AdapterPin, ...]]:
     """Build the sorted plan steps, the teardown plan, the connectivity matrix and the
     pins of every adapter the plan binds. ``matrices`` maps each site-to-site link ID to its
@@ -1157,6 +1251,8 @@ def build_program(
         matrices or {},
         definitions=definitions,
         connection=connection,
+        grants=grants,
+        vpn_gateway=vpn_gateway,
     )
     raws = builder.build_steps()
     unbound = sorted({r.family.value for r in raws if r.family not in bound})
@@ -1169,7 +1265,7 @@ def build_program(
     steps = topological_order(
         tuple(_make_step(raw, bound, revision_hash, reservation_id) for raw in raws)
     )
-    traws = _teardown_raws(raws, bound)
+    traws = _teardown_raws(raws, bound, vpn_gateway=vpn_gateway)
     teardown_steps = topological_order(
         tuple(_make_teardown(raw, bound, revision_hash, reservation_id) for raw in traws)
     )
@@ -1194,6 +1290,9 @@ def unsupported_operations(
     site: Site,
     placement: SitePlacement,
     bound: Mapping[AdapterFamily, RegisteredAdapter],
+    *,
+    grant_specs: Sequence[AccessGrantSpec] = (),
+    vpn_gateway: ConnectionRef | None = None,
 ) -> list[UnsupportedOperation]:
     """Every provisioning step, compensation and teardown step whose operation the bound
     adapter's manifest does not declare (sorted, deterministic).
@@ -1206,9 +1305,18 @@ def unsupported_operations(
     can be executed without hitting an ``unsupported_operation`` rejection mid-provision,
     after a reservation and earlier steps have already run.
     """
-    builder = _Builder(topology, site, placement, bound, ())
+    builder = _Builder(
+        topology,
+        site,
+        placement,
+        bound,
+        (),
+        grants=None,
+        grant_specs=grant_specs,
+        vpn_gateway=vpn_gateway,
+    )
     raws = builder.emit_raws()
-    traws = _teardown_raws(raws, bound)
+    traws = _teardown_raws(raws, bound, vpn_gateway=vpn_gateway)
 
     offenders: list[UnsupportedOperation] = []
     seen: set[tuple[str, str, AdapterFamily]] = set()

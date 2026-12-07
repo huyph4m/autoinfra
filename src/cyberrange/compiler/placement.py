@@ -34,11 +34,15 @@ from cyberrange.domain import AdapterFamily, ResourceKind, Topology
 from cyberrange.inventory import Capacity, Inventory, Site, SiteAvailability
 
 
-def required_families(topology: Topology) -> frozenset[AdapterFamily]:
+def required_families(
+    topology: Topology, *, needs_access: bool = False
+) -> frozenset[AdapterFamily]:
     """Adapter families the topology needs realised."""
     families = {node_family(n) for n in topology.nodes}
     if topology.links:
         families.add(AdapterFamily.NETWORK)
+    if needs_access:
+        families.add(AdapterFamily.ACCESS)
     return frozenset(families)
 
 
@@ -191,6 +195,8 @@ def select_site(
     inventory: Inventory,
     availabilities: Mapping[str, SiteAvailability],
     access_sites: frozenset[str] | None = None,
+    *,
+    needs_access: bool = False,
 ) -> SitePlacement:
     """Choose a site deterministically, recording why each candidate was accepted or not.
 
@@ -205,7 +211,7 @@ def select_site(
     candidates: list[SiteCandidate] = []
     chosen: tuple[str, list[WorkloadPlacement]] | None = None
     chosen_offers_access = False
-    needs_access = AdapterFamily.ACCESS in required_families(topology)
+    wants_access = needs_access or AdapterFamily.ACCESS in required_families(topology)
     for site in inventory.sites:  # already sorted by name
         availability = availabilities[site.name]
         accepted, reasons, placements = _evaluate(site, topology, availability)
@@ -222,7 +228,7 @@ def select_site(
         if chosen is None:
             chosen = (site.name, placements)
             chosen_offers_access = offers_access
-        elif needs_access and offers_access and not chosen_offers_access:
+        elif wants_access and offers_access and not chosen_offers_access:
             chosen = (site.name, placements)
             chosen_offers_access = True
     if chosen is None:

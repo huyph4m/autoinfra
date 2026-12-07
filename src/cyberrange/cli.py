@@ -49,16 +49,21 @@ from typing import Any, TextIO
 
 from cyberrange import __version__
 from cyberrange.api import Services, Settings, build_services
-from cyberrange.catalog import ComponentCatalog, TemplateCatalog
+from cyberrange.catalog import ComponentCatalog, DefinitionRecord, TemplateCatalog
+from cyberrange.connections import Connection, ConnectionStatus
 from cyberrange.domain import (
     DEFAULT_EPOCH,
     AuditEvent,
     AuditOutcome,
     CyberRangeError,
+    DefinitionStatus,
     DomainValidationError,
     EvidenceValidity,
     FixedClock,
+    HealthStatus,
     IdPrefix,
+    NotFoundError,
+    PlatformRole,
     Principal,
     RandomIdFactory,
     RangeState,
@@ -87,6 +92,7 @@ from cyberrange.platform_settings import (
     resolve_effective_settings,
 )
 from cyberrange.runs import RunRequest
+from cyberrange.scenarios import Caller, Scenario, ScenarioStatus
 from cyberrange.testcases import ResolutionStatus, ResolveRequest
 from cyberrange.topology import diff_topologies, validate_topology
 
@@ -1081,6 +1087,420 @@ def cmd_settings_unset(args: argparse.Namespace, ctx: Context) -> int:
 # ----------------------------------------------------------------------------------- serve
 
 
+def _operator_principal(tenant: str, actor: str = "cli-operator") -> Principal:
+    return Principal(
+        id=actor,
+        tenant=tenant,
+        roles=(PlatformRole.PLATFORM_ADMIN, Role.TENANT_ADMIN, Role.RANGE_OPERATOR),
+    )
+
+
+def _operator_caller(tenant: str, actor: str = "cli-operator") -> Caller:
+    return Caller(id=actor, tenant=tenant, administrator=True)
+
+
+def _scenario_dict(scenario: Scenario, *, right: str | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": scenario.id,
+        "tenant": scenario.tenant,
+        "project": scenario.project,
+        "owner": scenario.owner,
+        "title": scenario.title,
+        "summary": scenario.summary,
+        "tags": list(scenario.tags),
+        "status": scenario.status.value,
+        "topology_id": scenario.topology_id,
+        "draft_revision_id": scenario.draft_revision_id,
+        "latest_approved_revision_id": scenario.latest_approved_revision_id,
+        "version": scenario.version,
+        "updated_at": scenario.updated_at.isoformat(),
+    }
+    if right is not None:
+        out["right"] = right
+    return out
+
+
+def cmd_scenarios_list(args: argparse.Namespace, ctx: Context) -> int:
+    try:
+        status = ScenarioStatus(args.status) if args.status else None
+    except ValueError:
+        ctx.emit({"ok": False, "error": {"code": "invalid_scenario_status", "status": args.status}})
+        ctx.note(f"unknown scenario status {args.status!r}")
+        return EXIT_FAILED
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        caller = _operator_caller(args.tenant)
+        entries = services.scenarios.list(
+            caller,
+            status=status,
+            tag=args.tag,
+            include_archived=bool(args.include_archived or status is ScenarioStatus.ARCHIVED),
+        )
+        rows = [_scenario_dict(e.scenario, right=e.right.value) for e in entries]
+    ctx.emit({"count": len(rows), "scenarios": rows, "tenant": args.tenant})
+    ctx.note(f"{len(rows)} scenario(s) in {args.tenant}")
+    return EXIT_OK
+
+
+def cmd_scenarios_get(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        detail = services.scenarios.get(_operator_caller(args.tenant), args.scenario_id)
+        payload = _scenario_dict(detail.scenario, right=detail.right.value)
+        payload["has_draft"] = detail.draft is not None
+        payload["has_approved"] = detail.latest_approved is not None
+    ctx.emit(payload)
+    ctx.note(f"{payload['id']}: status={payload['status']}")
+    return EXIT_OK
+
+
+def cmd_scenarios_validate(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        report, revision = services.scenarios.validate(
+            _operator_caller(args.tenant), args.scenario_id
+        )
+        payload = {
+            "scenario_id": args.scenario_id,
+            "revision_id": revision.id,
+            **_diagnostics(report),
+        }
+    ctx.emit(payload)
+    ctx.note(
+        f"{args.scenario_id}: {'valid' if report.ok else 'INVALID'} "
+        f"({len(report.errors)} error(s), {len(report.warnings)} warning(s))"
+    )
+    return EXIT_OK if report.ok else EXIT_FAILED
+
+
+def _definition_dict(record: DefinitionRecord) -> dict[str, Any]:
+    m = record.manifest
+    return {
+        "record_id": record.id,
+        "definition_id": m.id,
+        "version": m.version,
+        "digest": record.package_digest,
+        "display_name": m.display_name,
+        "category": m.category,
+        "kind": m.kind.value,
+        "status": m.status.value,
+        "engine": m.engine.name,
+        "entry_point": m.engine.entry_point,
+        "tenant": record.tenant,
+        "visibility": record.visibility.value,
+        "author": record.author,
+        "approved_by": record.approved_by,
+    }
+
+
+def _find_definition_record(
+    services: Services, principal: Principal, identifier: str, version: str | None
+) -> DefinitionRecord:
+    if identifier.startswith("ndf_"):
+        record = services.definitions.get(principal, identifier)
+        if version is not None and record.manifest.version != version:
+            raise NotFoundError(
+                f"node definition {identifier!r} does not match version {version!r}",
+                code="definition_not_found",
+                details={"id": identifier, "version": version},
+            )
+        return record
+    matches = [
+        r
+        for r in services.definitions.list(principal)
+        if r.manifest.id == identifier and (version is None or r.manifest.version == version)
+    ]
+    if not matches:
+        raise NotFoundError(
+            f"node definition {identifier!r} not found",
+            code="definition_not_found",
+            details={"id": identifier, **({"version": version} if version else {})},
+        )
+    matches.sort(key=lambda r: (r.manifest.version, r.id))
+    return matches[-1]
+
+
+def cmd_definitions_list(args: argparse.Namespace, ctx: Context) -> int:
+    try:
+        status = DefinitionStatus(args.status) if args.status else None
+    except ValueError:
+        ctx.emit(
+            {"ok": False, "error": {"code": "invalid_definition_status", "status": args.status}}
+        )
+        ctx.note(f"unknown definition status {args.status!r}")
+        return EXIT_FAILED
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        records = services.definitions.list(_operator_principal(args.tenant), status=status)
+        rows = [
+            _definition_dict(r)
+            for r in records
+            if args.kind is None or r.manifest.kind.value == args.kind
+        ]
+    ctx.emit({"count": len(rows), "definitions": rows})
+    ctx.note(f"{len(rows)} node definition(s)")
+    return EXIT_OK
+
+
+def cmd_definitions_get(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        record = _find_definition_record(
+            services, _operator_principal(args.tenant), args.identifier, args.version
+        )
+        payload = _definition_dict(record)
+    ctx.emit(payload)
+    ctx.note(f"{payload['definition_id']}@{payload['version']}: status={payload['status']}")
+    return EXIT_OK
+
+
+def cmd_definitions_verify(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        principal = _operator_principal(args.tenant)
+        record = _find_definition_record(services, principal, args.identifier, args.version)
+        problems: list[str] = []
+        try:
+            pkg = services.definitions.load_package(record.id)
+            if pkg.digest != record.package_digest:
+                problems.append("digest_mismatch")
+        except CyberRangeError as exc:
+            problems.append(exc.code)
+        if record.manifest.status is not DefinitionStatus.APPROVED:
+            problems.append(f"status:{record.manifest.status.value}")
+        ok = not problems
+        payload = {
+            "ok": ok,
+            "problems": problems,
+            **_definition_dict(record),
+        }
+    ctx.emit(payload)
+    ctx.note(
+        f"{payload['definition_id']}@{payload['version']}: "
+        + ("verified" if ok else f"FAILED ({', '.join(problems)})")
+    )
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+_KNOWN_INSTANCE_STATES = frozenset(
+    {
+        "launching",
+        "provisioning",
+        "configuring",
+        "readiness_verification",
+        "active",
+        "suspended",
+        "resetting",
+        "expiring",
+        "degraded",
+        "invalid",
+        "stopped",
+        "teardown",
+        "archived",
+    }
+)
+
+
+def _instance_summary_dict(summary: Any) -> dict[str, Any]:
+    inst = summary.instance
+    return {
+        "id": inst.id,
+        "tenant": inst.tenant,
+        "owner": inst.owner,
+        "title": inst.title,
+        "scenario_id": inst.scenario_id,
+        "revision_id": inst.revision_id,
+        "state": summary.state,
+        "reservation_id": inst.reservation_id,
+        "range_id": inst.range_id,
+        "connection": inst.connection,
+        "window_start": summary.window_start.isoformat(),
+        "window_end": summary.window_end.isoformat(),
+        "expires_at": summary.expires_at.isoformat() if summary.expires_at else None,
+        "extensions": summary.extensions,
+    }
+
+
+def cmd_instances_list(args: argparse.Namespace, ctx: Context) -> int:
+    if args.state is not None and args.state not in _KNOWN_INSTANCE_STATES:
+        ctx.emit({"ok": False, "error": {"code": "invalid_instance_state", "state": args.state}})
+        ctx.note(f"unknown instance state {args.state!r}")
+        return EXIT_FAILED
+    expiring = (
+        timedelta(hours=args.expiring_within_hours)
+        if args.expiring_within_hours is not None
+        else None
+    )
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        tenants = (args.tenant,) if args.tenant else services.instances.known_tenants()
+        rows: list[dict[str, Any]] = []
+        for tenant in tenants:
+            for item in services.instances.list_instances(
+                tenant, state=args.state, expiring_within=expiring
+            ):
+                rows.append(_instance_summary_dict(item))
+    ctx.emit({"count": len(rows), "instances": rows})
+    ctx.note(f"{len(rows)} instance(s)")
+    return EXIT_OK
+
+
+def cmd_instances_get(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        summary = services.instances.get(args.tenant, args.instance_id)
+        status = services.instances.status(args.tenant, args.instance_id)
+        payload = {
+            **_instance_summary_dict(summary),
+            "nodes": [
+                {
+                    "node": n.node,
+                    "state": n.state,
+                    "steps": n.steps,
+                    "succeeded": n.succeeded,
+                    "failed": n.failed,
+                }
+                for n in status.nodes
+            ],
+        }
+    ctx.emit(payload)
+    ctx.note(f"{payload['id']}: state={payload['state']}")
+    return EXIT_OK
+
+
+def cmd_instances_teardown(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        torn = services.instances.teardown(
+            args.tenant,
+            args.instance_id,
+            actor=args.actor,
+            reason=args.reason,
+            force=bool(args.force),
+            confirm=args.instance_id if args.force else None,
+        )
+        after = services.instances.get(args.tenant, args.instance_id)
+        ok = after.state == "archived" and (torn is None or torn.reconciliation.clean)
+        payload = {
+            "ok": ok,
+            "instance_id": args.instance_id,
+            "state": after.state,
+            "reservation_released": True if torn is None else torn.reservation_released,
+            "reconciliation_clean": True if torn is None else torn.reconciliation.clean,
+        }
+    ctx.emit(payload)
+    ctx.note(f"teardown {args.instance_id}: state={after.state}")
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_instances_sweep(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        report = services.instances.sweep(actor=args.actor)
+        payload = {
+            "ok": True,
+            "warned": list(report.warned),
+            "expiring": list(report.expiring),
+            "torn_down": list(report.torn_down),
+        }
+    ctx.emit(payload)
+    ctx.note(
+        f"sweep: {len(payload['warned'])} warned, "
+        f"{len(payload['expiring'])} expiring, {len(payload['torn_down'])} torn down"
+    )
+    return EXIT_OK
+
+
+def _connection_dict(conn: Connection) -> dict[str, Any]:
+    """Sanitised operator view of a connection: references only, never credential values."""
+    return {
+        "id": conn.id,
+        "name": conn.name,
+        "description": conn.description,
+        "connection_type": conn.connection_type,
+        "scope": conn.scope.value,
+        "tenant": conn.tenant,
+        "shared_with": list(conn.shared_with),
+        "endpoint": conn.endpoint,
+        "settings": dict(conn.settings),
+        "tls_verify": conn.tls_verify,
+        "ca_ref": str(conn.ca_ref) if conn.ca_ref is not None else None,
+        "credential_ref": str(conn.credential) if conn.credential is not None else None,
+        "secret_version": conn.secret_version,
+        "status": conn.status.value,
+        "revision": conn.revision,
+        "last_probe": conn.last_probe.to_data() if conn.last_probe is not None else None,
+    }
+
+
+def _connection_principal(services: Services, connection_id: str, tenant: str | None) -> Principal:
+    if tenant is not None:
+        return _operator_principal(tenant)
+    try:
+        stored = services.connections.store.get(connection_id)
+        resolved_tenant = stored.tenant or SCENARIO_TENANT
+    except NotFoundError:
+        resolved_tenant = SCENARIO_TENANT
+    return _operator_principal(resolved_tenant)
+
+
+def cmd_connections_list(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        if args.tenant:
+            conns = [c for c, _ in services.connections.list_for(_operator_principal(args.tenant))]
+        else:
+            conns = list(services.connections.store.list_all())
+        rows = [_connection_dict(c) for c in conns]
+    ctx.emit({"count": len(rows), "connections": rows})
+    ctx.note(f"{len(rows)} connection(s)")
+    return EXIT_OK
+
+
+def cmd_connections_get(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        principal = _connection_principal(services, args.connection_id, args.tenant)
+        conn, _ = services.connections.get(principal, args.connection_id)
+        payload = _connection_dict(conn)
+    ctx.emit(payload)
+    ctx.note(f"{payload['id']} ({payload['connection_type']}): status={payload['status']}")
+    return EXIT_OK
+
+
+def cmd_connections_test(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        principal = _connection_principal(services, args.connection_id, args.tenant)
+        probe = services.connections.test(principal, args.connection_id)
+        ok = probe.status is HealthStatus.HEALTHY
+        payload = {
+            "ok": ok,
+            "connection_id": args.connection_id,
+            "status": probe.status.value,
+            "reason": probe.reason,
+            "latency_ms": probe.latency_ms,
+            "observed_at": probe.observed_at.isoformat(),
+        }
+    ctx.emit(payload)
+    ctx.note(f"probe {args.connection_id}: {payload['status']} ({payload['reason']})")
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_connections_rotate(args: argparse.Namespace, ctx: Context) -> int:
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        principal = _connection_principal(services, args.connection_id, args.tenant)
+        rotated = services.connections.rotate(principal, args.connection_id, new_ref=args.new_ref)
+        payload = {
+            "ok": True,
+            "connection_id": rotated.id,
+            "secret_version": rotated.secret_version,
+            "credential_ref": str(rotated.credential) if rotated.credential is not None else None,
+            "revision": rotated.revision,
+        }
+    ctx.emit(payload)
+    ctx.note(f"rotated {payload['connection_id']} -> secret_version={payload['secret_version']}")
+    return EXIT_OK
+
+
+def cmd_connections_status(args: argparse.Namespace, ctx: Context) -> int:
+    wanted = ConnectionStatus.ENABLED if args.enable else ConnectionStatus.DISABLED
+    with _deployment(ctx, _deployment_overrides(args)) as services:
+        principal = _connection_principal(services, args.connection_id, args.tenant)
+        updated = services.connections.set_status(principal, args.connection_id, wanted)
+        payload = _connection_dict(updated)
+    ctx.emit(payload)
+    ctx.note(f"{payload['id']}: status={payload['status']}")
+    return EXIT_OK
+
+
 def cmd_serve(args: argparse.Namespace, ctx: Context) -> int:
     """Run the API: ``uvicorn "cyberrange.api:create_app" --factory``."""
     import uvicorn
@@ -1202,6 +1622,118 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("key")
     _add_deployment_flags(p)
     p.set_defaults(handler=cmd_settings_unset)
+
+    scenarios_cmd = add("scenarios", "inspect and validate scenarios in the deployment")
+    scsub = scenarios_cmd.add_subparsers(dest="scenarios_command", required=True, metavar="ACTION")
+    p = scsub.add_parser("list", help="list scenarios in a tenant")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    p.add_argument("--status", help="filter by status (draft, in_review, approved, archived)")
+    p.add_argument("--tag", help="filter by tag")
+    p.add_argument("--include-archived", action="store_true")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_scenarios_list)
+
+    p = scsub.add_parser("get", help="show one scenario by ID")
+    p.add_argument("scenario_id")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_scenarios_get)
+
+    p = scsub.add_parser("validate", help="validate a scenario's revision")
+    p.add_argument("scenario_id")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_scenarios_validate)
+
+    defs_cmd = add("definitions", "inspect and verify registered node definitions")
+    dfsub = defs_cmd.add_subparsers(dest="definitions_command", required=True, metavar="ACTION")
+    p = dfsub.add_parser("list", help="list registered node definitions")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    p.add_argument("--status", help="filter by status (draft, in_review, approved, deprecated)")
+    p.add_argument("--kind", help="filter by coarse node kind")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_definitions_list)
+
+    p = dfsub.add_parser("get", help="show a node definition by record ID or definition ID")
+    p.add_argument("identifier")
+    p.add_argument("--version", help="definition version (default: latest)")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_definitions_get)
+
+    p = dfsub.add_parser("verify", help="verify a node definition's package digest and approval")
+    p.add_argument("identifier")
+    p.add_argument("--version", help="definition version (default: latest)")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_definitions_verify)
+
+    inst_cmd = add("instances", "inspect, sweep or tear down scenario instances")
+    insub = inst_cmd.add_subparsers(dest="instances_command", required=True, metavar="ACTION")
+    p = insub.add_parser("list", help="list scenario instances")
+    p.add_argument("--tenant", help="filter by tenant (default: all tenants)")
+    p.add_argument("--state", help="filter by instance state")
+    p.add_argument("--expiring-within-hours", type=float, help="expiring within N hours")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_instances_list)
+
+    p = insub.add_parser("get", help="show one instance and its per-node status")
+    p.add_argument("instance_id")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_instances_get)
+
+    p = insub.add_parser("teardown", help="tear down an instance (or force-clean-up)")
+    p.add_argument("instance_id")
+    p.add_argument("--tenant", default=SCENARIO_TENANT)
+    p.add_argument("--actor", default="cli-operator")
+    p.add_argument("--reason", default="cli teardown")
+    p.add_argument("--force", action="store_true", help="operator force clean-up")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_instances_teardown)
+
+    p = insub.add_parser("sweep", help="run one instance expiry and teardown sweep")
+    p.add_argument("--actor", default="cli-operator")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_instances_sweep)
+
+    conn_cmd = add("connections", "inspect, test, rotate or toggle saved connections")
+    cnsub = conn_cmd.add_subparsers(dest="connections_command", required=True, metavar="ACTION")
+    p = cnsub.add_parser("list", help="list saved connections (references only, never secrets)")
+    p.add_argument("--tenant", help="filter to connections visible to this tenant")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_connections_list)
+
+    p = cnsub.add_parser("get", help="show one saved connection (never secret values)")
+    p.add_argument("connection_id")
+    p.add_argument("--tenant", help="tenant context")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_connections_get)
+
+    p = cnsub.add_parser("test", help="probe a connection and exit 1 unless healthy")
+    p.add_argument("connection_id")
+    p.add_argument("--tenant", help="tenant context")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_connections_test)
+
+    p = cnsub.add_parser("rotate", help="rotate a connection's credential to the next version")
+    p.add_argument("connection_id")
+    p.add_argument("--new-ref", help="optional new secret:// reference")
+    p.add_argument("--tenant", help="tenant context")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_connections_rotate)
+
+    p = cnsub.add_parser("disable", help="disable a connection for new launches")
+    p.add_argument("connection_id")
+    p.add_argument("--tenant", help="tenant context")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_connections_status, enable=False)
+
+    p = cnsub.add_parser("enable", help="re-enable a disabled connection")
+    p.add_argument("connection_id")
+    p.add_argument("--tenant", help="tenant context")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_connections_status, enable=True)
 
     p = add("serve", "run the API with uvicorn")
     p.add_argument("--host", default="127.0.0.1")

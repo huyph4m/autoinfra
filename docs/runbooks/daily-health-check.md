@@ -73,6 +73,20 @@ To reconcile one range from the API (also report-only):
 curl -sS -X POST "$API/ranges/$RANGE_ID/reconcile" -H "$AUTH"
 ```
 
+## 3b. Check live instances, saved connections, and integration probes
+
+```bash
+cyberrange instances list
+cyberrange connections list
+cyberrange definitions list --status approved
+curl -sS "$API/integrations" -H "$AUTH"
+```
+
+Verify that every enabled external integration reports `status: healthy` and that no instance is
+unexpectedly sitting in `degraded`, `invalid`, or `teardown` (if one is, follow
+[Stuck instance](stuck-instance.md); if `reconcile` reported drift, follow
+[Orphan clean-up](orphan-cleanup.md)).
+
 ## 4. What the tooling cannot see
 
 `cyberrange health` lists these in `not_checked`. Check them by hand every day:
