@@ -122,7 +122,6 @@ from cyberrange.domain import (
     IdPrefix,
     NotFoundError,
     Principal,
-    QuotaRequest,
     RandomIdFactory,
     Role,
     RunState,
@@ -157,11 +156,11 @@ from cyberrange.integrations import (
 )
 from cyberrange.inventory import (
     AllocationService,
+    DynamicQuotaLimits,
     InMemoryInventoryStore,
     Inventory,
     ReservationService,
     SqliteInventoryStore,
-    StaticQuotaLimits,
     sample_inventory,
 )
 from cyberrange.knowledge import (
@@ -709,15 +708,27 @@ def _build_services(
     )
 
     inventory = _inventory(settings)
+    platform_settings = PlatformSettingsService(
+        resolution=settings_resolution,
+        store=resolved_settings_store,
+        data_dir=root,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=CatalogSettingsPermissions(
+            role_source if isinstance(role_source, RoleResolver) else None
+        ),
+        environ=environ,
+        inventory_sites_provider=lambda: inventory.sites,
+    )
+    live_settings = platform_settings.live
+
     inventory_store = (
         track(SqliteInventoryStore(root / "inventory.db")) if sqlite else InMemoryInventoryStore()
     )
-    quotas = (
-        StaticQuotaLimits(
-            {t: QuotaRequest.parse(dict(q)) for t, q in settings.tenant_quotas.items()}
-        )
-        if settings.tenant_quotas
-        else policy.quota_limits()
+    quotas = DynamicQuotaLimits(
+        live_settings.tenant_quotas,
+        fallback=policy.quota_limits(),
     )
     reservations = ReservationService(
         inventory=inventory,
@@ -1042,12 +1053,14 @@ def _build_services(
         ids=ids,
         audit=audit,
         permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
-        limits=Limits(
-            max_video_bytes=settings.knowledge_max_video_bytes,
-            max_attachment_bytes=settings.knowledge_max_attachment_bytes,
-            tenant_quota_bytes=settings.knowledge_tenant_quota_bytes,
-            upload_ttl_seconds=settings.knowledge_upload_ttl_seconds,
-            max_uploads_per_tenant=settings.knowledge_max_uploads_per_tenant,
+        limits=lambda: Limits(
+            max_video_bytes=live_settings.knowledge_max_video_bytes(),
+            max_attachment_bytes=live_settings.knowledge_max_attachment_bytes(),
+            max_presentation_bytes=live_settings.knowledge_max_presentation_bytes(),
+            max_document_bytes=live_settings.knowledge_max_document_bytes(),
+            tenant_quota_bytes=live_settings.knowledge_tenant_quota_bytes(),
+            upload_ttl_seconds=live_settings.knowledge_upload_ttl_seconds(),
+            max_uploads_per_tenant=live_settings.knowledge_max_uploads_per_tenant(),
         ),
     )
     late_library.bind(knowledge)
@@ -1107,22 +1120,11 @@ def _build_services(
         known_tenants=tuple(settings.tenant_quotas.keys()),
     )
 
-    platform_settings = PlatformSettingsService(
-        resolution=settings_resolution,
-        store=resolved_settings_store,
-        data_dir=root,
-        clock=clock,
-        ids=ids,
-        audit=audit,
-        permissions=CatalogSettingsPermissions(
-            role_source if isinstance(role_source, RoleResolver) else None
-        ),
-        environ=environ,
+    platform_settings.bind_status_providers(
         has_platform_admin=lambda: any(
             u.platform_admin and u.status is UserStatus.ACTIVE for u in user_store.list_users()
         ),
         connections_provider=connections.store.list_all,
-        inventory_sites_provider=lambda: inventory.sites,
     )
     platform_settings.log_startup_overrides_once(logging.getLogger("cyberrange.api"))
 

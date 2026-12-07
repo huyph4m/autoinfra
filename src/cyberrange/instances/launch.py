@@ -65,13 +65,19 @@ class LaunchGate:
     ) -> PolicyDecision:
         bundle = self._engine.bundle
         tenant = principal.tenant
-        if bundle.quotas.tenant_entry(tenant) is None and self._limits is not None:
+        if self._limits is not None:
             limit = self._limits.tenant_limit(tenant)
+            existing = bundle.quotas.tenant_entry(tenant)
             if limit is not None:
+                others = tuple(t for t in bundle.quotas.tenants if t.tenant != tenant)
+                projects = existing.projects if existing is not None else ()
                 quotas: QuotaPolicy = bundle.quotas.evolve(
-                    tenants=(*bundle.quotas.tenants, TenantQuota(tenant=tenant, limit=limit))
+                    tenants=(*others, TenantQuota(tenant=tenant, limit=limit, projects=projects))
                 )
                 bundle = bundle.evolve(quotas=quotas)
+            elif existing is not None:
+                others = tuple(t for t in bundle.quotas.tenants if t.tenant != tenant)
+                bundle = bundle.evolve(quotas=bundle.quotas.evolve(tenants=others))
         context = SafetyContext(
             subject_type=LAUNCH_SUBJECT,
             subject_id=instance_id,

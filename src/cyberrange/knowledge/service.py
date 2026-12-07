@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -310,7 +310,7 @@ class KnowledgeService:
         ids: IdFactory,
         audit: AuditSink,
         permissions: KnowledgePermissions,
-        limits: Limits | None = None,
+        limits: Limits | Callable[[], Limits] | None = None,
     ) -> None:
         self._store = store
         self._blobs = blobs
@@ -319,8 +319,19 @@ class KnowledgeService:
         self._ids = ids
         self._audit = audit
         self._permissions = permissions
-        self._limits = limits or Limits()
+        if limits is None:
+            default_limits = Limits()
+            self._limits_provider: Callable[[], Limits] = lambda: default_limits
+        elif callable(limits):
+            self._limits_provider = limits
+        else:
+            fixed_limits = limits
+            self._limits_provider = lambda: fixed_limits
         self._lock = threading.RLock()
+
+    @property
+    def _limits(self) -> Limits:
+        return self._limits_provider()
 
     # ================================================================== access
 
@@ -1917,12 +1928,15 @@ class KnowledgeService:
         if not self._store.digest_in_use(asset.digest):
             self._blobs.delete(asset.digest)
 
-    def _limit_for(self, kind: AssetKind) -> int:
+    def _limit_for(self, kind: AssetKind, declared: str = "") -> int:
+        limits = self._limits
         if kind == "video":
-            return self._limits.max_video_bytes
+            return limits.max_video_bytes
+        if declared in PRESENTATION_TYPES or kind == "presentation":
+            return limits.max_presentation_bytes
         if kind == "document":
-            return self._limits.max_document_bytes
-        return self._limits.max_attachment_bytes
+            return limits.max_document_bytes
+        return limits.max_attachment_bytes
 
     @staticmethod
     def _allowed_declarations(kind: AssetKind) -> frozenset[str]:
@@ -1976,7 +1990,9 @@ class KnowledgeService:
             entry, _ = self._entry(principal, entry_id, Right.EDIT)
             if kind not in ("video", "attachment", "image", "document") or size < 1:
                 raise self._reject(principal, entry.id, cid, "upload_invalid", "invalid upload")
-            limit = self._limit_for(kind)
+            declared = declared_type.split(";", 1)[0].strip().lower()
+            limits = self._limits
+            limit = self._limit_for(kind, declared)
             if size > limit:
                 raise self._reject(
                     principal,
@@ -1985,17 +2001,16 @@ class KnowledgeService:
                     "upload_too_large",
                     f"a {kind} is at most {limit} bytes",
                 )
-            declared = declared_type.split(";", 1)[0].strip().lower()
             if declared not in self._allowed_declarations(kind):
                 raise self._reject(
                     principal, entry.id, cid, "type_not_allowed", "that file type is not allowed"
                 )
-            if len(self._store.assets(entry.id)) >= self._limits.max_assets_per_entry:
+            if len(self._store.assets(entry.id)) >= limits.max_assets_per_entry:
                 raise self._reject(
                     principal, entry.id, cid, "too_many_assets", "the entry holds too many assets"
                 )
             self._reap_expired(entry.tenant, principal, cid)
-            if len(self._store.uploads_for(entry.tenant)) >= self._limits.max_uploads_per_tenant:
+            if len(self._store.uploads_for(entry.tenant)) >= limits.max_uploads_per_tenant:
                 raise self._reject(
                     principal,
                     entry.id,
@@ -2003,7 +2018,8 @@ class KnowledgeService:
                     "too_many_uploads",
                     "too many uploads are in progress; finish or abort one first",
                 )
-            self._check_quota(entry.tenant, size)
+            self._check_quota(entry.tenant, size, limits=limits)
+            now = self._clock.now()
             upload = Upload(
                 id=self._ids.new_id(IdPrefix.ASSET),
                 entry_id=entry.id,
@@ -2013,7 +2029,8 @@ class KnowledgeService:
                 name=safe_filename(name),
                 declared_type=declared,
                 declared_size=size,
-                created_at=self._clock.now(),
+                created_at=now,
+                expires_at=now + timedelta(seconds=limits.upload_ttl_seconds),
             )
             self._store.add_upload(upload)
             self._blobs.stage(upload.id)
@@ -2027,6 +2044,8 @@ class KnowledgeService:
             return upload
 
     def _is_expired(self, upload: Upload) -> bool:
+        if upload.expires_at is not None:
+            return upload.expires_at <= self._clock.now()
         ttl = timedelta(seconds=self._limits.upload_ttl_seconds)
         return upload.created_at + ttl <= self._clock.now()
 
@@ -2047,11 +2066,12 @@ class KnowledgeService:
                     },
                 )
 
-    def _check_quota(self, tenant: str, extra: int) -> None:
-        if self._store.tenant_bytes(tenant) + extra > self._limits.tenant_quota_bytes:
+    def _check_quota(self, tenant: str, extra: int, *, limits: Limits | None = None) -> None:
+        quota_bytes = (limits or self._limits).tenant_quota_bytes
+        if self._store.tenant_bytes(tenant) + extra > quota_bytes:
             raise KnowledgeQuotaError(
                 "the tenant's knowledge center storage quota would be exceeded",
-                details={"quota_bytes": self._limits.tenant_quota_bytes},
+                details={"quota_bytes": quota_bytes},
             )
 
     def _upload(self, principal: Principal, upload_id: str) -> tuple[Upload, Entry]:

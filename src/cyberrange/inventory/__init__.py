@@ -52,6 +52,7 @@ from cyberrange.inventory.models import (
 )
 from cyberrange.inventory.quotas import (
     ApprovalGate,
+    DynamicQuotaLimits,
     NoApprovalRequired,
     QuotaLimits,
     RequireApproval,
@@ -88,6 +89,7 @@ __all__ = [
     "Capacity",
     "Datastore",
     "DistributedSwitch",
+    "DynamicQuotaLimits",
     "EsxiCluster",
     "EsxiSiteConfig",
     "GeneratorPort",
