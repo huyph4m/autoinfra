@@ -1423,7 +1423,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | merged |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | merged |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
-| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | in_progress |
+| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | merged |
 | T67 | Evaluation & POC operations screens | A3 | M4 | T49 | eval / POC (§6–§7, §9, §10.3–§10.5) | merged |
 
 T37 (API status-code polish) is folded into T45 as its criterion 9.
@@ -2118,7 +2118,7 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | merged |
 | T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | merged |
 | T77 | Dashboard read models: virtualization capacity and provisioned VMs | A4.5 | M7 | T59 T75 | TR-14 | `worker_complex` | merged |
-| T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | pending |
+| T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | in_progress |
 | T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | in_progress |
 | T80 | Operations Dashboard widgets | A4.5 | M7 | T64 T69 T77 | TR-14 | `worker_standard` | pending |
 | T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | merged |
