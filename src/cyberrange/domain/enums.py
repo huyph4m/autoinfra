@@ -265,3 +265,20 @@ class HealthStatus(StrEnum):
     DEGRADED = "degraded"
     DOWN = "down"
     UNKNOWN = "unknown"
+
+
+class KnowledgeKind(StrEnum):
+    """Kind of Knowledge Center entry (amendment A4.6, T68)."""
+
+    SCENARIO = "scenario"
+    BLOG = "blog"
+    PRESENTATION = "presentation"
+    VIDEO_DEMO = "video_demo"
+
+
+class SettingApply(StrEnum):
+    """When a platform setting change takes effect (amendment A4.2, T68)."""
+
+    LIVE = "live"
+    RESTART = "restart"
+    DEPLOYMENT = "deployment"

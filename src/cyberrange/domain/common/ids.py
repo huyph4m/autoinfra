@@ -64,6 +64,8 @@ class IdPrefix(StrEnum):
     USER = "usr"
     SESSION = "ssn"
     ROLE = "rol"
+    VIRTUALIZATION_PLATFORM = "vpl"
+    SETTING_CHANGE = "stg"
 
 
 _PREFIX_RE = re.compile(r"^[a-z]{2,6}$")
@@ -129,6 +131,10 @@ AssetId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.ASSET))]
 UserId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.USER))]
 SessionId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.SESSION))]
 RoleId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.ROLE))]
+VirtualizationPlatformId = Annotated[
+    str, AfterValidator(_prefix_checker(IdPrefix.VIRTUALIZATION_PLATFORM))
+]
+SettingChangeId = Annotated[str, AfterValidator(_prefix_checker(IdPrefix.SETTING_CHANGE))]
 
 
 @runtime_checkable
