@@ -34,6 +34,7 @@ from cyberrange.api.settings import Settings
 from cyberrange.domain import Clock, IdFactory
 from cyberrange.instances import SweeperThread
 from cyberrange.integrations import HealthScheduler, SchedulerThread
+from cyberrange.virtualization import CollectorThread
 from cyberrange.web import mount_designer
 
 LOG = logging.getLogger("cyberrange.api")
@@ -101,6 +102,7 @@ def create_app(
         active = True
         runner: SchedulerThread | None = None
         sweeper: SweeperThread | None = None
+        collector: CollectorThread | None = None
 
         def sync_health() -> None:
             nonlocal runner
@@ -142,14 +144,36 @@ def create_app(
                 if hasattr(app.state, "instance_sweeper_thread"):
                     delattr(app.state, "instance_sweeper_thread")
 
+        def sync_collector() -> None:
+            nonlocal collector
+            if not active:
+                return
+            if live.virtualization_monitor_enabled():
+                if collector is None or not collector.alive:
+                    collector = CollectorThread(
+                        services.virtualization_collector,
+                        period_seconds=services.virtualization_collector.next_sleep_seconds,
+                    )
+                    app.state.virtualization_collector_thread = collector
+                    collector.start()
+                else:
+                    collector.wake()
+            elif collector is not None:
+                collector.stop()
+                collector = None
+                if hasattr(app.state, "virtualization_collector_thread"):
+                    delattr(app.state, "virtualization_collector_thread")
+
         def on_scheduler_setting_change(_event: Any) -> None:
             with lifecycle_lock:
                 sync_health()
                 sync_sweeper()
+                sync_collector()
 
         with lifecycle_lock:
             sync_health()
             sync_sweeper()
+            sync_collector()
         unsubscribe = live.subscribe(
             on_scheduler_setting_change,
             keys=(
@@ -157,6 +181,9 @@ def create_app(
                 "health_period_seconds",
                 "instance_sweeper",
                 "instance_sweeper_period_seconds",
+                "virtualization_monitor",
+                "virtualization_poll_seconds",
+                "virtualization_poll_timeout_seconds",
             ),
         )
         try:
@@ -165,6 +192,9 @@ def create_app(
             unsubscribe()
             with lifecycle_lock:
                 active = False
+                if collector is not None:
+                    collector.stop()
+                    collector = None
                 if sweeper is not None:
                     sweeper.stop()
                     sweeper = None

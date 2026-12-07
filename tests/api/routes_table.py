@@ -57,6 +57,7 @@ class Route:
             path = path.replace("{entry}", _entry_id(w))
         path = path.replace("{asset}", _NO_ASSET).replace("{upload}", _NO_ASSET)
         path = path.replace("{setting_key}", "job_workers")
+        path = path.replace("{virtualization_platform}", "vpl_000999")
         path = path.replace("{node}", "dut").replace("{number}", "1")
         return path
 
@@ -456,6 +457,56 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/settings/{setting_key}", resource=False),
     Route("PUT", "/settings/{setting_key}", lambda w: {"value": 4}, resource=False),
     Route("DELETE", "/settings/{setting_key}", resource=False),
+    # virtualization platforms (T75): virtualization.view reads, virtualization.manage writes
+    Route("GET", "/virtualization/platform-types", resource=False),
+    Route("GET", "/virtualization/platforms", resource=False),
+    Route(
+        "POST",
+        "/virtualization/probe",
+        lambda w: {"endpoint": "vc.lab.internal", "credential_ref": "secret://vcenter/lab"},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/virtualization/platforms",
+        lambda w: {"name": "Lab vCenter", "connection_id": "con_000999"},
+        resource=False,
+    ),
+    Route(
+        "PATCH",
+        "/virtualization/platforms/{virtualization_platform}",
+        lambda w: {"name": "Renamed vCenter"},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/virtualization/platforms/{virtualization_platform}/test",
+        lambda w: {},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/virtualization/platforms/{virtualization_platform}/enable",
+        lambda w: {},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/virtualization/platforms/{virtualization_platform}/disable",
+        lambda w: {},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/virtualization/platforms/{virtualization_platform}/poll",
+        lambda w: {},
+        resource=False,
+    ),
+    Route(
+        "DELETE",
+        "/virtualization/platforms/{virtualization_platform}",
+        resource=False,
+    ),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})
