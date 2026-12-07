@@ -2113,7 +2113,7 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | merged |
 | T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | in_progress |
 | T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
-| T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | pending |
+| T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | in_progress |
 | T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | merged |
 | T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | pending |
 | T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | pending |
@@ -2124,7 +2124,7 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | merged |
 | T82 | Office document uploads and the presentation kind | A4.6; D24 | M8 | T71 T81 | TR-15 | `worker_complex` | pending |
 | T83 | Knowledge Center UX refresh: library, entry workspace, scenario publishing | A4.7 | M8 | T62 T69 T81 | TR-16 | `worker_complex` | merged |
-| T84 | Blog and video-demo editors and readers | A4.7 | M8 | T83 | TR-15 TR-16 | `worker_standard` | pending |
+| T84 | Blog and video-demo editors and readers | A4.7 | M8 | T83 | TR-15 TR-16 | `worker_standard` | in_progress |
 | T85 | Presentation uploader and viewer | A4.7 | M8 | T82 T83 | TR-15 TR-16 | `worker_standard` | pending |
 | T86 | Revision 3 acceptance: end-to-end, documentation, runbooks | A4 | M9 | T58 T66 T71 T73 T76 T78 T79 T80 T84 T85 | TR-12 to TR-16 | `worker_standard` | pending |
 
