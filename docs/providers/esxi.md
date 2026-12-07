@@ -261,3 +261,83 @@ The end-to-end live smoke test is owned by T18 and is gated behind an opt-in env
 variable; it is the only path that mutates a real vCenter, and it cleans up every object it
 creates. For local development and the whole automated suite, build a `FakeVSphereClient`
 instead (see `cyberrange.providers.esxi.testing`).
+
+## vCenter under IaC (T57)
+
+On sites wired with `vcenter_iac` (see `cyberrange.providers.esxi.compose`), node creation and
+destruction go through the IaC runner instead of direct client calls. The vSphere starter
+definitions (`cyberrange.catalog.vsphere_starters`, version 1.1.0 beside the simulated 1.0.0
+with the same IDs and parameter schemas) carry a simulated implementation and an OpenTofu one
+(`hashicorp/vsphere` 2.9.1).
+
+- **Operations** (power, suspend, resume, snapshot, reset, delete) act only on machines that
+  carry the reservation tag and appear in the receipts; an untagged or unknown object is
+  `already_absent`, never touched. Suspend and resume are declared in the ESXi manifest only
+  for IaC-wired sites (`esxi_compute_manifest(suspend=True)`); the default manifest is unchanged.
+- **Verification** runs twice with the same rules (`verify_plan` before apply through
+  `PlanVerifiedEngine`, `verify_inventory` on read-back after): a shared port group, a VLAN
+  outside the pool, merged planes, and an uplink or route without an approved egress rule are
+  each rejected.
+- **Teardown order**: VM delete (its NICs go with it), port groups, then VLAN release.
+  Resources the engine destroyed are recorded as released so reconcile reports nothing missing.
+  A failed engine destroy is retried under a derived key and then compensated by delete by
+  receipt, only for resources in that reservation's receipts.
+- **Access**: `AccessService` bridges grants to the WireGuard gateway adapter
+  (`access_gateway.GatewayGrantPeers`) so `peer_present` is truthful; a `vpn_gateway` connection
+  probe is registered on the connection service and never reaches the network by default.
+
+The live run is the opt-in test `tests/e2e/test_live_vcenter_iac.py`; see
+`docs/runbooks/vcenter.md`.
+
+## Read-only vCenter monitoring (`VSphereMonitorReader`, T74 / amendment A4.4)
+
+Virtualization monitoring reads inventory, capacity, utilization, triggered alarms, and recent
+events from a monitored **virtualization platform** (one vCenter managing clusters, ESXi hosts,
+datastores, and VMs) through `VSphereMonitorReader` (`connect()` and `snapshot()`):
+
+- **`FakeVSphereMonitorReader`** — deterministic, sorted in-memory reader used in tests and
+  default composition (including `FakeVSphereMonitorReader.from_fake_client(client)` for an
+  ESXi site backed by `FakeVSphereClient`), always marking snapshots `simulated=True`.
+- **`PyVmomiMonitorReader`** — lazy `pyVmomi` reader that collects clusters, hosts, datastores,
+  resource pools, non-template VMs (folder path from the parent chain, provisioned and used
+  storage from committed + uncommitted bytes, running time since power-on, guest OS/tools state,
+  and cyber-range `cr.reservation` / annotation tag), triggered alarms, and screened events.
+  It reads in bounded pages through `PropertyCollector.RetrievePropertiesEx` and
+  `ContinueRetrievePropertiesEx` within a clock-bounded timeout, flags truncated polls with
+  `partial=True` (cancelling the cursor via `CancelRetrievePropertiesEx` and never presenting a
+  partial poll as complete), shares an existing connected `PyVmomiClient` session when attached
+  to a configured ESXi site, and tolerates disconnected hosts and VMs without guest tools.
+
+### Minimal read-only vCenter privileges for monitoring
+
+A monitor-only vCenter service account requires **only the built-in vSphere Read-Only role**
+assigned on the vCenter root folder (with propagation enabled):
+
+- `System.Anonymous`
+- `System.View`
+- `System.Read`
+
+Under `System.View` and `System.Read`, vCenter permits `ServiceInstance.RetrieveContent`,
+`PropertyCollector.RetrievePropertiesEx` / `ContinueRetrievePropertiesEx` /
+`CancelRetrievePropertiesEx` (including reading existing `customFieldsManager.field` definitions,
+`customValue` tags, and `triggeredAlarmState`), and `EventManager.QueryEvents`.
+
+**Grant zero mutating privileges to a monitoring account:**
+
+- No `VirtualMachine.*` provisioning, reconfigure, power, snapshot, or guest operations.
+- No `Folder.*`, `Resource.*`, `Datastore.*`, `Host.*`, or `DVSwitch.*` / `DVPortgroup.*` writes.
+- No `Global.ManageCustomFields` or `Global.SetCustomField` (monitoring reads existing tags only).
+- No `Alarm.Acknowledge` or `Alarm.SetStatus` (monitoring never modifies or acknowledges alarms).
+
+Every vSphere call `PyVmomiMonitorReader` can invoke is enforced by test against
+`READ_ONLY_VSPHERE_CALLS` (`SmartConnect`, `Disconnect`, `ServiceInstance.RetrieveContent`,
+`PropertyCollector.RetrievePropertiesEx`, `PropertyCollector.ContinueRetrievePropertiesEx`,
+`PropertyCollector.CancelRetrievePropertiesEx`, and `EventManager.QueryEvents`).
+
+### Opt-in live read-only poll test
+
+`tests/providers/esxi/test_live_vcenter_monitor.py` is skipped in all default gates unless
+explicitly opted in with `CYBERRANGE_LIVE_VCENTER_MONITOR=1`, a valid `host` or `host:port`
+in `CYBERRANGE_LIVE_VCENTER_ENDPOINT`, a `secret://` reference in
+`CYBERRANGE_LIVE_VCENTER_CREDENTIAL_REF` (with its matching `CR_SECRET_*_USERNAME` and
+`CR_SECRET_*_PASSWORD` variables set), and the optional `pyvmomi` extra installed.

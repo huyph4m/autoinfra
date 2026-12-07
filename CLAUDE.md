@@ -13,15 +13,14 @@ provision an isolated range, pick a test case, get an explainable stimulus plan
 (TRex / Ostinato / Atomic Red Team / MITRE Caldera), run it, and receive a
 hash-verified evidence package and scorecard; then everything is torn down cleanly.
 
-**Current target: backlog revision 2** (target requirements TR-1 to TR-11 of 3 December
-2026 plus full-platform web UI/UX per amendment A3, specified in `docs/tasks/BACKLOG.md`
-under "Revision 2"): provision and deprovision from scenarios, a unified Vue 3 + Vue Flow +
-TypeScript + Vite enterprise web application SPA covering every platform capability (shell &
-RBAC navigation, live operations dashboard, scenarios & templates gallery, n8n-style visual
-designer with in-canvas launch & executions, scenario instances & VPN access, knowledge
-center, administration suite, and evaluation & POC operations UI in T67), nodes defined as
-IaC, and full administration. The MVP (T01–T36) is merged; its evaluation backend packages
-(`runs`, `evidence`, `stimulus`, `testcases`, `poc`) are frozen — maintenance only — while
+**Current target: backlog revision 3** (target requirements TR-12 to TR-16 of 7 December
+2026 under **amendment A4**, building on Revision 2 TR-1 to TR-11 and amendment A3, specified
+in `docs/tasks/BACKLOG.md` under "Revision 3"): Settings hub & configuration catalog,
+read-only virtualization platform monitoring & dashboard widgets, Knowledge Center four asset
+kinds (`scenario`, `blog`, `presentation`, `video_demo`) with per-kind editors, and completion
+of the remaining Revision 2 tasks (`T57`, `T58`, `T66`, gated `T65`). The MVP (T01–T36) and
+Amendment A3 UI (`T49`, `T54`, `T59`–`T64`, `T67`) are merged; evaluation backend packages
+(`runs`, `evidence`, `stimulus`, `testcases`, `poc`) stay frozen — maintenance only — while
 T67 surfaces their merged API routes in the web UI.
 
 Infrastructure is provisioned on **VMware vCenter with distributed switches** (amendment A1);
@@ -45,7 +44,16 @@ Use these words the same way in code, API and screens (full glossary in the back
 **node definition** = versioned, approved package defining a node kind and the IaC that
 creates it; **connection** = saved connection to an external system (credential as a
 `secret://` reference); **integration** = connection + adapter, with health; **knowledge
-center** = library of published scenarios with demo scripts, videos and attachments.
+center** = library of published entries of all four kinds (`scenario`, `blog`, `presentation`,
+`video_demo`) with sharing rules, scripts, videos and attachments; **entry kind** =
+`KnowledgeKind` (`scenario`, `blog`, `presentation`, `video_demo`); **setting** = one
+platform configuration item with default, source and **apply class** (`SettingApply`: `live`,
+`restart`, `deployment`); **virtualization platform** = a monitored virtual infrastructure
+(one vCenter with datacenters, clusters, ESXi **hosts**, datastores and VMs, or simulated
+provider — **"tenant" is never used for a vCenter in code, API or UI**, decision D21);
+**provisioned VM** = a VM carrying a reservation tag belonging to an instance; **unmanaged VM**
+= a VM on a monitored platform not created by the cyber range; **poll** = one read-only read
+of a platform's inventory and usage.
 The plan's §10 "scenarios" are called "plan use cases".
 
 ## Layout
@@ -69,8 +77,10 @@ src/cyberrange/
   compiler/        topology revision -> site placement -> allocation -> execution plan
   workflow/        durable workflow engine, range lifecycle (provision/suspend/resume/reset/redeploy/teardown)
   instances/       scenario instance lifecycle, per-node timeline, executions, access details
-  knowledge/       knowledge center library, sharing audiences, safe Markdown scripts, video/assets
-  dashboard/       live operational summary read models and event-invalidated streams
+  knowledge/       knowledge center library (scenario, blog, presentation, video_demo), sharing, uploads
+  dashboard/       live operational summary read models, virtualization widgets, event-invalidated streams
+  platform_settings/ platform settings catalog, store, live notifier, restart/override status
+  virtualization/  read-only virtualization platform registry, collector, history, issues, query models
   stimulus/        TRex, Ostinato, Atomic Red Team, Caldera adapters (simulated drivers)
   testcases/       test-case catalog, stimulus requirements, binding rules, resolver
   runs/            run controller, signed run manifest, phase timeline, emergency stop
@@ -81,8 +91,8 @@ src/cyberrange/
   api/             FastAPI application (routes/ + auto-discovered routers/)
   web/             serves the built web application SPA at / and /designer (static/ is git-ignored)
   cli.py           operator CLI
-frontend/          unified web application SPA: Vue 3 + Vue Flow + Vue Router + TypeScript + Vite (amendments A2, A3)
-                   shell/, features/{dashboard,scenarios,designer,instances,knowledge,admin,operations}/, e2e/
+frontend/          unified web application SPA: Vue 3 + Vue Flow + Vue Router + TypeScript + Vite (amendments A2, A3, A4)
+                   shell/, features/{dashboard,virtualization,scenarios,designer,instances,knowledge,admin,settings,operations}/, e2e/
 tests/<package>/   mirrors src layout;  tests/e2e/ for cross-package scenarios
 .claude/agents/    canonical worker & reviewer role specs (mirrored in .agents/agents/ for Antigravity)
 docs/plan/         plan + amendments.md         docs/tasks/BACKLOG.md   task specs + status
@@ -186,8 +196,9 @@ On the local macOS development host (untracked environment outside VCS):
 Work is delivered as tasks from `docs/tasks/BACKLOG.md` through the Antigravity swarm
 workflow (`docs/process.md`): **Coordinator (Orchestrator)** on `gemini-4-neon-high`
 dispatches **Worker** agents (`worker_complex` on `gemini-4-carbon-medium`;
-`worker_standard` on `claude-sonnet-5-5-medium`, max 2 parallel, with
-`gemini-4-hydrogen-medium` for boilerplate/docs overflow, `workspace:"share"`) on isolated
+`worker_standard` on `claude-sonnet-5-5-medium`, max 2 parallel within an overall cap of 4
+simultaneously running workers, with `gemini-4-hydrogen-medium` for boilerplate/docs overflow,
+`workspace:"share"`) on isolated
 worktrees/branches per the Worker Model Routing Policy in `GEMINI.md` / `docs/process.md`,
 verified by an independent **Reviewer** agent (`claude-sonnet-5-5-medium`, falling back to
 `gemini-4-hydrogen-medium` when Claude/GPT quota < 20% or 0%)

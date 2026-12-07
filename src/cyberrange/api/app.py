@@ -17,6 +17,7 @@ Authorization is always the policy engine, tenant scoping is always applied (see
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -33,6 +34,7 @@ from cyberrange.api.settings import Settings
 from cyberrange.domain import Clock, IdFactory
 from cyberrange.instances import SweeperThread
 from cyberrange.integrations import HealthScheduler, SchedulerThread
+from cyberrange.virtualization import CollectorThread
 from cyberrange.web import mount_designer
 
 LOG = logging.getLogger("cyberrange.api")
@@ -84,6 +86,7 @@ def create_app(
     if services is None:
         services = build_services(settings, clock=clock, ids=ids, **service_overrides)
     settings = services.settings
+    services.platform_settings.log_startup_overrides_once(LOG)
     if identity_provider is None:
         identity_provider = SessionIdentityProvider(services.identity, services.role_source)
     if not identity_provider.production_ready:
@@ -94,29 +97,110 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        runner = None
-        if settings.health_scheduler:
-            runner = SchedulerThread(
-                HealthScheduler(services.integration_health),
-                period_seconds=settings.health_period_seconds,
-            )
-            app.state.health_thread = runner
-            runner.start()
-        sweeper = None
-        if settings.instance_sweeper:
-            sweeper = SweeperThread(
-                services.instance_sweeper,
-                period_seconds=settings.instance_sweeper_period_seconds,
-            )
-            app.state.instance_sweeper_thread = sweeper
-            sweeper.start()
+        live = services.platform_settings.live
+        lifecycle_lock = threading.Lock()
+        active = True
+        runner: SchedulerThread | None = None
+        sweeper: SweeperThread | None = None
+        collector: CollectorThread | None = None
+
+        def sync_health() -> None:
+            nonlocal runner
+            if not active:
+                return
+            if live.health_scheduler_enabled():
+                if runner is None or not runner.alive:
+                    runner = SchedulerThread(
+                        HealthScheduler(services.integration_health),
+                        period_seconds=live.health_period_seconds,
+                    )
+                    app.state.health_thread = runner
+                    runner.start()
+                else:
+                    runner.wake()
+            elif runner is not None:
+                runner.stop()
+                runner = None
+                if hasattr(app.state, "health_thread"):
+                    delattr(app.state, "health_thread")
+
+        def sync_sweeper() -> None:
+            nonlocal sweeper
+            if not active:
+                return
+            if live.instance_sweeper_enabled():
+                if sweeper is None or not sweeper.alive:
+                    sweeper = SweeperThread(
+                        services.instance_sweeper,
+                        period_seconds=live.instance_sweeper_period_seconds,
+                    )
+                    app.state.instance_sweeper_thread = sweeper
+                    sweeper.start()
+                else:
+                    sweeper.wake()
+            elif sweeper is not None:
+                sweeper.stop()
+                sweeper = None
+                if hasattr(app.state, "instance_sweeper_thread"):
+                    delattr(app.state, "instance_sweeper_thread")
+
+        def sync_collector() -> None:
+            nonlocal collector
+            if not active:
+                return
+            if live.virtualization_monitor_enabled():
+                if collector is None or not collector.alive:
+                    collector = CollectorThread(
+                        services.virtualization_collector,
+                        period_seconds=services.virtualization_collector.next_sleep_seconds,
+                    )
+                    app.state.virtualization_collector_thread = collector
+                    collector.start()
+                else:
+                    collector.wake()
+            elif collector is not None:
+                collector.stop()
+                collector = None
+                if hasattr(app.state, "virtualization_collector_thread"):
+                    delattr(app.state, "virtualization_collector_thread")
+
+        def on_scheduler_setting_change(_event: Any) -> None:
+            with lifecycle_lock:
+                sync_health()
+                sync_sweeper()
+                sync_collector()
+
+        with lifecycle_lock:
+            sync_health()
+            sync_sweeper()
+            sync_collector()
+        unsubscribe = live.subscribe(
+            on_scheduler_setting_change,
+            keys=(
+                "health_scheduler",
+                "health_period_seconds",
+                "instance_sweeper",
+                "instance_sweeper_period_seconds",
+                "virtualization_monitor",
+                "virtualization_poll_seconds",
+                "virtualization_poll_timeout_seconds",
+            ),
+        )
         try:
             yield
         finally:
-            if sweeper is not None:
-                sweeper.stop()
-            if runner is not None:
-                runner.stop()
+            unsubscribe()
+            with lifecycle_lock:
+                active = False
+                if collector is not None:
+                    collector.stop()
+                    collector = None
+                if sweeper is not None:
+                    sweeper.stop()
+                    sweeper = None
+                if runner is not None:
+                    runner.stop()
+                    runner = None
             services.close()
 
     app = FastAPI(

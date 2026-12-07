@@ -34,10 +34,11 @@ Time and IDs are injected (``clock``, ``ids``): production uses ``SystemClock`` 
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,15 @@ from cyberrange.access import (
 )
 from cyberrange.access.keys import KeyProvider
 from cyberrange.access.testing import FakeKeyProvider
-from cyberrange.access_gateway import GatewayClient, SessionBridge, build_vpn_gateway
+from cyberrange.access_gateway import (
+    GatewayClient,
+    GatewayGrantPeers,
+    SessionBridge,
+    WireGuardGatewayAdapter,
+    build_vpn_gateway,
+    gateway_factory,
+    gateway_manifest,
+)
 from cyberrange.adapters import (
     AdapterRegistry,
     CapabilityManifest,
@@ -59,6 +68,7 @@ from cyberrange.adapters import (
     SqliteReceiptStore,
 )
 from cyberrange.adapters.backend import SiteRoutedBackend
+from cyberrange.adapters.mock import MockProvider
 from cyberrange.api.jobs import InlineExecutor, JobRunner
 from cyberrange.api.roles import RoleSource
 from cyberrange.api.secrets import env_secret_resolver
@@ -87,6 +97,7 @@ from cyberrange.catalog import (
     TemplateCatalog,
     install_starters,
 )
+from cyberrange.catalog.vsphere_starters import install_vsphere_starters
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
 from cyberrange.connections import (
     CatalogConnectionPermissions,
@@ -102,27 +113,29 @@ from cyberrange.dashboard import (
     SqliteDashboardStore,
 )
 from cyberrange.domain import (
+    AdapterFamily,
     ApprovalRecord,
+    AuditSink,
     Clock,
     DomainValidationError,
     IdFactory,
     IdPrefix,
     NotFoundError,
     Principal,
-    QuotaRequest,
     RandomIdFactory,
     Role,
     RunState,
     SystemClock,
 )
 from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
-from cyberrange.iac import EngineRules
+from cyberrange.iac import EngineRules, FilesystemStateStore
 from cyberrange.identity import (
     IdentityService,
     InMemorySessionStore,
     InMemoryUserStore,
     SqliteSessionStore,
     SqliteUserStore,
+    UserStatus,
 )
 from cyberrange.instances import (
     EventRecorder,
@@ -143,11 +156,11 @@ from cyberrange.integrations import (
 )
 from cyberrange.inventory import (
     AllocationService,
+    DynamicQuotaLimits,
     InMemoryInventoryStore,
     Inventory,
     ReservationService,
     SqliteInventoryStore,
-    StaticQuotaLimits,
     sample_inventory,
 )
 from cyberrange.knowledge import (
@@ -157,6 +170,14 @@ from cyberrange.knowledge import (
     KnowledgeStore,
     Limits,
     SqliteKnowledgeStore,
+)
+from cyberrange.platform_settings import (
+    CatalogSettingsPermissions,
+    InMemorySettingsStore,
+    PlatformSettingsService,
+    SettingsStore,
+    SqliteSettingsStore,
+    resolve_effective_settings,
 )
 from cyberrange.poc import (
     BakeOffService,
@@ -178,6 +199,8 @@ from cyberrange.policy import (
     RoleResolver,
     SqliteApprovalStore,
 )
+from cyberrange.providers.esxi import LIVE_MONITOR_OPT_IN, build_esxi_adapters
+from cyberrange.providers.esxi.compose import VcenterIac, compose_vcenter_iac
 from cyberrange.rbac import (
     InMemoryRbacStore,
     RbacRoleSource,
@@ -200,11 +223,27 @@ from cyberrange.runs import (
 from cyberrange.scenarios import InMemoryScenarioStore, ScenarioService, SqliteScenarioStore
 from cyberrange.testcases import StimulusResolver, TestCaseCatalog, load_default_catalog
 from cyberrange.topology import InMemoryRevisionStore, RevisionService, SqliteRevisionStore
+from cyberrange.virtualization import (
+    CatalogVirtualizationPermissions,
+    InMemoryPlatformSnapshotStore,
+    InMemoryVirtualizationPlatformStore,
+    MonitorReaderRegistry,
+    PlatformSnapshotStore,
+    ReaderMode,
+    SiteMonitorBinding,
+    SqlitePlatformSnapshotStore,
+    SqliteVirtualizationPlatformStore,
+    VirtualizationCollector,
+    VirtualizationPlatformStore,
+    VirtualizationService,
+)
 from cyberrange.workflow import (
     InMemoryWorkflowStore,
     RangeLifecycleService,
     SqliteWorkflowStore,
     WorkflowEngine,
+    WorkflowKind,
+    WorkflowStore,
 )
 
 BOOTSTRAP_APPROVER = "bootstrap-security-approver"
@@ -281,6 +320,12 @@ class Services:
     attachments; also the scenario service's library hook."""
     dashboard: DashboardService
     """Live operations dashboard summary and change stream (task T59)."""
+    platform_settings: PlatformSettingsService
+    """Platform settings catalog, persisted overrides and D19 status (task T70)."""
+    virtualization: VirtualizationService
+    """Read-only virtualization platform registry, setup operations and A4.4 queries (task T75)."""
+    virtualization_collector: VirtualizationCollector
+    """Periodic read-only virtualization snapshot collector (task T75)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -388,6 +433,107 @@ def _override[T](override: T | Callable[[T], T] | None, default: T, kind: type) 
     raise TypeError(f"override must implement {kind.__name__} or be a callable returning one")
 
 
+def _register_gateway_adapters(
+    *,
+    inventory: Inventory,
+    registry: AdapterRegistry,
+    connections: Any,
+    access_space: AccessAddressSpace,
+    gateway: GatewayClient,
+    keys: KeyProvider,
+    environ: Mapping[str, str],
+    approve: Callable[[CapabilityManifest], Any],
+    clock: Clock,
+    ids: IdFactory,
+    audit: AuditSink,
+) -> None:
+    """The WireGuard gateway adapter (task T57, carried from T56): registered in the workflow
+    registry at every site that declares the access family and has no access adapter (never a
+    second one beside an existing adapter, which the compiler would refuse as ambiguous), and
+    once, outside the registry, as the probe of ``vpn_gateway`` connections."""
+    clients = gateway_factory(gateway=gateway, environ=environ)
+
+    def targets(ref: Any, tenant: str, new_launch: bool) -> Any:
+        return connections.target_for(ref, tenant=tenant, new_launch=new_launch)
+
+    def build(site: str, *, in_inventory: bool = True) -> WireGuardGatewayAdapter:
+        return WireGuardGatewayAdapter(
+            provider=MockProvider(site=site, ids=ids),
+            manifest=approve(gateway_manifest()),
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            keys=keys,
+            matrix_context=access_space.matrix_context,
+            targets=targets,
+            clients=clients,
+            health_gateway=gateway,
+            management_prefixes=access_space.pool_management_prefixes(site) if in_inventory else (),
+            tenant_prefixes=access_space.pool_tenant_prefixes(site) if in_inventory else {},
+        )
+
+    for site in inventory.sites:
+        if AdapterFamily.ACCESS not in site.adapter_families:
+            continue
+        if registry.find(family=AdapterFamily.ACCESS, site=site.name):
+            continue
+        adapter = build(site.name)
+        registry.register(adapter.manifest, adapter, site=site.name)
+    connections.register_probe("vpn_gateway", build("gateway-probe", in_inventory=False))
+
+
+def _bind_vcenter_iac(
+    wiring: VcenterIac,
+    *,
+    infra: Mapping[str, SiteInfra],
+    definitions: DefinitionStore,
+    workflow_store: WorkflowStore,
+    reservations: ReservationService,
+    revisions: RevisionService,
+    connections: Any,
+    egress: Any,
+    states: Any,
+    clock: Clock,
+    ids: IdFactory,
+    audit: AuditSink,
+) -> None:
+    """Bind an IaC runner to every vCenter site (task T57). The bindings are the stored
+    provisioning plan of the reservation; the approved egress is the approved revision's."""
+
+    def plan_of(reservation_id: str) -> Any:
+        found = workflow_store.find_workflow(
+            reservation_id=reservation_id, kind=WorkflowKind.PROVISION
+        )
+        return None if found is None else workflow_store.load_plan(found.id)
+
+    def approved_egress(reservation_id: str) -> tuple[Any, ...]:
+        revision_id = reservations.get(reservation_id).reservation.topology_revision_id
+        if revision_id is None:
+            return ()
+        return tuple(revisions.get(revision_id).topology.egress.allow)
+
+    def targets(ref: Any, tenant: str, new_launch: bool) -> Any:
+        return connections.target_for(ref, tenant=tenant, new_launch=new_launch)
+
+    for built in infra.values():
+        if built.client is None:
+            continue
+        compose_vcenter_iac(
+            wiring,
+            site_adapters=built.platform_adapters,
+            client=built.client,
+            definitions=definitions,
+            plan_of=plan_of,
+            approved_egress=approved_egress,
+            egress_settings=egress,
+            targets=targets,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            states=states,
+        )
+
+
 def build_services(
     settings: Settings | None = None,
     *,
@@ -402,6 +548,8 @@ def build_services(
     artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None = None,
     role_source: RoleSource | None = None,
     environ: Mapping[str, str] | None = None,
+    vcenter_iac: VcenterIac | None = None,
+    settings_store: SettingsStore | None = None,
 ) -> Services:
     """Wire the platform. See the module docstring for what is real and what is simulated.
 
@@ -415,7 +563,12 @@ def build_services(
 
     If composition fails part-way (a vCenter that does not answer, a missing VDS, a bad
     store), everything opened so far - already-connected vCenter clients, stores, the scratch
-    directory - is closed before the error propagates (task T32)."""
+    directory - is closed before the error propagates (task T32).
+
+    ``vcenter_iac`` (task T57) hands definition-backed nodes on vCenter sites to an IaC
+    engine: it installs the vSphere implementation of the starter definitions (1.1.0) and
+    binds an IaC runner, the plan-time network gate and the stored plan's bindings to the
+    site's ESXi adapters. Without it, nothing changes."""
     closers: list[Callable[[], None]] = []
     try:
         return _build_services(
@@ -431,6 +584,8 @@ def build_services(
             artifacts=artifacts,
             role_source=role_source,
             environ=environ,
+            vcenter_iac=vcenter_iac,
+            settings_store=settings_store,
             closers=closers,
         )
     except BaseException as exc:
@@ -456,26 +611,43 @@ def _build_services(
     artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None,
     role_source: RoleSource | None,
     environ: Mapping[str, str] | None,
+    vcenter_iac: VcenterIac | None,
+    settings_store: SettingsStore | None,
     closers: list[Callable[[], None]],
 ) -> Services:
-    settings = settings or Settings()
+    base_settings = settings or Settings()
     clock = clock or SystemClock()
     ids = ids or RandomIdFactory()
 
-    if settings.data_dir is not None:
-        root = Path(settings.data_dir)
+    if base_settings.data_dir is not None:
+        root = Path(base_settings.data_dir)
         root.mkdir(parents=True, exist_ok=True)
     else:
         scratch = tempfile.TemporaryDirectory(prefix="cyberrange-api-")
         closers.append(scratch.cleanup)
         root = Path(scratch.name)
-    sqlite = settings.storage == "sqlite"
+    sqlite = base_settings.storage == "sqlite"
 
     def track[T](store: T) -> T:
         close = getattr(store, "close", None)
         if close is not None:
             closers.append(close)
         return store
+
+    resolved_settings_store: SettingsStore = (
+        settings_store
+        if settings_store is not None
+        else (
+            track(SqliteSettingsStore(root / "settings.db")) if sqlite else InMemorySettingsStore()
+        )
+    )
+    settings_resolution = resolve_effective_settings(
+        base_settings,
+        store=resolved_settings_store,
+        data_dir=root,
+        environ=environ,
+    )
+    settings = settings_resolution.effective_settings
 
     audit_inner: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
@@ -514,6 +686,8 @@ def _build_services(
         rules=(EngineRules(),),  # T52: engine rule set (no command-running constructs)
     )
     install_starters(definitions)
+    if vcenter_iac is not None:
+        install_vsphere_starters(definitions, vcenter_iac.implementation)  # type: ignore[arg-type]
     # Evaluation templates plus the starter scenarios (T51), whose nodes pin the starters
     # above; pins are checked per tenant through the registry.
     templates = TemplateCatalog.load_default(
@@ -552,15 +726,27 @@ def _build_services(
     )
 
     inventory = _inventory(settings)
+    platform_settings = PlatformSettingsService(
+        resolution=settings_resolution,
+        store=resolved_settings_store,
+        data_dir=root,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=CatalogSettingsPermissions(
+            role_source if isinstance(role_source, RoleResolver) else None
+        ),
+        environ=environ,
+        inventory_sites_provider=lambda: inventory.sites,
+    )
+    live_settings = platform_settings.live
+
     inventory_store = (
         track(SqliteInventoryStore(root / "inventory.db")) if sqlite else InMemoryInventoryStore()
     )
-    quotas = (
-        StaticQuotaLimits(
-            {t: QuotaRequest.parse(dict(q)) for t, q in settings.tenant_quotas.items()}
-        )
-        if settings.tenant_quotas
-        else policy.quota_limits()
+    quotas = DynamicQuotaLimits(
+        live_settings.tenant_quotas,
+        fallback=policy.quota_limits(),
     )
     reservations = ReservationService(
         inventory=inventory,
@@ -602,6 +788,23 @@ def _build_services(
         )
         if built.client is not None:
             closers.append(built.client.disconnect)
+            if vcenter_iac is not None:
+                # the IaC path declares suspend and resume (T57); the default ESXi manifest
+                # does not, so this site's adapters are composed again on the same client
+                esxi = build_esxi_adapters(
+                    built.client,
+                    clock=clock,
+                    ids=ids,
+                    audit=audit,
+                    approve=approve,
+                    receipts=make_receipts,
+                    suspend=True,
+                )
+                built = replace(
+                    built,
+                    platform_adapters=esxi.adapters,
+                    compute_receipts=esxi.compute.receipt_store,
+                )
         infra[inv_site.name] = built
         for adapter in built.platform_adapters:
             wf_registry.register(adapter.manifest, adapter, site=inv_site.name)
@@ -615,9 +818,10 @@ def _build_services(
     compute_receipts = MergedReceipts(tuple(i.compute_receipts for i in infra.values()))
 
     access_store = track(SqliteAccessStore(root / "access.db")) if sqlite else InMemoryAccessStore()
+    key_provider: KeyProvider = keys or FakeKeyProvider()
     access = AccessService(
         store=access_store,
-        keys=keys or FakeKeyProvider(),
+        keys=key_provider,
         gateway=GatewaySettings(
             endpoint=settings.access_gateway_endpoint,
             server_public_key=settings.access_gateway_public_key,
@@ -867,12 +1071,14 @@ def _build_services(
         ids=ids,
         audit=audit,
         permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
-        limits=Limits(
-            max_video_bytes=settings.knowledge_max_video_bytes,
-            max_attachment_bytes=settings.knowledge_max_attachment_bytes,
-            tenant_quota_bytes=settings.knowledge_tenant_quota_bytes,
-            upload_ttl_seconds=settings.knowledge_upload_ttl_seconds,
-            max_uploads_per_tenant=settings.knowledge_max_uploads_per_tenant,
+        limits=lambda: Limits(
+            max_video_bytes=live_settings.knowledge_max_video_bytes(),
+            max_attachment_bytes=live_settings.knowledge_max_attachment_bytes(),
+            max_presentation_bytes=live_settings.knowledge_max_presentation_bytes(),
+            max_document_bytes=live_settings.knowledge_max_document_bytes(),
+            tenant_quota_bytes=live_settings.knowledge_tenant_quota_bytes(),
+            upload_ttl_seconds=live_settings.knowledge_upload_ttl_seconds(),
+            max_uploads_per_tenant=live_settings.knowledge_max_uploads_per_tenant(),
         ),
     )
     late_library.bind(knowledge)
@@ -881,6 +1087,23 @@ def _build_services(
         clock=clock,
         environ=os.environ if environ is None else environ,
         target_for=connections.target_as_system,
+    )
+    # A grant is also a peer on the gateway (T57, carried from T56), so a session list says
+    # truthfully whether its peer exists; the gateway adapter probes and, at sites that
+    # declare the access family and have no access adapter, serves access.grant.* steps.
+    access.attach_peers(GatewayGrantPeers(vpn_gateway))
+    _register_gateway_adapters(
+        inventory=inventory,
+        registry=wf_registry,
+        connections=connections,
+        access_space=access_space,
+        gateway=vpn_gateway,
+        keys=key_provider,
+        environ=os.environ if environ is None else environ,
+        approve=approve,
+        clock=clock,
+        ids=ids,
+        audit=audit,
     )
     vpn_permissions = CatalogConnectionPermissions(
         role_source if isinstance(role_source, RoleResolver) else None
@@ -914,6 +1137,80 @@ def _build_services(
         permissions=vpn_permissions,
         known_tenants=tuple(settings.tenant_quotas.keys()),
     )
+
+    env_map = os.environ if environ is None else environ
+    virt_reader_mode: ReaderMode = (
+        "real" if env_map.get(LIVE_MONITOR_OPT_IN) == "1" else "simulated"
+    )
+    virt_platform_store: VirtualizationPlatformStore = (
+        track(SqliteVirtualizationPlatformStore(root / "virtualization.db"))
+        if sqlite
+        else InMemoryVirtualizationPlatformStore()
+    )
+    virt_snapshot_store: PlatformSnapshotStore = (
+        track(SqlitePlatformSnapshotStore(root / "virtualization.db"))
+        if sqlite
+        else InMemoryPlatformSnapshotStore()
+    )
+    virt_site_bindings = {
+        inv_site.name: SiteMonitorBinding(
+            site=inv_site,
+            provider_inventory=infra[inv_site.name].backend,
+            vsphere_client=infra[inv_site.name].client,
+        )
+        for inv_site in inventory.sites
+    }
+    virt_readers = MonitorReaderRegistry(
+        clock=clock,
+        connections=connections,
+        site_bindings=virt_site_bindings,
+        default_mode=virt_reader_mode,
+    )
+    closers.append(virt_readers.close)
+    virtualization = VirtualizationService(
+        store=virt_platform_store,
+        snapshots=virt_snapshot_store,
+        readers=virt_readers,
+        connections=connections,
+        inventory=inventory,
+        reservations=reservations,
+        instances=instances,
+        scenarios=scenarios,
+        policy=policy,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=CatalogVirtualizationPermissions(
+            role_source if isinstance(role_source, RoleResolver) else None
+        ),
+        live_settings=live_settings,
+    )
+    connections.usage.register(virtualization.connection_usages)  # type: ignore[attr-defined]
+    virtualization_collector = VirtualizationCollector(virtualization)
+
+    platform_settings.bind_status_providers(
+        has_platform_admin=lambda: any(
+            u.platform_admin and u.status is UserStatus.ACTIVE for u in user_store.list_users()
+        ),
+        connections_provider=connections.store.list_all,
+    )
+    platform_settings.log_startup_overrides_once(logging.getLogger("cyberrange.api"))
+
+    if vcenter_iac is not None:
+        _bind_vcenter_iac(
+            vcenter_iac,
+            infra=infra,
+            definitions=definition_store,
+            workflow_store=workflow_store,
+            reservations=reservations,
+            revisions=revisions,
+            connections=connections,
+            egress=policy.bundle.egress,
+            states=track(FilesystemStateStore(root / "iac-state")) if sqlite else None,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+        )
 
     return Services(
         settings=settings,
@@ -964,5 +1261,8 @@ def _build_services(
         vpn_sessions=vpn_sessions,
         knowledge=knowledge,
         dashboard=dashboard,
+        platform_settings=platform_settings,
+        virtualization=virtualization,
+        virtualization_collector=virtualization_collector,
         _closers=closers,
     )

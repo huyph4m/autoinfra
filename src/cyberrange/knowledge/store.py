@@ -1,13 +1,17 @@
-"""Knowledge center stores: a protocol with in-memory and sqlite implementations (task T55).
+"""Knowledge center stores: a protocol with in-memory and sqlite implementations (tasks T55, T81).
 
 Both enforce the same rules themselves, not only the service above them:
 
-* ``publish`` adds an entry with its first version (and script) atomically, and refuses an
-  existing ID;
+* ``publish`` adds a scenario entry with its first version (and script) atomically, and refuses
+  an existing ID;
+* ``create_draft`` adds a draft entry at version 0 atomically, and ``delete_draft`` removes a
+  draft entry together with its assets and pending uploads in one transaction;
 * ``update_entry`` is a compare-and-set on ``Entry.revision``; a version is only ever added
   together with the entry bump that points at it (``add_version``), and versions and script
   versions are append-only with consecutive numbers (a stale writer gets a conflict);
-* identity (ID, tenant, owner at creation, creation time) never changes;
+* identity (ID, kind, tenant, creation time) never changes;
+* ``migrate`` upgrades pre-T81 records (entries and versions written before ``kind`` existed)
+  to ``kind="scenario"`` with all data intact;
 * assets and uploads are tenant-attributed so usage can be summed per tenant.
 
 Every sqlite load re-validates the record and cross-checks the indexed columns.
@@ -17,19 +21,28 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from cyberrange.domain import ConflictError, DomainValidationError, InvariantViolationError
+from cyberrange.domain import (
+    DEFAULT_MAX_DOCUMENT_BYTES,
+    ConflictError,
+    DomainValidationError,
+    InvariantViolationError,
+    load_json,
+)
 from cyberrange.knowledge.errors import (
     AssetNotFoundError,
     EntryNotFoundError,
+    EntryStateError,
     EntryVersionConflictError,
 )
 from cyberrange.knowledge.models import (
     Asset,
     Entry,
     EntryAudience,
+    EntryStatus,
     EntryVersion,
     ScriptVersion,
     Upload,
@@ -40,6 +53,18 @@ from cyberrange.knowledge.models import (
 class KnowledgeStore(Protocol):
     def publish(self, entry: Entry, version: EntryVersion, script: ScriptVersion | None) -> None:
         """Add a new entry with version 1 (and optionally script 1) in one step."""
+        ...
+
+    def create_draft(self, entry: Entry) -> None:
+        """Add a new draft entry (version 0) in one step."""
+        ...
+
+    def delete_draft(self, entry_id: str, *, expected_revision: int) -> tuple[Asset, ...]:
+        """Remove a draft entry, its assets and its pending uploads; returns removed assets."""
+        ...
+
+    def migrate(self) -> int:
+        """Upgrade pre-T81 entries without ``kind`` to ``kind="scenario"``; returns count."""
         ...
 
     def get_entry(self, entry_id: str) -> Entry:
@@ -117,7 +142,7 @@ def _entry_conflict(stored: Entry) -> EntryVersionConflictError:
     )
 
 
-_IDENTITY = ("id", "tenant", "created_at")
+_IDENTITY = ("id", "kind", "tenant", "created_at")
 
 
 def _check_entry_update(stored: Entry, new: Entry, expected: int) -> None:
@@ -136,11 +161,34 @@ def _check_entry_update(stored: Entry, new: Entry, expected: int) -> None:
         )
 
 
+def _check_draft(entry: Entry) -> None:
+    if entry.status is not EntryStatus.DRAFT or entry.current_version != 0 or entry.draft is None:
+        raise InvariantViolationError(
+            "a draft entry must start at version 0 in draft status",
+            code="draft_state_invalid",
+        )
+
+
+def _check_delete_draft(stored: Entry, expected: int, version_count: int) -> None:
+    if stored.revision != expected:
+        raise _entry_conflict(stored)
+    if stored.status is not EntryStatus.DRAFT or version_count > 0:
+        raise EntryStateError(
+            "only a draft entry can be deleted",
+            code="entry_not_draft",
+            details={"status": stored.status.value},
+        )
+
+
 def _check_version(entry: Entry, version: EntryVersion, existing: int) -> None:
     if version.entry_id != entry.id or version.number != existing + 1:
         raise EntryVersionConflictError(
             "versions are consecutive",
             details={"entry_id": entry.id, "current_version": existing},
+        )
+    if version.kind != entry.kind:
+        raise InvariantViolationError(
+            "version kind must match the entry kind", code="entry_kind_mismatch"
         )
     if entry.current_version != version.number:
         raise InvariantViolationError(
@@ -165,7 +213,90 @@ class InMemoryKnowledgeStore:
         self._scripts: dict[str, list[ScriptVersion]] = {}
         self._assets: dict[str, Asset] = {}
         self._uploads: dict[str, Upload] = {}
+        self._legacy_entries: list[Mapping[str, Any] | str] = []
+        self._legacy_versions: list[Mapping[str, Any] | str] = []
         self._lock = threading.RLock()
+
+    @classmethod
+    def from_legacy(
+        cls,
+        *,
+        entries: Iterable[Mapping[str, Any] | str] = (),
+        versions: Iterable[Mapping[str, Any] | str] = (),
+        scripts: Iterable[Mapping[str, Any] | str | ScriptVersion] = (),
+        assets: Iterable[Mapping[str, Any] | str | Asset] = (),
+    ) -> InMemoryKnowledgeStore:
+        """Build an in-memory store from pre-T81 records (without ``kind``) and migrate them."""
+        store = cls()
+        with store._lock:
+            store._legacy_entries.extend(entries)
+            store._legacy_versions.extend(versions)
+            store.migrate()
+            for raw_script in scripts:
+                s = (
+                    raw_script
+                    if isinstance(raw_script, ScriptVersion)
+                    else ScriptVersion.from_json(raw_script)
+                    if isinstance(raw_script, str)
+                    else ScriptVersion.parse(dict(raw_script))
+                )
+                store._scripts.setdefault(s.entry_id, []).append(s)
+            for raw_asset in assets:
+                a = (
+                    raw_asset
+                    if isinstance(raw_asset, Asset)
+                    else Asset.from_json(raw_asset)
+                    if isinstance(raw_asset, str)
+                    else Asset.parse(dict(raw_asset))
+                )
+                store._assets[a.id] = a
+        return store
+
+    def migrate(self) -> int:
+        """Upgrade any pre-T81 entries and versions (without ``kind``) to ``kind="scenario"``."""
+        with self._lock:
+            migrated = 0
+            while self._legacy_entries:
+                raw = self._legacy_entries.pop(0)
+                entry = Entry.from_json(raw) if isinstance(raw, str) else Entry.parse(dict(raw))
+                self._entries[entry.id] = entry
+                self._versions.setdefault(entry.id, [])
+                self._scripts.setdefault(entry.id, [])
+                migrated += 1
+            while self._legacy_versions:
+                raw_v = self._legacy_versions.pop(0)
+                ver = (
+                    EntryVersion.from_json(raw_v)
+                    if isinstance(raw_v, str)
+                    else EntryVersion.parse(dict(raw_v))
+                )
+                self._versions.setdefault(ver.entry_id, []).append(ver)
+            for eid, items in self._versions.items():
+                items.sort(key=lambda v: v.number)
+                _ = eid
+            for eid, stored in list(self._entries.items()):
+                if not isinstance(stored, Entry):
+                    parsed = (
+                        Entry.from_json(stored)
+                        if isinstance(stored, str)
+                        else Entry.parse(dict(stored))
+                    )
+                    self._entries[eid] = parsed
+                    migrated += 1
+            for eid, vlist in list(self._versions.items()):
+                new_list: list[EntryVersion] = []
+                for item in vlist:
+                    if isinstance(item, EntryVersion):
+                        new_list.append(item)
+                    else:
+                        new_list.append(
+                            EntryVersion.from_json(item)
+                            if isinstance(item, str)
+                            else EntryVersion.parse(dict(item))
+                        )
+                new_list.sort(key=lambda v: v.number)
+                self._versions[eid] = new_list
+            return migrated
 
     def publish(self, entry: Entry, version: EntryVersion, script: ScriptVersion | None) -> None:
         with self._lock:
@@ -181,6 +312,38 @@ class InMemoryKnowledgeStore:
             self._entries[entry.id] = entry
             self._versions[entry.id] = [version]
             self._scripts[entry.id] = [script] if script is not None else []
+
+    def create_draft(self, entry: Entry) -> None:
+        with self._lock:
+            if entry.id in self._entries:
+                raise ConflictError(
+                    f"entry {entry.id} already exists",
+                    code="entry_exists",
+                    details={"entry_id": entry.id},
+                )
+            _check_draft(entry)
+            self._entries[entry.id] = entry
+            self._versions[entry.id] = []
+            self._scripts[entry.id] = []
+
+    def delete_draft(self, entry_id: str, *, expected_revision: int) -> tuple[Asset, ...]:
+        with self._lock:
+            stored = self.get_entry(entry_id)
+            _check_delete_draft(stored, expected_revision, len(self._versions.get(entry_id, ())))
+            removed = tuple(
+                sorted(
+                    (a for a in self._assets.values() if a.entry_id == entry_id),
+                    key=lambda a: (a.created_at, a.id),
+                )
+            )
+            for asset in removed:
+                self._assets.pop(asset.id, None)
+            for uid in [u.id for u in self._uploads.values() if u.entry_id == entry_id]:
+                self._uploads.pop(uid, None)
+            self._scripts.pop(entry_id, None)
+            self._versions.pop(entry_id, None)
+            self._entries.pop(entry_id, None)
+            return removed
 
     def get_entry(self, entry_id: str) -> Entry:
         with self._lock:
@@ -308,9 +471,10 @@ class InMemoryKnowledgeStore:
                 raise _asset_not_found()
 
 
-_SCHEMA = """
+_BASE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS kc_entries (
     id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'scenario',
     tenant TEXT NOT NULL,
     audience TEXT NOT NULL,
     revision INTEGER NOT NULL,
@@ -369,35 +533,113 @@ class SqliteKnowledgeStore:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
         with self._lock:
-            self._db.executescript(_SCHEMA)
+            self._db.executescript(_BASE_SCHEMA)
+            self.migrate()
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+    # ---------------------------------------------------------------- migration
+
+    def migrate(self) -> int:
+        """Upgrade pre-T81 ``kc_entries`` / ``kc_versions`` rows (without ``kind``) to
+        ``kind="scenario"`` inside an atomic transaction."""
+        with self._lock, self._tx():
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(kc_entries)").fetchall()}
+            if "kind" not in cols:
+                self._db.execute(
+                    "ALTER TABLE kc_entries ADD COLUMN kind TEXT NOT NULL DEFAULT 'scenario'"
+                )
+            self._db.execute(
+                "CREATE INDEX IF NOT EXISTS kc_entries_kind "
+                "ON kc_entries (tenant, kind, created_at, id)"
+            )
+            migrated = 0
+            rows = self._db.execute(
+                "SELECT id, kind, tenant, audience, revision, document FROM kc_entries"
+            ).fetchall()
+            for entry_id, _row_kind, tenant, audience, revision, document in rows:
+                try:
+                    raw = load_json(document, max_bytes=DEFAULT_MAX_DOCUMENT_BYTES * 4)
+                except DomainValidationError as exc:
+                    raise _corrupt("entry", entry_id, exc) from exc
+                if not isinstance(raw, Mapping):
+                    raise _corrupt("entry", entry_id)
+                if "kind" in raw:
+                    continue
+                sharing = raw.get("sharing")
+                raw_audience = (
+                    sharing.get("audience", "private") if isinstance(sharing, Mapping) else None
+                )
+                if (raw.get("id"), raw.get("tenant"), raw_audience, raw.get("revision", 1)) != (
+                    entry_id,
+                    tenant,
+                    audience,
+                    revision,
+                ):
+                    raise _corrupt("entry", entry_id)
+                try:
+                    entry = Entry.from_json(document)
+                except DomainValidationError as exc:
+                    raise _corrupt("entry", entry_id, exc) from exc
+                self._db.execute(
+                    "UPDATE kc_entries SET kind = ?, document = ? WHERE id = ?",
+                    (entry.kind.value, entry.model_dump_json(), entry_id),
+                )
+                migrated += 1
+
+            vrows = self._db.execute(
+                "SELECT entry_id, number, document FROM kc_versions"
+            ).fetchall()
+            for entry_id, number, document in vrows:
+                try:
+                    raw_v = load_json(document, max_bytes=DEFAULT_MAX_DOCUMENT_BYTES * 4)
+                except DomainValidationError as exc:
+                    raise _corrupt("entry version", f"{entry_id}/{number}", exc) from exc
+                if not isinstance(raw_v, Mapping):
+                    raise _corrupt("entry version", f"{entry_id}/{number}")
+                if "kind" in raw_v:
+                    continue
+                if (raw_v.get("entry_id"), raw_v.get("number")) != (entry_id, number):
+                    raise _corrupt("entry version", f"{entry_id}/{number}")
+                try:
+                    version = EntryVersion.from_json(document)
+                except DomainValidationError as exc:
+                    raise _corrupt("entry version", f"{entry_id}/{number}", exc) from exc
+                self._db.execute(
+                    "UPDATE kc_versions SET document = ? WHERE entry_id = ? AND number = ?",
+                    (version.model_dump_json(), entry_id, number),
+                )
+            return migrated
 
     # ------------------------------------------------------------------ helpers
 
     def _tx(self) -> _Tx:
         return _Tx(self._db)
 
+    _ENTRY_COLUMNS = "id, kind, tenant, audience, revision, created_at, document"
+
     def _load_entry(self, row: tuple[Any, ...]) -> Entry:
-        entry_id, tenant, audience, revision, _created, document = row
+        entry_id, kind, tenant, audience, revision, _created, document = row
         try:
             entry = Entry.from_json(document)
         except DomainValidationError as exc:
             raise _corrupt("entry", entry_id, exc) from exc
-        if (entry.id, entry.tenant, entry.sharing.audience.value, entry.revision) != (
-            entry_id,
-            tenant,
-            audience,
-            revision,
-        ):
+        if (
+            entry.id,
+            entry.kind.value,
+            entry.tenant,
+            entry.sharing.audience.value,
+            entry.revision,
+        ) != (entry_id, kind, tenant, audience, revision):
             raise _corrupt("entry", entry_id)
         return entry
 
     @staticmethod
     def _entry_row(entry: Entry) -> tuple[object, ...]:
         return (
+            entry.kind.value,
             entry.tenant,
             entry.sharing.audience.value,
             entry.revision,
@@ -459,8 +701,7 @@ class SqliteKnowledgeStore:
 
     def _entry_in(self, entry_id: str) -> Entry:
         row = self._db.execute(
-            "SELECT id, tenant, audience, revision, created_at, document FROM kc_entries "
-            "WHERE id = ?",
+            f"SELECT {self._ENTRY_COLUMNS} FROM kc_entries WHERE id = ?",
             (entry_id,),
         ).fetchone()
         if row is None:
@@ -500,13 +741,53 @@ class SqliteKnowledgeStore:
             if script is not None:
                 _check_script(script, 0)
             self._db.execute(
-                "INSERT INTO kc_entries (tenant, audience, revision, created_at, document, id) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO kc_entries (kind, tenant, audience, revision, created_at, document, "
+                "id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 self._entry_row(entry),
             )
             self._insert_version(version)
             if script is not None:
                 self._insert_script(script)
+
+    def create_draft(self, entry: Entry) -> None:
+        with self._lock, self._tx():
+            if self._db.execute("SELECT 1 FROM kc_entries WHERE id = ?", (entry.id,)).fetchone():
+                raise ConflictError(
+                    f"entry {entry.id} already exists",
+                    code="entry_exists",
+                    details={"entry_id": entry.id},
+                )
+            _check_draft(entry)
+            self._db.execute(
+                "INSERT INTO kc_entries (kind, tenant, audience, revision, created_at, document, "
+                "id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                self._entry_row(entry),
+            )
+
+    def delete_draft(self, entry_id: str, *, expected_revision: int) -> tuple[Asset, ...]:
+        with self._lock, self._tx():
+            stored = self._entry_in(entry_id)
+            _check_delete_draft(stored, expected_revision, self._count("kc_versions", entry_id))
+            asset_rows = self._db.execute(
+                f"SELECT {self._ASSET_COLUMNS} FROM kc_assets WHERE entry_id = ? "
+                "ORDER BY created_at, id",
+                (entry_id,),
+            ).fetchall()
+            removed = tuple(self._load_asset(r) for r in asset_rows)
+            upload_rows = self._db.execute(
+                "SELECT id, tenant, declared_size, received, document FROM kc_uploads "
+                "WHERE tenant = ?",
+                (stored.tenant,),
+            ).fetchall()
+            for row in upload_rows:
+                up = self._load_upload(row)
+                if up.entry_id == entry_id:
+                    self._db.execute("DELETE FROM kc_uploads WHERE id = ?", (up.id,))
+            self._db.execute("DELETE FROM kc_assets WHERE entry_id = ?", (entry_id,))
+            self._db.execute("DELETE FROM kc_scripts WHERE entry_id = ?", (entry_id,))
+            self._db.execute("DELETE FROM kc_versions WHERE entry_id = ?", (entry_id,))
+            self._db.execute("DELETE FROM kc_entries WHERE id = ?", (entry_id,))
+            return removed
 
     def get_entry(self, entry_id: str) -> Entry:
         with self._lock:
@@ -516,8 +797,8 @@ class SqliteKnowledgeStore:
         stored = self._entry_in(entry.id)
         _check_entry_update(stored, entry, expected)
         self._db.execute(
-            "UPDATE kc_entries SET tenant = ?, audience = ?, revision = ?, created_at = ?, "
-            "document = ? WHERE id = ?",
+            "UPDATE kc_entries SET kind = ?, tenant = ?, audience = ?, revision = ?, "
+            "created_at = ?, document = ? WHERE id = ?",
             self._entry_row(entry),
         )
 
@@ -534,8 +815,7 @@ class SqliteKnowledgeStore:
     def entries_for(self, tenant: str) -> tuple[Entry, ...]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, tenant, audience, revision, created_at, document FROM kc_entries "
-                "WHERE tenant = ? OR audience = ?",
+                f"SELECT {self._ENTRY_COLUMNS} FROM kc_entries WHERE tenant = ? OR audience = ?",
                 (tenant, EntryAudience.PLATFORM.value),
             ).fetchall()
             found = [self._load_entry(r) for r in rows]

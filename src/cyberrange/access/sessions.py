@@ -27,6 +27,7 @@ from typing import Protocol
 from cyberrange.access._audit import Auditor, check_reason
 from cyberrange.access.errors import (
     CredentialRevocationFailed,
+    GatewayPeerFailed,
     SessionRevocationFailed,
     VpnPermissionError,
     VpnSessionNotFound,
@@ -265,7 +266,11 @@ class VpnSessionService:
                 tenant=grant.tenant,
                 correlation_id=grant.correlation_id,
                 outcome=AuditOutcome.FAILURE,
-                details={**details, "error_code": exc.code, "peer_removed": True},
+                details={
+                    **details,
+                    "error_code": exc.code,
+                    "peer_removed": not isinstance(exc, GatewayPeerFailed),
+                },
             )
             raise
         self._audit.emit(
@@ -289,7 +294,8 @@ class VpnSessionService:
             due = [
                 g
                 for g in self._store.grants_for(res)
-                if g.status is GrantStatus.ACTIVE and g.expires_at <= now
+                if (g.status is GrantStatus.ACTIVE and g.expires_at <= now)
+                or (g.status is GrantStatus.EXPIRED and not g.credentials_revoked)
             ]
             try:
                 for grant in due:
@@ -297,8 +303,13 @@ class VpnSessionService:
             except CyberRangeError:
                 continue
             if due:
-                self._access.sweep_expired(res)
-                expired += [g.id for g in due]
+                try:
+                    done = self._access.sweep_expired(res)
+                except CredentialRevocationFailed as exc:
+                    bad = set(exc.details.get("grant_ids", ()))
+                    expired += [g.id for g in due if g.id not in bad]
+                    continue
+                expired += [g.id for g in done]
         return tuple(sorted(expired))
 
     def _correlation(self) -> str:

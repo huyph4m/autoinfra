@@ -27,7 +27,7 @@ Route high-context, complex engineering tasks to `Gemini 4 Carbon Medium` and we
    - Offload pure boilerplate or bulk documentation passes to `Gemini 4 Hydrogen Medium` (`gemini-4-hydrogen-medium`) if either primary pool nears its 5h cap.
 
 3. **Shared Pool & Concurrency Guardrails:**
-   - Cap `worker_standard` at **2** concurrent agents so `reviewer` (which shares the Claude/GPT pool) always retains 5h quota headroom.
+   - Cap total simultaneously running workers at **4** (owner limit); within that, cap `worker_standard` at **2** concurrent agents so `reviewer` (which shares the Claude/GPT pool) always retains 5h quota headroom.
    - If the Claude/GPT 5h limit drops below 20% or hits 0%, route all `worker_standard` tasks to `Gemini 4 Carbon Medium` (`gemini-4-carbon-medium`) until the 5h window resets and `reviewer` to `gemini-4-hydrogen-medium`.
 
 Active integration branch: **`agy/cyber-range-mvp`** (branched from `claude/cyber-range-mvp` at `d06cac5`).

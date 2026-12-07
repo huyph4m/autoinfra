@@ -30,5 +30,14 @@ export default defineFeature({
         requiredPermissions: ['knowledge.view'],
       },
     },
+    {
+      path: '/knowledge/:id/edit',
+      name: 'knowledge-entry-edit',
+      component: KnowledgeEntryView,
+      meta: {
+        title: 'Edit Knowledge Entry',
+        requiredPermissions: ['knowledge.view'],
+      },
+    },
   ],
 })

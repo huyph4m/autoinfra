@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -40,15 +41,35 @@ from fastapi import FastAPI
 from cyberrange.api import create_app
 from cyberrange.api.settings import BootstrapAdminSettings, Settings
 from cyberrange.api.testing import TestHeaderIdentityProvider
+from cyberrange.connections import ConnectionScope
 from cyberrange.domain import (
     DomainValidationError,
     PlatformRole,
     Principal,
     PrincipalKind,
+    Role,
     SystemClock,
+    TimeWindow,
 )
 from cyberrange.identity import IdentityConfig, ScryptParams
+from cyberrange.instances import LaunchRequest
+from cyberrange.providers.esxi import (
+    AlarmSeverity,
+    EventLevel,
+    FakeVSphereMonitorReader,
+    HostConnectionState,
+    HostPowerState,
+    MonitorAlarm,
+    MonitorCluster,
+    MonitorDatastore,
+    MonitorHost,
+    MonitorVm,
+    VmPowerState,
+    VmToolsStatus,
+)
 from cyberrange.rbac import AssignmentScope, RbacRoleSource, RbacService
+from cyberrange.scenarios import Audience, Caller, Right, Sharing
+from cyberrange.virtualization import PlatformVisibility
 
 ADMIN_LOGIN = "admin"
 ADMIN_PASS = "Correct-Horse-9-Battery"
@@ -76,7 +97,7 @@ QUOTA = {
 }
 
 
-def build_session_e2e_app() -> FastAPI:
+def build_session_e2e_app(*, seed_virtualization_instances: bool = False) -> FastAPI:
     settings = Settings(
         identity_config=IdentityConfig(
             scrypt=ScryptParams(n=16, r=1, p=1),
@@ -98,6 +119,10 @@ def build_session_e2e_app() -> FastAPI:
             "CR_SECRET_BOOTSTRAP_E2E_PLATFORM_ADMIN_PASSWORD": ADMIN_PASS,
             "CR_SECRET_TENANTS_ACME_VCENTER_PASSWORD": "e2e-fake-vcenter-v1-marker",
             "CR_SECRET_TENANTS_ACME_VCENTER_V2_PASSWORD": "e2e-fake-vcenter-v2-marker",
+            "CR_SECRET_VCENTER_LAB_EAST_USERNAME": "svc-monitor@vsphere.local",
+            "CR_SECRET_VCENTER_LAB_EAST_PASSWORD": "e2e-platform-vcenter-east-marker",
+            "CR_SECRET_VCENTER_LAB_WEST_USERNAME": "svc-wizard@vsphere.local",
+            "CR_SECRET_VCENTER_LAB_WEST_PASSWORD": "e2e-platform-vcenter-west-marker",
         },
     )
     services = app.state.services
@@ -291,6 +316,299 @@ def build_session_e2e_app() -> FastAPI:
     assert vendor_tok.token is not None
     services.identity.accept_invitation(vendor_tok.token, USER_PASS)
     rbac.bootstrap_assign(user=vendor_user, role="vendor_operator", tenant="acme")
+
+    # 9. Seed realistic fake virtualization platform (`lab-east vCenter`) + initial polls (T75)
+    #    Keep startup scenarios/instances/knowledge at 0 so existing T64/T60/T62 suites stay intact;
+    #    any instance launched during E2E runs on the simulated inventory site automatically maps
+    #    its VMs to the owning instance, tenant, owner, and scenario.
+    now = services.clock.now()
+    east_endpoint = "vcenter-east.lab.internal"
+    east_reader = FakeVSphereMonitorReader(
+        endpoint=east_endpoint,
+        clock=services.clock,
+        product_version="8.0.2",
+        product_name="VMware vCenter Server (simulated)",
+        instance_uuid="e2e-vc-lab-east",
+        datacenters=("dc-east",),
+        resource_pool_count=3,
+        clusters=(
+            MonitorCluster(
+                name="range-cluster-a",
+                datacenter="dc-east",
+                host_count=2,
+                physical_cores=64,
+                cpu_capacity_mhz=153_600,
+                cpu_used_mhz=64_512,
+                cpu_usage_percent=42.0,
+                memory_capacity_mb=524_288,
+                memory_used_mb=283_115,
+                memory_usage_percent=54.0,
+            ),
+            MonitorCluster(
+                name="mgmt-cluster-b",
+                datacenter="dc-east",
+                host_count=1,
+                physical_cores=32,
+                cpu_capacity_mhz=76_800,
+                cpu_used_mhz=13_824,
+                cpu_usage_percent=18.0,
+                memory_capacity_mb=262_144,
+                memory_used_mb=65_536,
+                memory_usage_percent=25.0,
+            ),
+        ),
+        hosts=(
+            MonitorHost(
+                name="esx-01.lab.internal",
+                datacenter="dc-east",
+                cluster="range-cluster-a",
+                connection_state=HostConnectionState.CONNECTED,
+                power_state=HostPowerState.POWERED_ON,
+                maintenance_mode=False,
+                esxi_version="8.0.2",
+                cpu_model="Intel Xeon Gold 6338",
+                cpu_sockets=2,
+                physical_cores=32,
+                logical_threads=64,
+                cpu_capacity_mhz=76_800,
+                cpu_used_mhz=32_256,
+                cpu_usage_percent=42.0,
+                memory_total_mb=262_144,
+                memory_used_mb=152_043,
+                memory_usage_percent=58.0,
+                uptime_seconds=5_270_400,
+                running_vms=1,
+                total_vms=1,
+            ),
+            MonitorHost(
+                name="esx-02.lab.internal",
+                datacenter="dc-east",
+                cluster="range-cluster-a",
+                connection_state=HostConnectionState.CONNECTED,
+                power_state=HostPowerState.POWERED_ON,
+                maintenance_mode=False,
+                esxi_version="8.0.2",
+                cpu_model="Intel Xeon Gold 6338",
+                cpu_sockets=2,
+                physical_cores=32,
+                logical_threads=64,
+                cpu_capacity_mhz=76_800,
+                cpu_used_mhz=32_256,
+                cpu_usage_percent=42.0,
+                memory_total_mb=262_144,
+                memory_used_mb=131_072,
+                memory_usage_percent=50.0,
+                uptime_seconds=5_270_400,
+                running_vms=1,
+                total_vms=1,
+            ),
+            MonitorHost(
+                name="esx-03.lab.internal",
+                datacenter="dc-east",
+                cluster="mgmt-cluster-b",
+                connection_state=HostConnectionState.CONNECTED,
+                power_state=HostPowerState.POWERED_ON,
+                maintenance_mode=True,
+                esxi_version="8.0.2",
+                cpu_model="Intel Xeon Gold 6338",
+                cpu_sockets=2,
+                physical_cores=32,
+                logical_threads=64,
+                cpu_capacity_mhz=76_800,
+                cpu_used_mhz=0,
+                cpu_usage_percent=0.0,
+                memory_total_mb=262_144,
+                memory_used_mb=7_864,
+                memory_usage_percent=3.0,
+                uptime_seconds=1_728_000,
+                running_vms=0,
+                total_vms=0,
+            ),
+        ),
+        datastores=(
+            MonitorDatastore(
+                name="vsan-east-01",
+                datacenter="dc-east",
+                datastore_type="vsan",
+                capacity_bytes=20 * 1024**4,
+                free_bytes=12 * 1024**4,
+                used_bytes=8 * 1024**4,
+                used_percent=40.0,
+                accessible=True,
+                clusters=("range-cluster-a",),
+            ),
+            MonitorDatastore(
+                name="vmfs-mgmt-02",
+                datacenter="dc-east",
+                datastore_type="VMFS",
+                capacity_bytes=8 * 1024**4,
+                free_bytes=6 * 1024**4,
+                used_bytes=2 * 1024**4,
+                used_percent=25.0,
+                accessible=True,
+                clusters=("mgmt-cluster-b",),
+            ),
+        ),
+        vms=(
+            MonitorVm(
+                moid="vm-infra-01",
+                name="vcenter-appliance",
+                power_state=VmPowerState.POWERED_ON,
+                folder_path="/dc-east/vm/infrastructure",
+                datacenter="dc-east",
+                cluster="mgmt-cluster-b",
+                host="esx-01.lab.internal",
+                resource_pool="Mgmt-Pool",
+                vcpu=8,
+                memory_mb=24_576,
+                storage_provisioned_bytes=500 * 1024**3,
+                storage_used_bytes=220 * 1024**3,
+                powered_on_since=now - timedelta(days=30),
+                running_seconds=30 * 86_400,
+                guest_os_family="linuxGuest",
+                tools_status=VmToolsStatus.RUNNING,
+                reservation_id=None,
+            ),
+            MonitorVm(
+                moid="vm-infra-02",
+                name="nsx-manager-01",
+                power_state=VmPowerState.POWERED_ON,
+                folder_path="/dc-east/vm/infrastructure",
+                datacenter="dc-east",
+                cluster="range-cluster-a",
+                host="esx-02.lab.internal",
+                resource_pool="Mgmt-Pool",
+                vcpu=6,
+                memory_mb=16_384,
+                storage_provisioned_bytes=300 * 1024**3,
+                storage_used_bytes=140 * 1024**3,
+                powered_on_since=now - timedelta(days=14),
+                running_seconds=14 * 86_400,
+                guest_os_family="linuxGuest",
+                tools_status=VmToolsStatus.RUNNING,
+                reservation_id=None,
+            ),
+        ),
+        alarms=(
+            MonitorAlarm(
+                alarm_key="alarm-maint-03",
+                entity_kind="host",
+                entity_name="esx-03.lab.internal",
+                name="Host maintenance schedule active",
+                severity=AlarmSeverity.WARNING,
+                triggered_at=now - timedelta(minutes=20),
+            ),
+        ),
+    )
+    east_reader.plant_event(
+        occurred_at=now - timedelta(minutes=15),
+        level=EventLevel.INFO,
+        entity_kind="host",
+        entity_name="esx-03.lab.internal",
+        event_id="evt-1001",
+        message="Host esx-03.lab.internal entered maintenance mode",
+    )
+    east_reader.plant_event(
+        occurred_at=now - timedelta(minutes=5),
+        level=EventLevel.INFO,
+        entity_kind="cluster",
+        entity_name="range-cluster-a",
+        event_id="evt-1002",
+        message="DRS load check completed on range-cluster-a",
+    )
+
+    if seed_virtualization_instances:
+        for tenant_name, op_uid, scn_title, inst_title, vm_moid, vm_name, host_name in (
+            (
+                "acme",
+                operator_user.id,
+                "ACME Segmented Range",
+                "ACME Active Lab 01",
+                "vm-prov-acme-01",
+                "acme-waf-01",
+                "esx-01.lab.internal",
+            ),
+            (
+                "globex",
+                outsider_user.id,
+                "Globex Detection Range",
+                "Globex Active Lab 01",
+                "vm-prov-globex-01",
+                "globex-sensor-01",
+                "esx-02.lab.internal",
+            ),
+        ):
+            op_principal = Principal(
+                id=op_uid,
+                tenant=tenant_name,
+                kind=PrincipalKind.USER,
+                roles=(Role.RANGE_OPERATOR.value, Role.TRAINER.value, Role.TEMPLATE_OWNER.value),
+            )
+            caller = Caller.of(op_principal)
+            seeded_scn = services.scenarios.create_from_template(
+                caller,
+                template_id="single-vm-sandbox",
+                title=scn_title,
+                sharing=Sharing(audience=Audience.TENANT, right=Right.USE),
+            )
+            services.scenarios.submit(caller, seeded_scn.id)
+            services.scenarios.approve(caller, seeded_scn.id)
+            t0 = services.clock.now() + timedelta(seconds=2)
+            ticket = services.instances.launch(
+                op_principal,
+                LaunchRequest(
+                    scenario_id=seeded_scn.id,
+                    window=TimeWindow(start=t0, end=t0 + timedelta(hours=8)),
+                    title=inst_title,
+                ),
+            )
+            services.instances.run_launch(tenant_name, ticket.instance.id, actor=op_uid)
+            east_reader.plant_vm(
+                MonitorVm(
+                    moid=vm_moid,
+                    name=vm_name,
+                    power_state=VmPowerState.POWERED_ON,
+                    folder_path=f"/dc-east/vm/cyber-range/{ticket.instance.reservation_id}",
+                    datacenter="dc-east",
+                    cluster="range-cluster-a",
+                    host=host_name,
+                    resource_pool=f"rp-{ticket.instance.reservation_id}",
+                    vcpu=4,
+                    memory_mb=8192,
+                    storage_provisioned_bytes=40 * 1024**3,
+                    storage_used_bytes=18 * 1024**3,
+                    powered_on_since=t0 - timedelta(minutes=45),
+                    running_seconds=2700,
+                    guest_os_family="linuxGuest",
+                    tools_status=VmToolsStatus.RUNNING,
+                    reservation_id=ticket.instance.reservation_id,
+                )
+            )
+
+    services.virtualization.readers.register_fake_reader(east_endpoint, east_reader)
+
+    east_conn = services.connections.create(
+        admin_principal,
+        name="lab-east-vcenter-conn",
+        connection_type="vcenter",
+        scope=ConnectionScope.PLATFORM,
+        endpoint=east_endpoint,
+        settings={"username": "svc-monitor@vsphere.local", "datacenter": "dc-east"},
+        credential="secret://vcenter/lab/east",
+        tls_verify=True,
+        description="Read-only monitoring connection for lab-east vCenter",
+    )
+    services.virtualization.create_platform(
+        admin_principal,
+        name="lab-east vCenter",
+        connection_id=east_conn.id,
+        visibility=PlatformVisibility.ALL_TENANTS,
+        real_vcenter_opted_in=True,
+        confirm_endpoint=east_endpoint,
+    )
+    for platform in services.virtualization.list_platforms(admin_principal):
+        services.virtualization.poll_platform(admin_principal, platform.id)
+
     return app
 
 
@@ -305,9 +623,18 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("session", "test-headers"), default="session")
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument(
+        "--seed-virtualization-instances",
+        action="store_true",
+        help="Also pre-seed active instances in acme and globex linked to lab-east vCenter VMs.",
+    )
     args = parser.parse_args()
 
-    target_app = build_session_e2e_app() if args.mode == "session" else build_header_e2e_app()
+    target_app = (
+        build_session_e2e_app(seed_virtualization_instances=args.seed_virtualization_instances)
+        if args.mode == "session"
+        else build_header_e2e_app()
+    )
     uvicorn.run(target_app, host="127.0.0.1", port=args.port, log_level="warning")
 
 

@@ -12,20 +12,25 @@ scope, layout, or workflow changes.
 
 A vendor-neutral cyber range orchestration platform built from
 `docs/plan/implementation-plan.md` as amended by `docs/plan/amendments.md` (amendments A1,
-A2, A3 win over `implementation-plan.md`; cite "plan §4.3" or "amendment A3").
+A2, A3, A4 win over `implementation-plan.md`; cite "plan §4.3" or "amendment A4").
 
-**Current target: backlog revision 2** (`docs/tasks/BACKLOG.md`, "Revision 2"): target
-requirements TR-1 to TR-11 plus **Amendment A3** full-platform web application UI/UX:
+**Current target: backlog revision 3** (`docs/tasks/BACKLOG.md`, "Revision 3", building on
+Revision 2 TR-1–TR-11 and Amendment A3): target requirements **TR-12 to TR-16** and
+**Amendment A4** (Settings area, virtualization monitoring and Knowledge Center asset kinds):
 
 - Unified **Vue 3 + Vue Flow + Vue Router + TypeScript + Vite** SPA served by FastAPI at `/`
   (preserving `/designer` compatibility), covering every platform capability:
-  application shell & RBAC navigation (`T49`), live operations dashboard (`T64`),
+  application shell & RBAC navigation (`T49`, `T69`), live operations dashboard +
+  virtualization widgets (`T64`, `T80`), dedicated read-only virtualization monitoring
+  dashboard (`T79`), settings & configuration hub + vCenter monitoring wizard (`T73`, `T78`),
   scenarios & templates gallery (`T60`), n8n-style visual designer + in-canvas launch &
-  executions (`T54`, `T61`), scenario instances & VPN config (`T60`), knowledge center
-  (`T62`), administration suite (`T63`), and evaluation & POC operations screens (`T67`).
-- MVP (`T01`–`T36`) is merged; evaluation backend packages (`runs`, `evidence`, `stimulus`,
-  `testcases`, `poc`) are frozen (maintenance only), while `T67` provides full UI/UX over
-  their merged REST endpoints.
+  executions (`T54`, `T61`), scenario instances & VPN config (`T60`), knowledge center with
+  four asset kinds and per-kind editors (`T62`, `T83`–`T85`), administration suite (`T63`),
+  and evaluation & POC operations screens (`T67`).
+- MVP (`T01`–`T36`) and Amendment A3 UI (`T49`, `T54`, `T59`–`T64`, `T67`) are merged;
+  remaining Revision 2 tasks (`T57`, `T58`, `T66`, gated `T65`) finish alongside Revision 3
+  (`T68`–`T86`); evaluation backend packages (`runs`, `evidence`, `stimulus`, `testcases`,
+  `poc`) remain frozen (maintenance only).
 
 **Real-infrastructure exceptions (opt-in only, never touched in default gates):**
 
@@ -46,7 +51,19 @@ Use identical terms across code, API, and UI (`docs/tasks/BACKLOG.md` glossary):
 - **node definition** — versioned, approved package defining a node kind, schema, and IaC
 - **connection** — saved external-system connection holding only `secret://` credential refs
 - **integration** — connection + adapter, with scheduled health status
-- **knowledge center** — library of published scenarios with demo scripts, videos, attachments
+- **knowledge center** — library of published entries of all four kinds (`scenario`, `blog`,
+  `presentation`, `video_demo`) with sharing audiences, scripts, videos and attachments
+- **entry kind** — Knowledge Center entry type (`KnowledgeKind`: `scenario`, `blog`,
+  `presentation`, `video_demo`)
+- **setting** — one platform configuration item with default, source, and apply class (`platform_settings/`)
+- **apply class** — when a setting change takes effect (`SettingApply`: `live`, `restart`, `deployment`)
+- **virtualization platform** — monitored virtual infrastructure (one vCenter with datacenters,
+  clusters, ESXi hosts, datastores and VMs, or simulated provider). **"Tenant" is never used
+  for a vCenter in code, API, or UI** (decision D21).
+- **host** — an ESXi host of a virtualization platform
+- **provisioned VM** — a VM carrying a reservation tag belonging to an instance (`reservation_id`)
+- **unmanaged VM** — a VM on a monitored platform not created by the cyber range
+- **poll** — one read-only collector tick of a virtualization platform's inventory and usage
 - **plan use cases** — the five §10 flows in `docs/plan/implementation-plan.md`
 
 ## Layout
@@ -70,8 +87,10 @@ src/cyberrange/
   compiler/        topology revision -> site placement -> allocation -> execution plan
   workflow/        durable workflow engine, range lifecycle (provision/suspend/resume/reset/redeploy/teardown)
   instances/       instance service, per-node timeline, executions, access details
-  knowledge/       knowledge center library, sharing audiences, safe Markdown scripts, video/assets
-  dashboard/       live operational summary read models and event-invalidated streams
+  knowledge/       knowledge center library (scenario, blog, presentation, video_demo), sharing, uploads
+  dashboard/       live operational summary read models, virtualization widgets, event-invalidated streams
+  platform_settings/ platform settings catalog, store, live notifier, restart/override status
+  virtualization/  read-only virtualization platform registry, collector, history, issues, query models
   stimulus/        TRex, Ostinato, Atomic Red Team, Caldera simulated drivers
   testcases/       test-case catalog, stimulus requirements, binding rules, resolver
   runs/            run controller, signed run manifest, phase timeline, emergency stop
@@ -82,8 +101,8 @@ src/cyberrange/
   api/             FastAPI application (routes/ + auto-discovered routers/)
   web/             serves built SPA at / and /designer (static/ is git-ignored build output)
   cli.py           operator CLI
-frontend/          unified Vue 3 + Vue Flow + Vue Router + TypeScript + Vite SPA (amendments A2, A3)
-                   src/shell/, src/features/{dashboard,scenarios,designer,instances,knowledge,admin,operations}/, e2e/
+frontend/          unified Vue 3 + Vue Flow + Vue Router + TypeScript + Vite SPA (amendments A2, A3, A4)
+                   src/shell/, src/features/{dashboard,virtualization,scenarios,designer,instances,knowledge,admin,settings,operations}/, e2e/
 tests/<package>/   mirrors src layout; tests/e2e/ for cross-package scenarios
 .claude/agents/    canonical worker.md & reviewer.md (mirrored in .agents/agents/)
 docs/plan/         implementation-plan.md + amendments.md
@@ -160,7 +179,7 @@ Route high-context, complex engineering tasks to `Gemini 4 Carbon Medium` and we
    - Offload pure boilerplate or bulk documentation passes to `Gemini 4 Hydrogen Medium` (`gemini-4-hydrogen-medium`) if either primary pool nears its 5h cap.
 
 3. **Shared Pool & Concurrency Guardrails:**
-   - Cap `worker_standard` at **2** concurrent agents so `reviewer` (which shares the Claude/GPT pool) always retains 5h quota headroom.
+   - Cap total simultaneously running workers at **4** (owner limit); within that, cap `worker_standard` at **2** concurrent agents so `reviewer` (which shares the Claude/GPT pool) always retains 5h quota headroom.
    - If the Claude/GPT 5h limit drops below 20% or hits 0%, route all `worker_standard` tasks to `Gemini 4 Carbon Medium` (`gemini-4-carbon-medium`) until the 5h window resets and `reviewer` to `gemini-4-hydrogen-medium`.
 
 Integration branch: `agy/cyber-range-mvp` (branched from `claude/cyber-range-mvp` at `d06cac5`). Task branches: `task/T<NN>-<slug>`.

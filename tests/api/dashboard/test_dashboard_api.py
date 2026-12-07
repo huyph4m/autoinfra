@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 from cyberrange.access.testing import sample_scope
-from cyberrange.access_gateway import PeerSpec, SimulatedGateway
+from cyberrange.access_gateway import SimulatedGateway
 from cyberrange.domain import DEFAULT_EPOCH
 
 from ..core.harness import (
@@ -100,14 +100,6 @@ def test_summary_and_stream_over_http_across_tenants_and_lifecycle(
         client_pool="10.250.0.0/28",
     )
     grant = sapp.services.access.issue_grant(scope, scope.requested_grants[0], actor=root.login)
-    gw.add_peer(
-        PeerSpec(
-            public_key=grant.public_key,
-            client_address=grant.client_address,
-            routes=grant.route_prefixes,
-            label=f"cyberrange:{TENANT}:{res_a}:authora",
-        )
-    )
     gw.handshake(grant.public_key, since=sapp.clock.now())
 
     # Stream after launch for ACME has 1 coalesced instance update for iid_a (never inst_b).

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
-import { ApiError, ErrorBanner, ModalDialog, useAuth, useToasts } from '../../../shell'
+import { computed, ref, watch } from 'vue'
+import { ApiError, ErrorBanner, FormField, ModalDialog, useAuth, useToasts } from '../../../shell'
 import { knowledgeApi } from '../api/knowledgeApi'
 import type { ConnectionOption, EntryView, LaunchEntryResponse } from '../model/types'
 
@@ -17,7 +17,6 @@ const emit = defineEmits<{
 
 const auth = useAuth()
 const toasts = useToasts()
-const baseId = useId()
 
 const instanceTitle = ref('')
 const startLocal = ref('')
@@ -29,7 +28,9 @@ const connections = ref<ConnectionOption[]>([])
 
 const launching = ref(false)
 const apiError = ref<ApiError | { code?: string; message?: string } | null>(null)
-const validationError = ref('')
+const startError = ref('')
+const durationError = ref('')
+const varsError = ref('')
 const pendingApprovalScenarioId = ref<string | null>(null)
 
 const canUseConnections = computed(() => auth.hasPermission('connection.use'))
@@ -44,7 +45,9 @@ watch(
   async (isOpen) => {
     if (!isOpen) return
     apiError.value = null
-    validationError.value = ''
+    startError.value = ''
+    durationError.value = ''
+    varsError.value = ''
     pendingApprovalScenarioId.value = null
     instanceTitle.value = `${props.entry.title} Instance`
     const start = new Date(Date.now() + 5 * 60_000)
@@ -70,17 +73,19 @@ watch(
 
 async function onSubmit() {
   apiError.value = null
-  validationError.value = ''
+  startError.value = ''
+  durationError.value = ''
+  varsError.value = ''
   pendingApprovalScenarioId.value = null
 
   const startDate = startLocal.value ? new Date(startLocal.value) : new Date(Date.now() + 5 * 60_000)
   if (Number.isNaN(startDate.getTime())) {
-    validationError.value = 'Enter a valid reservation start date and time.'
+    startError.value = 'Enter a valid reservation start date and time.'
     return
   }
   const hours = Number(durationHours.value)
   if (!Number.isFinite(hours) || hours <= 0 || hours > 720) {
-    validationError.value = 'Duration must be between 1 and 720 hours.'
+    durationError.value = 'Duration must be between 1 and 720 hours.'
     return
   }
   const endDate = new Date(startDate.getTime() + hours * 3_600_000)
@@ -91,12 +96,12 @@ async function onSubmit() {
     try {
       const candidate = JSON.parse(trimmedVars) as unknown
       if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
-        validationError.value = 'Variables must be a JSON object (e.g. {"workstation_count": 3}).'
+        varsError.value = 'Variables must be a JSON object (e.g. {"workstation_count": 3}).'
         return
       }
       parsedVars = candidate as Record<string, unknown>
     } catch {
-      validationError.value = 'Variables must be valid JSON.'
+      varsError.value = 'Variables must be valid JSON.'
       return
     }
   }
@@ -168,69 +173,67 @@ async function onSubmit() {
         </div>
       </div>
 
-      <div
-        v-if="validationError"
-        class="cr-banner cr-banner-danger"
-        role="alert"
-        style="margin-bottom: 14px"
-        data-testid="launch-validation-error"
-      >
-        <span>{{ validationError }}</span>
-      </div>
-
-      <div class="cr-field">
-        <label class="cr-field-label" :for="`${baseId}-title`">Instance Title</label>
+      <FormField v-slot="{ id, describedby }" label="Instance Title">
         <input
-          :id="`${baseId}-title`"
+          :id="id"
           v-model="instanceTitle"
           type="text"
           maxlength="200"
           class="cr-input"
+          :aria-describedby="describedby"
           data-testid="launch-title-input"
         />
-      </div>
+      </FormField>
 
       <div class="kc-form-grid-2">
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-start`">
-            Window Start
-            <span class="cr-required-star" aria-hidden="true">*</span>
-          </label>
+        <FormField
+          v-slot="{ id, describedby, invalid }"
+          label="Window Start"
+          required
+          :error="startError"
+          :code="startError ? 'window_start_invalid' : ''"
+        >
           <input
-            :id="`${baseId}-start`"
+            :id="id"
             v-model="startLocal"
             type="datetime-local"
             required
             class="cr-input"
+            :class="{ invalid }"
+            :aria-describedby="describedby"
             data-testid="launch-start-input"
           />
-        </div>
+        </FormField>
 
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-duration`">
-            Duration (hours)
-            <span class="cr-required-star" aria-hidden="true">*</span>
-          </label>
+        <FormField
+          v-slot="{ id, describedby, invalid }"
+          label="Duration (hours)"
+          required
+          :error="durationError"
+          :code="durationError ? 'duration_invalid' : ''"
+        >
           <input
-            :id="`${baseId}-duration`"
+            :id="id"
             v-model.number="durationHours"
             type="number"
             min="1"
             max="720"
             required
             class="cr-input"
+            :class="{ invalid }"
+            :aria-describedby="describedby"
             data-testid="launch-duration-input"
           />
-        </div>
+        </FormField>
       </div>
 
       <div class="kc-form-grid-2">
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-connection`">Target Connection / Site</label>
+        <FormField v-slot="{ id, describedby }" label="Target Connection / Site">
           <select
-            :id="`${baseId}-connection`"
+            :id="id"
             v-model="selectedConnection"
             class="cr-select"
+            :aria-describedby="describedby"
             data-testid="launch-connection-select"
           >
             <option value="">Default site / automatic placement</option>
@@ -238,36 +241,39 @@ async function onSubmit() {
               {{ conn.name }} ({{ conn.connection_type }})
             </option>
           </select>
-        </div>
+        </FormField>
 
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-project`">Project (optional)</label>
+        <FormField v-slot="{ id, describedby }" label="Project" help="Optional project tag.">
           <input
-            :id="`${baseId}-project`"
+            :id="id"
             v-model="projectInput"
             type="text"
             maxlength="63"
             class="cr-input"
+            :aria-describedby="describedby"
             placeholder="default"
             data-testid="launch-project-input"
           />
-        </div>
+        </FormField>
       </div>
 
-      <div class="cr-field" style="margin-bottom: 0">
-        <label class="cr-field-label" :for="`${baseId}-vars`">Scenario Variables (JSON)</label>
+      <FormField
+        v-slot="{ id, describedby, invalid }"
+        label="Scenario Variables (JSON)"
+        :help="`Copies pinned snapshot ${(props.entry.revision_digest ?? '').slice(0, 18)}… and provisions a dedicated range instance.`"
+        :error="varsError"
+        :code="varsError ? 'variables_invalid' : ''"
+      >
         <textarea
-          :id="`${baseId}-vars`"
+          :id="id"
           v-model="variablesJson"
           rows="3"
           class="cr-textarea kc-mono"
+          :class="{ invalid }"
+          :aria-describedby="describedby"
           data-testid="launch-variables-input"
         />
-        <p class="cr-field-desc">
-          Copies the pinned library snapshot (`{{ props.entry.revision_digest.slice(0, 18) }}…`) and
-          provisions a dedicated range instance.
-        </p>
-      </div>
+      </FormField>
     </form>
 
     <template #footer>

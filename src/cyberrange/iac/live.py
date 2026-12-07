@@ -8,7 +8,7 @@ exception 2). Nothing in the default gates constructs these engines: building th
 :class:`~cyberrange.iac.engine.LiveGate` and a connection on the gate's list, and only for an
 approved definition whose files re-hash to the pinned digest.
 
-Each engine runs the **pinned binary** (absolute path, optional SHA-256, version prefix checked
+Each engine runs the **pinned binary** (absolute path, SHA-256 digest, version prefix checked
 on every run) as an isolated worker process (:mod:`cyberrange.iac.worker`). The credential of the
 connection reaches the process through its environment (and, for OpenTofu, ``TF_VAR_*``);
 argv holds only fixed words and paths in the private working directory. Engine state is read back
@@ -119,7 +119,12 @@ class LiveSettings:
                     "an engine binary must be an absolute path", details={"variable": variable}
                 )
             sha = source.get(ENV_SHA256[engine]) or None
-            if sha is not None and not re.fullmatch(r"[0-9a-f]{64}", sha):
+            if sha is None:
+                raise LiveEngineDisabledError(
+                    "a live run requires the sha256 pin of every configured engine binary",
+                    details={"variable": ENV_SHA256[engine]},
+                )
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
                 raise LiveEngineDisabledError(
                     "a binary digest must be 64 lowercase hex characters",
                     details={"variable": ENV_SHA256[engine]},
@@ -379,8 +384,12 @@ class OpenTofuEngine(_ProcessEngine):
         tfvars = module / "cr.auto.tfvars.json"
         tfvars.write_text(json.dumps(variables, sort_keys=True), encoding="utf-8")
         tfvars.chmod(0o600)
+        # The instance's recorded state is the only state there is: a file already in the
+        # workdir (shipped in a package, or left by an earlier job) is never kept.
         statefile = module / "terraform.tfstate"
-        if job.state is not None and not statefile.exists():
+        (module / "terraform.tfstate.backup").unlink(missing_ok=True)
+        statefile.unlink(missing_ok=True)
+        if job.state is not None:
             statefile.write_bytes(job.state)
             statefile.chmod(0o600)
         env = {
@@ -416,22 +425,35 @@ class OpenTofuEngine(_ProcessEngine):
             extra_env=env,
             capture=True,
         )
-        changes: list[PlannedChange] = []
         try:
-            for change in _loads(shown.output).get("resource_changes", []):
-                actions = change["change"]["actions"]
-                action = (
-                    "create"
-                    if "create" in actions and "delete" not in actions
-                    else "delete"
-                    if "delete" in actions and "create" not in actions
-                    else "update"
-                    if "update" in actions or "create" in actions
-                    else "keep"
-                )
-                changes.append(PlannedChange(action, _kind(change["type"]), change["address"]))
+            return self._changes(_loads(shown.output))
         except (DomainValidationError, ValueError, KeyError, TypeError):
-            pass  # a plan we cannot summarise is still applied from the saved plan file
+            return ()  # a plan we cannot summarise is still applied from the saved plan file
+
+    @staticmethod
+    def _changes(plan_doc: Mapping[str, Any]) -> tuple[PlannedChange, ...]:
+        changes: list[PlannedChange] = []
+        for change in plan_doc.get("resource_changes", []):
+            if change.get("mode", "managed") != "managed":
+                continue
+            actions = change["change"]["actions"]
+            action = (
+                "create"
+                if "create" in actions and "delete" not in actions
+                else "delete"
+                if "delete" in actions and "create" not in actions
+                else "update"
+                if "update" in actions or "create" in actions
+                else "keep"
+            )
+            changes.append(
+                PlannedChange(
+                    action,
+                    _kind(change["type"]),
+                    change["address"],
+                    _plan_attributes(change["change"].get("after")),
+                )
+            )
         return tuple(sorted(changes, key=lambda c: (c.name, c.action)))
 
     def apply(self, job: EngineJob) -> EngineOutcome:
@@ -500,6 +522,54 @@ class OpenTofuEngine(_ProcessEngine):
             return {str(k): v["value"] for k, v in raw.items() if isinstance(v, dict)}
         except (DomainValidationError, ValueError, KeyError, TypeError):
             return {}
+
+
+_PLAN_ATTRIBUTES = {
+    "name": "name",
+    "vlan_id": "vlan",
+    "uplink": "uplink",
+    "destination": "destination",
+    "plane": "plane",
+    "network_adapter_uplink": "uplink",
+}
+"""Planned-resource attributes surfaced to a provider adapter's plan-time checks (scalars
+only; everything else in a plan, including anything sensitive, stays in the plan file)."""
+
+
+def _description_plane(description: Any) -> str | None:
+    """Extract a single ``plane=<name>`` token from a planned resource's ``description``
+    (matching ``catalog.vsphere_starters`` and ``providers.esxi.pyvmomi_client._plane_of``).
+    Empty or repeated ``plane=`` tokens return ``None`` so plan-time checks fail closed."""
+    if not isinstance(description, str) or len(description) > 200:
+        return None
+    planes = [t.removeprefix("plane=") for t in description.split() if t.startswith("plane=")]
+    if len(planes) != 1 or not planes[0] or len(planes[0]) > 64:
+        return None
+    return planes[0]
+
+
+def _plan_attributes(after: Any) -> dict[str, Any]:
+    if not isinstance(after, dict):
+        return {}
+    found: dict[str, Any] = {}
+    for source, target in _PLAN_ATTRIBUTES.items():
+        value = after.get(source)
+        if isinstance(value, bool | int | str) and not (
+            isinstance(value, str) and len(value) > 200
+        ):
+            found[target] = value
+    description = after.get("description")
+    derived = _description_plane(description)
+    if "plane" not in found:
+        if derived is not None:
+            found["plane"] = derived
+    elif (
+        isinstance(description, str)
+        and any(t.startswith("plane=") for t in description.split())
+        and derived != found["plane"]
+    ):
+        found.pop("plane", None)
+    return found
 
 
 def _tofu_resources(state: Mapping[str, Any]) -> tuple[EngineResource, ...]:
@@ -638,7 +708,13 @@ class AnsibleEngine(_ProcessEngine):
             result = self._run_playbook(job, destroy_playbook)
             self._judge(result, "destroy playbook", self._prior(job))
         else:
-            job.on_line("no destroy playbook: forgetting the recorded run only")
+            # Forgetting the record would report resources removed that were never touched.
+            raise EngineFailure(
+                "the definition has no destroy playbook, so nothing can be removed safely",
+                code="destroy_unsupported",
+                retryable=False,
+                partial=self._prior(job),
+            )
         return EngineOutcome(None, (), {})
 
     @staticmethod

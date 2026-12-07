@@ -1,14 +1,20 @@
-"""Knowledge center (task T55): the library of published scenarios with demo scripts, videos
-and attachments, and their sharing rules (decisions D12, D15).
+"""Knowledge center (tasks T55, T81): library of published scenarios, blogs, presentations and
+video demos with sharing rules, drafts, versions, related entries and uploads (decisions D12,
+D15, D24; amendment A4.6).
 
 Public surface (import from ``cyberrange.knowledge``):
 
 * :class:`KnowledgeService` with :class:`Limits`, :class:`EntryRow`, :class:`EntryDetail`,
-  :class:`AssetStream`, and :class:`KnowledgePermissions` (``holds(principal, permission)``);
+  :class:`AssetStream`, :class:`KindCounts`, :class:`RelatedEntry` and
+  :class:`KnowledgePermissions` (``holds(principal, permission)``);
   :meth:`KnowledgeService.snapshot` implements the scenario service's ``LibraryLookup``;
-* the records - :class:`Entry`, :class:`EntryVersion`, :class:`EntryMetadata`,
-  :class:`EntrySharing`, :class:`EntryAudience`, :class:`EntryStatus`, :class:`ScriptVersion`,
-  :class:`Asset`, :class:`Upload`, :class:`VideoRef`;
+* the records - :class:`Entry`, :class:`EntryDraft`, :class:`EntryVersion`,
+  :class:`EntryMetadata`, :class:`EntrySharing`, :class:`EntryAudience`, :class:`EntryStatus`,
+  :class:`BlogContent`, :class:`BlogTextBlock`, :class:`BlogVideoBlock`,
+  :class:`BlogDocumentBlock`, :class:`BlogImageBlock`, :class:`VideoDemoContent`,
+  :class:`VideoChapter`, :class:`PresentationContent`, :class:`PresentationOutline`,
+  :class:`PresentationSlide`, :class:`ScriptVersion`, :class:`Asset`, :class:`Upload`,
+  :class:`VideoRef`;
 * stores - :class:`KnowledgeStore` (:class:`InMemoryKnowledgeStore`,
   :class:`SqliteKnowledgeStore`) and :class:`BlobStore` (:class:`FilesystemBlobStore`);
 * :func:`render_markdown` (escaping renderer, link allow-list) and :func:`sniff`;
@@ -28,18 +34,54 @@ from cyberrange.knowledge.errors import (
 )
 from cyberrange.knowledge.markdown import ALLOWED_SCHEMES, render_markdown, safe_href
 from cyberrange.knowledge.models import (
+    MAX_BLOCK_TEXT_BYTES,
+    MAX_BLOG_BLOCKS,
+    MAX_BLOG_TEXT_BYTES,
+    MAX_CHAPTER_SECONDS,
+    MAX_PRESENTATION_SLIDES,
+    MAX_RELATED_ENTRIES,
+    MAX_VIDEO_CHAPTERS,
     Asset,
     AssetKind,
+    BlogBlock,
+    BlogContent,
+    BlogDocumentBlock,
+    BlogImageBlock,
+    BlogTextBlock,
+    BlogVideoBlock,
     Entry,
     EntryAudience,
+    EntryDraft,
     EntryMetadata,
     EntrySharing,
     EntryStatus,
     EntryVersion,
     EstimatedResources,
+    KindCounts,
+    PresentationContent,
+    PresentationOutline,
+    PresentationSlide,
+    RelatedEntry,
     ScriptVersion,
     Upload,
+    VideoChapter,
+    VideoDemoContent,
     VideoRef,
+)
+from cyberrange.knowledge.office import (
+    MAX_OOXML_COMPRESSION_RATIO,
+    MAX_OOXML_ENTRIES,
+    MAX_OOXML_THUMBNAIL_BYTES,
+    MAX_OOXML_UNCOMPRESSED_BYTES,
+    MAX_OOXML_XML_PART_BYTES,
+    OOXML_DOCX_TYPE,
+    OOXML_PPTX_TYPE,
+    OOXML_TYPES,
+    ExtractedThumbnail,
+    OoxmlInspection,
+    OoxmlLimits,
+    inspect_ooxml,
+    sniff_ooxml,
 )
 from cyberrange.knowledge.service import (
     AssetStream,
@@ -49,7 +91,14 @@ from cyberrange.knowledge.service import (
     KnowledgeService,
     Limits,
 )
-from cyberrange.knowledge.sniff import sniff
+from cyberrange.knowledge.sniff import (
+    ATTACHMENT_TYPES,
+    DOCUMENT_TYPES,
+    IMAGE_TYPES,
+    PRESENTATION_TYPES,
+    VIDEO_TYPES,
+    sniff,
+)
 from cyberrange.knowledge.store import (
     InMemoryKnowledgeStore,
     KnowledgeStore,
@@ -58,16 +107,43 @@ from cyberrange.knowledge.store import (
 
 __all__ = [
     "ALLOWED_SCHEMES",
+    "ATTACHMENT_TYPES",
+    "DOCUMENT_TYPES",
+    "IMAGE_TYPES",
+    "MAX_BLOCK_TEXT_BYTES",
+    "MAX_BLOG_BLOCKS",
+    "MAX_BLOG_TEXT_BYTES",
+    "MAX_CHAPTER_SECONDS",
+    "MAX_OOXML_COMPRESSION_RATIO",
+    "MAX_OOXML_ENTRIES",
+    "MAX_OOXML_THUMBNAIL_BYTES",
+    "MAX_OOXML_UNCOMPRESSED_BYTES",
+    "MAX_OOXML_XML_PART_BYTES",
+    "MAX_PRESENTATION_SLIDES",
+    "MAX_RELATED_ENTRIES",
+    "MAX_VIDEO_CHAPTERS",
+    "OOXML_DOCX_TYPE",
+    "OOXML_PPTX_TYPE",
+    "OOXML_TYPES",
+    "PRESENTATION_TYPES",
+    "VIDEO_TYPES",
     "Asset",
     "AssetCorruptError",
     "AssetKind",
     "AssetNotFoundError",
     "AssetStream",
     "BlobStore",
+    "BlogBlock",
+    "BlogContent",
+    "BlogDocumentBlock",
+    "BlogImageBlock",
+    "BlogTextBlock",
+    "BlogVideoBlock",
     "ContentTooLargeError",
     "Entry",
     "EntryAudience",
     "EntryDetail",
+    "EntryDraft",
     "EntryMetadata",
     "EntryNotFoundError",
     "EntryRow",
@@ -77,20 +153,32 @@ __all__ = [
     "EntryVersion",
     "EntryVersionConflictError",
     "EstimatedResources",
+    "ExtractedThumbnail",
     "FilesystemBlobStore",
     "InMemoryKnowledgeStore",
+    "KindCounts",
     "KnowledgePermissions",
     "KnowledgeQuotaError",
     "KnowledgeService",
     "KnowledgeStore",
     "Limits",
+    "OoxmlInspection",
+    "OoxmlLimits",
+    "PresentationContent",
+    "PresentationOutline",
+    "PresentationSlide",
+    "RelatedEntry",
     "ScriptVersion",
     "SqliteKnowledgeStore",
     "Upload",
     "UploadRejectedError",
+    "VideoChapter",
+    "VideoDemoContent",
     "VideoRef",
+    "inspect_ooxml",
     "read_range",
     "render_markdown",
     "safe_href",
     "sniff",
+    "sniff_ooxml",
 ]

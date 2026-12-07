@@ -13,6 +13,7 @@ from cyberrange.catalog.registry import PERMISSION_APPROVE, PERMISSION_MANAGE
 from cyberrange.domain import PlatformRole, Role
 from cyberrange.policy import PERMISSION_CATALOG, PolicyEngine, permission_for
 from cyberrange.policy.actions import RANGE_ACCESS_ACTIONS
+from cyberrange.policy.catalog import SECRET_WRITE
 from cyberrange.rbac import (
     ACCESS_PERMISSIONS,
     builtin_grants,
@@ -47,9 +48,14 @@ def test_the_catalog_lists_every_referenced_permission_and_nothing_else() -> Non
     from_bundle = {permission_for(a) for rule in BUNDLE.authorization for a in rule.actions}
     from_routes = {p for needed in route_permissions(discover_routers()).values() for p in needed}
     from_registry = {PERMISSION_MANAGE, PERMISSION_APPROVE}  # enforced by the definition registry
+    # Forward-declared by T70 (A4.8) so T72 (/secrets) does not edit policy/catalog.py; T70's own
+    # settings.view/settings.manage and T75's virtualization.view/virtualization.manage come
+    # through from_routes.
+    from_revision3_forward = {SECRET_WRITE}
+    referenced = from_bundle | from_routes | from_registry | from_revision3_forward
     service_enforced = {p for p, spec in PERMISSION_CATALOG.items() if spec.action is None}
-    assert set(PERMISSION_CATALOG) == from_bundle | from_routes | from_registry
-    assert service_enforced == (from_routes | from_registry) - from_bundle
+    assert set(PERMISSION_CATALOG) == referenced
+    assert service_enforced == referenced - from_bundle
     assert all(spec.description.strip() and spec.area for spec in PERMISSION_CATALOG.values())
 
 
