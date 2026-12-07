@@ -288,3 +288,56 @@ with the same IDs and parameter schemas) carry a simulated implementation and an
 
 The live run is the opt-in test `tests/e2e/test_live_vcenter_iac.py`; see
 `docs/runbooks/vcenter.md`.
+
+## Read-only vCenter monitoring (`VSphereMonitorReader`, T74 / amendment A4.4)
+
+Virtualization monitoring reads inventory, capacity, utilization, triggered alarms, and recent
+events from a monitored **virtualization platform** (one vCenter managing clusters, ESXi hosts,
+datastores, and VMs) through `VSphereMonitorReader` (`connect()` and `snapshot()`):
+
+- **`FakeVSphereMonitorReader`** — deterministic, sorted in-memory reader used in tests and
+  default composition (including `FakeVSphereMonitorReader.from_fake_client(client)` for an
+  ESXi site backed by `FakeVSphereClient`), always marking snapshots `simulated=True`.
+- **`PyVmomiMonitorReader`** — lazy `pyVmomi` reader that collects clusters, hosts, datastores,
+  resource pools, non-template VMs (folder path from the parent chain, provisioned and used
+  storage from committed + uncommitted bytes, running time since power-on, guest OS/tools state,
+  and cyber-range `cr.reservation` / annotation tag), triggered alarms, and screened events.
+  It reads in bounded pages through `PropertyCollector.RetrievePropertiesEx` and
+  `ContinueRetrievePropertiesEx` within a clock-bounded timeout, flags truncated polls with
+  `partial=True` (cancelling the cursor via `CancelRetrievePropertiesEx` and never presenting a
+  partial poll as complete), shares an existing connected `PyVmomiClient` session when attached
+  to a configured ESXi site, and tolerates disconnected hosts and VMs without guest tools.
+
+### Minimal read-only vCenter privileges for monitoring
+
+A monitor-only vCenter service account requires **only the built-in vSphere Read-Only role**
+assigned on the vCenter root folder (with propagation enabled):
+
+- `System.Anonymous`
+- `System.View`
+- `System.Read`
+
+Under `System.View` and `System.Read`, vCenter permits `ServiceInstance.RetrieveContent`,
+`PropertyCollector.RetrievePropertiesEx` / `ContinueRetrievePropertiesEx` /
+`CancelRetrievePropertiesEx` (including reading existing `customFieldsManager.field` definitions,
+`customValue` tags, and `triggeredAlarmState`), and `EventManager.QueryEvents`.
+
+**Grant zero mutating privileges to a monitoring account:**
+
+- No `VirtualMachine.*` provisioning, reconfigure, power, snapshot, or guest operations.
+- No `Folder.*`, `Resource.*`, `Datastore.*`, `Host.*`, or `DVSwitch.*` / `DVPortgroup.*` writes.
+- No `Global.ManageCustomFields` or `Global.SetCustomField` (monitoring reads existing tags only).
+- No `Alarm.Acknowledge` or `Alarm.SetStatus` (monitoring never modifies or acknowledges alarms).
+
+Every vSphere call `PyVmomiMonitorReader` can invoke is enforced by test against
+`READ_ONLY_VSPHERE_CALLS` (`SmartConnect`, `Disconnect`, `ServiceInstance.RetrieveContent`,
+`PropertyCollector.RetrievePropertiesEx`, `PropertyCollector.ContinueRetrievePropertiesEx`,
+`PropertyCollector.CancelRetrievePropertiesEx`, and `EventManager.QueryEvents`).
+
+### Opt-in live read-only poll test
+
+`tests/providers/esxi/test_live_vcenter_monitor.py` is skipped in all default gates unless
+explicitly opted in with `CYBERRANGE_LIVE_VCENTER_MONITOR=1`, a valid `host` or `host:port`
+in `CYBERRANGE_LIVE_VCENTER_ENDPOINT`, a `secret://` reference in
+`CYBERRANGE_LIVE_VCENTER_CREDENTIAL_REF` (with its matching `CR_SECRET_*_USERNAME` and
+`CR_SECRET_*_PASSWORD` variables set), and the optional `pyvmomi` extra installed.
