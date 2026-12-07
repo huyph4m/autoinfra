@@ -1,7 +1,7 @@
 # Task backlog
 
 Derived from `docs/plan/implementation-plan.md` as amended by `docs/plan/amendments.md`
-(A1: VMware ESXi provider; A2: n8n-style designer; A3: full-platform web application UI/UX). Process: `docs/process.md`.
+(A1: VMware ESXi provider; A2: n8n-style designer; A3: full-platform web application UI/UX; A4: settings area, virtualization monitoring, knowledge asset kinds). Process: `docs/process.md`.
 Only the orchestrator edits this file.
 
 Every task shares this definition of done: acceptance criteria each proven by a test;
@@ -54,6 +54,10 @@ Tests for package `cyberrange.<pkg>` go in `tests/<pkg>/`, which the task also o
 Revision 2 (3 December 2026; extended 5 December 2026 by amendment A3) adds T38–T67 for the
 target requirements and full-platform web UI/UX; see the "Revision 2" part at the end of
 this file for its status table, decisions and specs.
+
+Revision 3 (7 December 2026, amendment A4) adds T68–T86 for the Settings area, virtualization
+monitoring and Knowledge Center asset kinds (TR-12 to TR-16); see the "Revision 3" part at
+the end of this file for its status table, decisions, wave plan and specs.
 
 ---
 
@@ -2027,3 +2031,487 @@ Acceptance:
 4. Browser tests create a POC charter, open a POC session, submit stage-gate attestations, view a multi-candidate bake-off comparison built from verified runs, and complete closeout; attempting a generic `/runs` creation on a charter-bound range displays clear guidance (`poc_session_required`) linking to the POC session flow.
 5. Navigation entries, routes and action controls respect RBAC permissions and tenant scope (invariant 16); unauthorized users neither see restricted controls nor open restricted routes by URL, and no secret value is ever displayed (invariants 8, 13).
 6. Every destructive or high-impact action (emergency stop, range quarantine, vendor access revocation, charter closeout) passes through the confirmation dialog, and every operations screen passes automated `@axe-core/playwright` accessibility checks and keyboard navigation.
+
+---
+
+# Revision 3 — owner requirements of 7 December 2026
+
+Active integration branch: **`agy/cyber-range-mvp`**.
+
+Source: the owner's requirements of 7 December 2026 ("autoinfra orchestrator handover, backlog revision 3") and **amendment A4**. Revision 2 stays in force: its decisions, glossary, conventions and the shared definition of done apply to every task below. Where the merged code already meets part of a requirement, only the remainder is specified.
+
+## Target requirements
+
+| ID | Requirement | Done when |
+|---|---|---|
+| TR-12 | One Settings area handles platform setup and configuration | A platform administrator opens Settings from the Administration menu, reaches every setup and configuration function from one hub, and adds a vCenter through a three-step wizard. |
+| TR-13 | Configuration variables are managed in Settings | Every variable and launcher-only setting of documentation section 2.5 is visible in Settings with its value, source and apply class. Each one that is safe to change is edited there, validated and audited, and takes effect live or at the next restart. |
+| TR-14 | Virtualization monitoring | A Virtualization dashboard shows each vCenter with its clusters, ESXi hosts, datastores and VMs, with capacity, utilization history, issues and events. The Operations Dashboard shows two widgets: capacity per vCenter and host, and the provisioned running VMs with folder location, CPU, RAM, storage, running time and owning instance. |
+| TR-15 | Four kinds of knowledge asset | The Knowledge Center stores, versions, shares and searches scenarios, blogs (text, video, uploaded documents), presentations (PPTX) and video demos. |
+| TR-16 | Knowledge Center UX with an editor per kind | Each kind is created and edited in its own editor, the library filters by kind, and every form follows one layout standard and passes the accessibility checks. |
+
+## Decisions (revision 3)
+
+Each row gives a proposed answer for the owner to confirm, and what the swarm does until then.
+
+| # | Decision | Proposed answer | Until the owner confirms |
+|---|---|---|---|
+| D18 | Typing a credential in the UI (reopens D11) | Yes, as `virtualsettingdetail.png` shows: write-only entry into an encrypted store. Two points remain for the owner: approve one encryption dependency (the coordinator records name, version, licence and reason), and supply the master key from the deployment (environment or mounted file), never from the UI | T72 does not start. The wizard and Connections accept a `secret://` reference and show the variable names to set |
+| D19 | Which value wins when a setting is stored in Settings and also set in the environment | Default, then environment or launcher, then the value stored in Settings; the last one present wins. Deployment-class items come from the environment only. An environment variable that a stored value overrides is flagged on the status page, in `cyberrange health` and in the start-up log | Proceed on this answer |
+| D20 | A real vCenter enabled from the UI | (a) Monitoring, read-only: yes. The wizard the owner asked for needs it. Platform administrator only, an explicit confirmation that names the endpoint, audited. (b) Provisioning opt-in (`CYBERRANGE_ESXI_REAL_SITES`): shown in Settings; editable (restart class, site name typed to confirm) only if the owner says so | (a) Proceed. (b) Read-only in the UI |
+| D21 | The meaning of "tenant" in the monitoring requirement | The monitored system, a vCenter and its ESXi hosts, is called a **virtualization platform**. "Tenant" keeps its meaning, the organisation. The VM widget shows both: the platform a VM runs on and the tenant its instance belongs to | Proceed on this answer |
+| D22 | Hypervisor types | vCenter with its clusters and ESXi hosts only (amendment A1). The wizard lists the types the API offers, so a later adapter appears with no change to the screen | Proceed on this answer |
+| D23 | Does the wizard also make the vCenter a provisioning site | No. The wizard creates a `vcenter` connection and a monitoring registration, and can link the platform to an existing inventory site by name. Provisioning sites stay in the inventory file | Proceed on this answer |
+| D24 | Knowledge kinds and file types | Kinds `scenario`, `blog`, `presentation`, `video_demo`. New upload types `.pptx` and `.docx`, macro-free and checked by content. No conversion or rendering on the server; slides are shown as an outline. Blog text is Markdown | Proceed on this answer |
+
+## Glossary additions
+
+| Word | Meaning | Name in code |
+|---|---|---|
+| Setting | One configuration item of the platform, with a default, a source and an apply class | Catalog entry in `platform_settings` (T70) |
+| Apply class | When a changed setting takes effect: live, at restart, or from the deployment only | `SettingApply` (T68) |
+| Virtualization platform | A monitored virtual infrastructure: one vCenter with its datacenters, clusters, ESXi hosts, datastores and VMs, or the simulated provider. This is the owner's "tenant" in the monitoring requirement (D21) | `VirtualizationPlatform` (T75) |
+| Host | An ESXi host of a virtualization platform | `virtualization` models (T74, T75) |
+| Provisioned VM | A VM that carries a reservation tag and so belongs to an instance | A VM with `reservation_id` |
+| Unmanaged VM | A VM on a monitored platform that the cyber range did not create | A VM without a matching reservation |
+| Poll | One read of a platform's inventory and usage | Collector tick (T75) |
+| Entry kind | The type of a Knowledge Center entry: scenario, blog, presentation or video demo | `KnowledgeKind` (T68) |
+| Knowledge center | Now: the library of published entries of all four kinds, with their sharing rules | T55, T81 |
+
+"Tenant" is never used for a vCenter in code, API or UI.
+
+## Revision 3 conventions
+
+- The revision 2 conventions stay: router and feature ownership, the kernel rule, store protocols with in-memory and sqlite implementations, injected `Clock` and ID factory, stable error codes, an audit event for every state change.
+- **No new dependency.** Charts, the wizard, the tree and the editors are original components. The only exception is the encryption dependency of T72, added by the coordinator if the owner approves it.
+- **T70 declares every new setting and permission of this revision** (A4.2 and A4.8). Later tasks read them and do not edit `src/cyberrange/api/settings.py` or `src/cyberrange/policy/catalog.py`.
+- **Wiring in `src/cyberrange/api/services.py` is serialised.** The tasks that add wiring are never in flight together. Order: T70, T71, T75, T77. T72 runs alone when it is released.
+- **`frontend/src/shell/` changes only through T69**, dispatched when no screen task is in flight.
+- **`frontend/e2e/serve.py` is shared.** T75 adds the seeded fake virtualization platform to it, so T78, T79 and T80 need no further change.
+- **Test fixtures for Office files are generated in the test.** No binary deck or document is committed, and no fixture contains a real macro.
+- **Monitoring is read-only.** No task in this revision adds a call that changes a virtualization platform. The default gates never reach a real vCenter; a run against one is opt-in, as under amendment A1.
+- **Every new read path is tenant-scoped** (invariant 16), **every upload is untrusted** (invariant 14) and **every credential is write-only** (invariant 13). Tests plant a marker secret and search every output.
+- **Front-end tasks** run the four front-end gates and the accessibility checks in light and dark themes.
+
+## Milestones
+
+| Milestone | Tasks | Demonstration for the owner |
+|---|---|---|
+| M6 Settings | T68 T69 T70 T71 T73, and T72 if D18 is confirmed | In the browser: open Settings, find every variable of documentation section 2.5, switch a scheduler on (live), change the job workers (restart), and see the restart banner and both audit entries. |
+| M7 Virtualization monitoring | T74 T75 T76 T77 T78 T79 T80 | Add a vCenter with the wizard: on the fake reader in the default gate, and on the owner's vCenter in the opt-in run. See capacity per host, and the VMs of a launched instance with folder, CPU, RAM, storage, running time and instance, on both dashboards. |
+| M8 Knowledge Center assets | T81 T82 T83 T84 T85 | Create and publish one entry of each kind in its own editor, share it, and read it as another user. |
+| M9 Revision 3 acceptance | T86 | `docs/acceptance.md` shows a passing end-to-end test for each of TR-12 to TR-16. |
+
+## Revision 3 status
+
+"Suggested worker" follows the Worker Model Routing Policy; the coordinator decides.
+
+| ID | Task | From | Milestone | Depends | Targets | Suggested worker | Status |
+|---|---|---|---|---|---|---|---|
+| T68 | Kernel revision for settings, virtualization and knowledge kinds | A4 | M6 | — (runs alone) | TR-13 TR-14 TR-15 | `worker_complex` | in_progress |
+| T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | pending |
+| T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | pending |
+| T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | pending |
+| T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
+| T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | pending |
+| T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | pending |
+| T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | pending |
+| T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | pending |
+| T77 | Dashboard read models: virtualization capacity and provisioned VMs | A4.5 | M7 | T59 T75 | TR-14 | `worker_complex` | pending |
+| T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | pending |
+| T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | pending |
+| T80 | Operations Dashboard widgets | A4.5 | M7 | T64 T69 T77 | TR-14 | `worker_standard` | pending |
+| T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | pending |
+| T82 | Office document uploads and the presentation kind | A4.6; D24 | M8 | T71 T81 | TR-15 | `worker_complex` | pending |
+| T83 | Knowledge Center UX refresh: library, entry workspace, scenario publishing | A4.7 | M8 | T62 T69 T81 | TR-16 | `worker_complex` | pending |
+| T84 | Blog and video-demo editors and readers | A4.7 | M8 | T83 | TR-15 TR-16 | `worker_standard` | pending |
+| T85 | Presentation uploader and viewer | A4.7 | M8 | T82 T83 | TR-15 TR-16 | `worker_standard` | pending |
+| T86 | Revision 3 acceptance: end-to-end, documentation, runbooks | A4 | M9 | T58 T66 T71 T73 T76 T78 T79 T80 T84 T85 | TR-12 to TR-16 | `worker_standard` | pending |
+
+## Wave plan
+
+A task starts only when every dependency is merged. Tasks in one wave have disjoint "Owns" paths.
+
+| Wave | Tasks | Notes |
+|---|---|---|
+| R3-0 | T68 | Kernel. Dispatched when no other task is in flight |
+| R3-1 | T69, T70, T74, T81 | T74 only if T57 has merged; otherwise it joins the first wave after T57 merges. T70 edits `src/cyberrange/cli.py`, which T66 owns, so the two are not in flight together |
+| R3-2 | T71, T73, T83 | T71 edits the knowledge service, so it follows T81. T73 needs T63 merged |
+| R3-3 | T75, T82, T84 | T75 follows T71 (serialised wiring) |
+| R3-4 | T76, T77, T78, T85 | T77 carries the wiring of this wave |
+| R3-5 | T79, T80 | T80 needs T64 merged |
+| R3-6 | T86 | After T58 and T66 |
+| Gated | T72 | Any time after T70 once D18 is confirmed; not in flight with T71, T75 or T77. When it merges, the "New credential" mode of T78 switches on by itself |
+
+## Traceability
+
+| Target | Services and API | Screens | Proved by | Still needs real infrastructure |
+|---|---|---|---|---|
+| TR-12 | T70, T75; T72 (gated) | T69, T73, T78 | T73 c1; T78 c1–c5; T86 c6 | One vCenter added with the wizard in the opt-in run |
+| TR-13 | T68, T70, T71 | T73 | T70 c1–c4; T71 c1–c4; T73 c2–c4; T86 row (f) | Nothing |
+| TR-14 | T74, T75, T76, T77 | T79, T80 | T75 c3–c5; T76 c1–c5; T77 c1–c3; T79 c1; T80 c1–c3; T86 row (g) | One poll of the owner's vCenter (T74 c6, opt-in) |
+| TR-15 | T81, T82 | T84, T85 | T81 c1–c8; T82 c1–c5; T86 row (h) | Nothing |
+| TR-16 | T81 | T69, T83, T84, T85 | T83 c1–c6; T84 c1–c6; T85 c1–c4 | Nothing |
+
+---
+
+## T68 — Kernel revision for settings, virtualization and knowledge kinds
+
+**From:** Amendment A4. Kernel task under the revision 2 rule for `src/cyberrange/domain/`.
+**Owns:** `src/cyberrange/domain/`, `tests/domain/`, `docs/domain.md`
+**Depends:** — (dispatched when no other task is in flight)
+
+Scope: only what T70 to T82 need from the shared kernel, and nothing else. Opaque ID types for a virtualization platform and for a settings change, if the ID factory enumerates kinds. Enum `KnowledgeKind` (`scenario`, `blog`, `presentation`, `video_demo`). Enum `SettingApply` (`live`, `restart`, `deployment`). Any audit subject type that the kernel enumerates. Before dispatch the coordinator drops every item the kernel can already express; if nothing is left, the task is closed as not needed.
+
+Acceptance:
+1. Each new ID type round-trips, rejects a malformed value and has a stable prefix. Existing ID types and prefixes are unchanged, proven by a golden test.
+2. Each new enum serialises to the lower-case names above and rejects an unknown value.
+3. No existing public name of `cyberrange.domain` changes its meaning or signature. The existing test suite passes unchanged.
+4. `docs/domain.md` documents every addition.
+
+---
+
+## T69 — Shell kit additions: wizard, settings directory, charts, tree, form field, icons
+
+**From:** Amendments A3 (component kit) and A4.1, A4.3 to A4.7.
+**Owns:** `frontend/src/shell/`, `frontend/e2e/shell/`, the shell unit tests
+**Depends:** T49
+
+Scope: the reusable, dependency-free components the screens of this revision share, so no feature builds its own.
+- `WizardStepper`: numbered step header with done, current and upcoming states; Back, Next and Cancel; a validation gate per step.
+- `SettingsDirectory`: section card with icon, upper-case title, description and a responsive three-column link grid.
+- `FormField`: label above and left-aligned, inline required marker, help text, error text with code.
+- `Tabs`, `TreeView` (expand, collapse, status dot), `TagInput` (chips with suggestions), `SplitButton` (menu), `FileDropzone` (drag and drop with a size check hook).
+- Inline SVG charts: `LineChart` (several series on a time axis, legend with latest value), `MeterBar` (use against capacity, with a marker and thresholds), `Sparkline`. No canvas.
+- Icons for settings, virtualization, host, datastore, VM, blog, presentation and video in `ShellIcon`.
+
+Acceptance:
+1. Each component has unit tests for rendering, keyboard use and edge cases. Charts render with no data, one point and many points, and the legend values equal the data.
+2. Every chart offers a table alternative and passes the accessibility checks in light and dark themes.
+3. The wizard cannot advance past an invalid step, Back keeps what was entered, Cancel with entered data asks for confirmation, and focus moves to the step heading on every step change.
+4. The tree, tabs, tag input and split button work by keyboard alone, with the expected roles and states.
+5. `frontend/package.json`, `frontend/package-lock.json` and `frontend/LICENSES.json` are unchanged. The built bundle makes no external request (the existing CSP test passes).
+6. The existing shell unit and browser suites pass unchanged: no existing component changes behaviour.
+
+---
+
+## T70 — Platform settings service and API
+
+**From:** Amendment A4.1, A4.2. Decisions D19, D20(b).
+**Owns:** `src/cyberrange/platform_settings/`, `tests/platform_settings/`, `src/cyberrange/api/routers/platform_settings.py`, `tests/api/platform_settings/`; widened by the orchestrator: `src/cyberrange/api/settings.py` (the new fields of A4.2 and reading from the store), the start-up resolution in `src/cyberrange/api/app.py`, `src/cyberrange/api/services.py` wiring, `src/cyberrange/policy/catalog.py`, the built-in role grants and `tests/policy/` (the five permissions of A4.8), `src/cyberrange/cli.py` and `tests/cli/` (the `settings` subcommands only), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
+**Depends:** T68 T45 T48
+
+Scope: the settings catalog of A4.2, with one entry per item: key, page, label, description, type, bounds, default, source variable, apply class, `editable`, `sensitive`. A settings store (`Protocol`, in-memory and sqlite, compare-and-set on a revision). Effective settings resolved at start-up by the precedence of D19. API: `GET /settings` (catalog, effective value, source, pending-restart flag, grouped by page), `GET /settings/{key}`, `PUT /settings/{key}`, `DELETE /settings/{key}` (reset), `GET /settings/status` (changes waiting for a restart, overridden environment variables, bootstrap status, and the resolution status of each secret reference by name). A candidate value is validated by building the complete `Settings` with it. CLI: `cyberrange settings list`, `get` and `unset`, usable without a running server. In this task every accepted change takes effect at the next start; T71 adds live application. `esxi_sites` is `editable=false` until D20(b) is confirmed; the answer is one catalog flag.
+
+Acceptance:
+1. A test fails if a `Settings` field, or a variable read by `Settings.from_env`, has no catalog entry, or if a catalog entry names a field that does not exist. Every item of the two tables in A4.2 is present with the page, apply class and editability given there.
+2. For every editable item a valid value is stored and is effective after a restart with source `settings`. An invalid value (out of bounds, an unknown choice, an inconsistent combination) is refused with its stable code and nothing is stored.
+3. The precedence of D19 is proven for default, environment and stored value. An environment variable that a stored value overrides is reported by `GET /settings/status`, by `cyberrange health` and once in the start-up log.
+4. A deployment-class item, and any item with `editable=false`, refuses a write with `setting_not_editable`, and still reports its effective value and source.
+5. No secret value is returned, logged or audited. A marker secret planted as the bootstrap password and as a connection credential appears in no response, audit event, log line or CLI output of this task. Only references and the names of the variables that supply them are shown.
+6. `settings.view` is needed to read and `settings.manage` to write. `settings.manage` is approver-grade and cannot be put in a custom role. A caller without the permission is refused and the refusal is audited.
+7. A stored value that no longer validates stops start-up with a stable code that names the key and no value. `cyberrange settings unset <key>` removes it and the next start succeeds.
+8. A write with a stale revision is refused with a conflict, and a repeated write with the same idempotency key returns the first result.
+9. Every change and every reset emits an audit event with the key, the actor, and the old and new value.
+
+**Note for T58.** The catalog is the source for the configuration reference that T58 criterion 1 asks for. If T58 has not started, generate that reference from the catalog instead of maintaining a second list.
+
+---
+
+## T71 — Live application of settings
+
+**From:** Amendment A4.2 (apply class `live`).
+**Owns:** the change notifier in `src/cyberrange/platform_settings/`, `tests/platform_settings/`; widened by the orchestrator: `src/cyberrange/api/services.py` and `src/cyberrange/api/app.py` (scheduler lifecycle and provider wiring). Treat `src/cyberrange/integrations/`, `src/cyberrange/instances/`, `src/cyberrange/knowledge/`, `src/cyberrange/inventory/` and the matching `tests/` paths as within Owns for reading a limit or period through an injected provider, and nothing else.
+**Depends:** T70 T81
+
+Scope: the items marked Live in A4.2 take effect without a restart. Services read those values through an injected provider instead of a value captured at start-up. The health scheduler and the instance sweeper start and stop with their switches and follow their periods. A restart-class item is never applied live.
+
+Acceptance:
+1. Switching the health scheduler on through the API starts checks within one period, and switching it off stops them, with no restart. The same holds for the instance sweeper. After 100 switches the thread count is what it was at the start.
+2. A changed knowledge limit applies to the next upload that is declared. An upload in progress finishes under the limit it started with.
+3. A changed tenant quota applies to the next reservation decision. A lowered quota never revokes an existing reservation, and a tenant without a limit is still denied.
+4. A restart-class item changed through the API keeps its old effective value and is listed as waiting for a restart.
+5. The tests drive time with the injected clock and contain no sleep.
+
+---
+
+## T72 — Encrypted secret store and write-only credential entry (gated on D18)
+
+**From:** Amendment A4.3; decision D18, which reopens D11. Starts only when the owner confirms D18, approves one encryption dependency and says how the master key is supplied.
+**Owns:** the secret stores in `src/cyberrange/connections/`, `tests/connections/`, `src/cyberrange/api/routers/secrets.py`, `tests/api/secrets/`; widened by the orchestrator: `src/cyberrange/api/services.py` wiring, `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`, and `pyproject.toml` (the coordinator adds the approved dependency in its own commit)
+**Depends:** T46 T70
+
+Scope: an `EncryptedSecretStore` in the `SecretStore` chain after the environment and file stores. Values are kept under the data directory with authenticated encryption. The master key comes from `secret_store_key_ref`, resolved from the environment or a mounted file only. Versions per reference fit the rotation of T46. Tenant namespaces are enforced. API: `PUT /secrets` writes the next version of a reference (user name and password); `GET /secrets/status` reports, for a reference, whether it resolves, its versions and the store that holds it. There is no route that reads a value.
+
+Acceptance:
+1. A written value resolves through `SecretStore.resolve` and a connection probe can use it. A marker value appears in no API response, log line, audit event or error, and not in the raw bytes of the store file.
+2. A tampered record or a wrong key fails with `secret_unresolved` and a stable reason, and no part of a value is returned.
+3. Without a master key the store is off: a write is refused with a stable code, the status reports reference-only mode, and the environment and file stores work as before.
+4. A tenant administrator writes only under their own tenant's namespace. A write or a status request for another tenant's reference gives no hint that it exists.
+5. Writing a new version does not change the version a connection uses until the connection is rotated. An operation in flight finishes with the version it started with.
+6. The request body is size-limited, and an empty value or one with control characters is refused.
+7. Every write is audited with the reference, the version and the actor, never the value.
+8. The dependency is recorded with name, version, licence and reason.
+
+---
+
+## T73 — Settings screens
+
+**From:** Amendment A4.1, A4.2.
+**Owns:** `frontend/src/features/settings/`, `frontend/e2e/settings/`
+**Depends:** T63 T69 T70
+
+Scope: the Settings entry in the Administration group, Settings home with the six section cards, the configuration pages generated from the catalog, the Setup checklist and the Environment & restart status page, as A4.1 describes. The virtualization pages are T78.
+
+Acceptance:
+1. Settings home shows the six sections of A4.1 with their links. The filter narrows them. A link to an existing Administration screen opens it. A link the user may not open is absent. Without `settings.view` the menu entry is absent and the routes cannot be opened by URL.
+2. Every item of A4.2 appears on exactly one page with its label, description, variable name, effective value, source badge and apply badge. The test walks the catalog returned by the API and checks each one.
+3. Editing a value checks the catalog bounds in the browser, shows the server's stable code when the server refuses, shows a before and after confirmation, and on success either reports it applied (live) or adds it to the restart banner.
+4. A deployment-class item is read-only and says why and how it is changed. An item that involves a secret shows the reference and whether it resolves. A planted marker secret is nowhere in the page.
+5. Reset asks for confirmation and restores the environment or default value.
+6. The Setup checklist shows each status of A4.1 and links to the page that fixes it. The status page lists pending restarts and overridden environment variables.
+7. With `settings.view` only, every control is read-only. Leaving a page with unsaved changes asks first.
+8. Every Settings screen passes the accessibility checks and works by keyboard alone.
+
+---
+
+## T74 — vCenter monitoring reader (read-only)
+
+**From:** Amendment A4.4; amendment A1. Decision D20(a).
+**Owns:** `src/cyberrange/providers/esxi/` (the monitoring reader only), `tests/providers/esxi/`, `docs/providers/esxi.md` (monitoring privileges)
+**Depends:** T57 T68
+
+Scope: a `VSphereMonitorReader` protocol with `connect()` and `snapshot()`. The snapshot is a set of frozen models for the objects and fields of A4.4: clusters, hosts, datastores, VMs with folder path and reservation tag, triggered alarms and recent events. Two implementations: an in-memory fake that tests plant and that the default composition uses, and a pyVmomi reader that uses the property collector, imports pyVmomi lazily and reads in bounded pages within a timeout. Where a site already has a connected client, the reader shares its session. The reader has no method that changes vCenter.
+
+Acceptance:
+1. The fake returns planted clusters, hosts, datastores and VMs with every field of A4.4. A snapshot is deterministic and sorted.
+2. Against a stubbed service instance, with no network, the pyVmomi reader maps every field: the folder path from the parent chain, storage from committed and uncommitted space, running time from power-on, the reservation from the custom field. A disconnected host, or a VM without guest tools, does not fail the snapshot.
+3. Read-only is proven: a test records every vSphere call made against the stub and each one is on an allow-list of read calls. The documented privileges are read-only.
+4. An endpoint that is not a vCenter is refused. A TLS failure, an authentication failure and a timeout each map to a stable code. A marker credential appears in no error or log line.
+5. A snapshot larger than the page size is read in pages. A snapshot cut short by the timeout is flagged partial and is never presented as complete.
+6. A test against a real vCenter is opt-in and never runs in the default gate.
+
+---
+
+## T75 — Virtualization platforms: registry, setup API and collector
+
+**From:** Amendment A4.3, A4.4. Decisions D20(a), D21, D22, D23.
+**Owns:** `src/cyberrange/virtualization/`, `tests/virtualization/`, `src/cyberrange/api/routers/virtualization.py`, `tests/api/virtualization/`; widened by the orchestrator: `src/cyberrange/api/services.py` wiring and the collector start in the `src/cyberrange/api/app.py` lifespan, `frontend/e2e/serve.py` (a seeded fake platform with clusters, hosts and the VMs of seeded instances), `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
+**Depends:** T46 T50 T53 T71 T74
+
+Scope: the `VirtualizationPlatform` record (name, kind, connection, linked site, visibility, polling interval and metric groups, status, last poll). Platforms come from two sources: each inventory site (mock as `simulated`, esxi as `vcenter` on the site's existing client), and monitor-only vCenters created from a `vcenter` connection. Setup API: `GET /virtualization/platform-types`, `POST /virtualization/platforms`, `PATCH`, `POST .../test`, `POST .../enable`, `POST .../disable`, `POST .../poll`, `DELETE`. A collector on the scheduler pattern of T50, driven by the injected clock, that stores the latest snapshot per platform (`Protocol`, in-memory and sqlite). The mapping from a VM's reservation to its instance, tenant, owner and scenario. A query interface for T76 and T77. The visibility rules of A4.4.
+
+Acceptance:
+1. A default deployment (the shipped mock site, no configuration) has one `simulated` platform with hosts and capacity derived from the site and the VMs of the mock provider, and every view of it is labelled simulated. An esxi site on the in-repo fake client is labelled simulated too.
+2. Creating a platform from a connection checks that the connection is of type `vcenter` and runs the probe. A failed probe leaves the platform disabled with the stable reason. Enabling needs a passing probe.
+3. A poll stores a snapshot with its time, duration and status. A failed poll keeps the previous snapshot, records the stable reason, and the platform turns `stale` after two missed polls. A platform configured for a real vCenter never falls back to fake or simulated data (invariant 2).
+4. On a seeded fixture with several tenants, every VM with a reservation tag is mapped to its instance, tenant, owner and scenario, and a VM whose reservation is unknown is unmanaged.
+5. A tenant user sees only the VMs of their own tenant's instances, and no host, datastore or platform figure. A platform administrator sees everything and can filter by platform and tenant. Unmanaged VMs are visible to platform administrators only. No count reveals anything outside the caller's scope.
+6. A wizard-created platform reads a real vCenter only when its record carries the explicit opt-in set by a platform administrator. Without it the platform is `not_opted_in` and is never polled.
+7. Monitoring changes nothing on the platform: the collector holds only a reader. Deleting a platform removes its own record, snapshots and history. Create, change, enable, disable and delete are audited.
+8. The collector follows the switch and interval in Settings without a restart. A failing platform does not delay the others, and a platform is never polled twice at once.
+9. A marker credential appears in no model, snapshot, log line or audit event.
+
+---
+
+## T76 — Virtualization monitoring: history, issues and detail API
+
+**From:** Amendment A4.4.
+**Owns:** `src/cyberrange/virtualization/` (history, issue rules and read models), `tests/virtualization/`, `src/cyberrange/api/routers/virtualization.py`, `tests/api/virtualization/`; widened by the orchestrator: `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
+**Depends:** T75
+
+Scope: the utilization history with the retention of A4.4, the issue rules of A4.4 with thresholds from Settings, and alarms and events. Read endpoints: `GET /virtualization/summary`, `/tree`, `/platforms/{id}`, `/hosts`, `/datastores`, `/vms`, `/utilization`, `/issues`, `/events`, and a server-sent-event stream `GET /virtualization/stream` with one event per completed poll. Lists follow the API list conventions.
+
+Acceptance:
+1. On a seeded snapshot the summary figures (hosts, running and total VMs, physical cores, RAM, clusters, datastores, last poll), overall and per platform, equal the values computed from the snapshot.
+2. After a known number of polls on a fixed clock, each chart range returns the expected points, hourly averages are correct, and samples beyond the retention are removed. The number of stored rows is bounded and asserted.
+3. Each issue rule fires on its seeded condition and clears when the condition clears. Thresholds come from Settings.
+4. The VM list filters by platform, cluster, host, power state, tenant, instance and managed or unmanaged; sorts by name, vCPU, memory, storage and running time; pages; and answers within a fixed budget of store calls at 10,000 VMs, asserted by counting them.
+5. Tenant scope holds on every endpoint and on the stream, tested per endpoint: a tenant user gets their own tenant's provisioned VMs and nothing else.
+6. The stream sends one update per completed poll and nothing about another tenant.
+7. Alarms and events are bounded, time-ordered and paged, and their text is screened.
+
+---
+
+## T77 — Dashboard read models: virtualization capacity and provisioned VMs
+
+**From:** Amendment A4.5.
+**Owns:** `src/cyberrange/dashboard/`, `tests/dashboard/`, `src/cyberrange/api/routers/dashboard.py`, `tests/api/dashboard/`; widened by the orchestrator: `src/cyberrange/api/services.py` wiring, `docs/openapi.json`
+**Depends:** T59 T75
+
+Scope: two new figures on the dashboard summary, with stream invalidation. `virtualization_capacity`: per platform the status, last poll, hosts connected and total, physical cores, CPU, memory and storage as observed use against capacity with the amount held by reservations, and the host rows of A4.5. `provisioned_vms`: counts by power state, the totals of vCPU, memory and storage for running VMs, and the first rows by running time with the columns of A4.5. The figures come from the virtualization service's query interface, never from its tables.
+
+Acceptance:
+1. On a seeded fixture each figure equals the value the virtualization service returns.
+2. For a tenant user `virtualization_capacity` is absent and `provisioned_vms` holds only their tenant. A platform administrator sees everything, and the tenant filter scopes both figures.
+3. A completed poll, an instance launch and a teardown each change the figures on the next read and push one stream update.
+4. The summary is still answered within its fixed budget of store calls; the existing T59 test is extended, not relaxed.
+5. Every existing field of the summary is unchanged, proven by a contract test.
+6. With no platform, or before the first poll, each figure carries an explicit no-data status. Zeros are never presented as measurements.
+
+---
+
+## T78 — Add-a-virtualization-platform wizard and platform management screens
+
+**From:** Amendment A4.3. Decisions D18, D20(a), D22, D23.
+**Owns:** the virtualization pages in `frontend/src/features/settings/`, `frontend/e2e/settings/`
+**Depends:** T73 T75
+
+Scope: the Virtualization platforms page and the three-step wizard of A4.3, on the `WizardStepper` of T69.
+
+Acceptance:
+1. A browser test adds a vCenter from start to finish on the fake reader: choose the type, enter the endpoint and a credential reference, pass Test connection, choose metrics and interval, finish. The platform then appears in the list with what the first poll found.
+2. The type step lists only the types the API returns, and with one type it is preselected.
+3. The endpoint field refuses a scheme, a path and user information. Next is disabled until Test connection has passed for the values on screen. Changing a value clears the test result. A failed test shows the status and the stable reason code.
+4. In reference mode the step shows the variable names that supply the reference and whether it resolves. The New credential mode appears only when the API reports that the encrypted store is available. It has credential name, user name, password and confirm password; passwords are masked, never pre-filled and never shown again; a mismatch is stopped in the browser.
+5. Finish asks for the confirmation of A4.3 that names the endpoint. Cancel at any step leaves nothing behind: the test checks through the API that no connection and no platform was created.
+6. Poll now, edit, disable, enable and delete work from the list. Delete asks for confirmation and says the vCenter is not touched.
+7. The pages respect `virtualization.manage`, pass the accessibility checks and work by keyboard alone.
+
+---
+
+## T79 — Virtualization dashboard screen
+
+**From:** Amendment A4.4, A4.5.
+**Owns:** `frontend/src/features/virtualization/`, `frontend/e2e/virtualization/`
+**Depends:** T69 T76
+
+Scope: the Virtualization dashboard of A4.4, registered in the Overview group: the two widgets of A4.5 at the top, then the assets tree, asset summary, utilization charts, events and alarms, potential issues, and the full provisioned-VMs table.
+
+Acceptance:
+1. On a seeded fixture every panel matches the API: tree, asset summary overall and per platform type, utilization for each range, issue counts, events, and the VM table.
+2. Selecting a tree node scopes the other panels. The selection, the platform filter and the range are kept in the URL, and Back restores them.
+3. A completed poll updates the panels without a reload. A stale or unreachable platform is flagged with the time of its last good poll. A simulated platform is labelled on every panel.
+4. The VM table has the columns of A4.5 plus host and cluster; sorts, filters and pages; exports the filtered rows as CSV; links each row to its instance; and marks unmanaged rows, which only a platform administrator sees.
+5. A tenant user sees only the Provisioned VMs panel for their own tenant.
+6. The page stays usable with no platform, with monitoring switched off, before the first poll, and at 500 hosts and 10,000 VMs.
+7. Every chart has its table alternative. The page passes the accessibility checks in both themes and works by keyboard alone.
+
+---
+
+## T80 — Operations Dashboard widgets
+
+**From:** Amendment A4.5.
+**Owns:** `frontend/src/features/dashboard/`, `frontend/e2e/dashboard/`
+**Depends:** T64 T69 T77
+
+Scope: the Virtualization capacity and Provisioned VMs widgets of A4.5 on the Operations Dashboard, below the KPI tiles, fed by the dashboard summary and stream.
+
+Acceptance:
+1. On a seeded fixture both widgets match the figures the dashboard API returns.
+2. The capacity widget shows, per platform, the status, last poll, the CPU, memory and storage meters with the reservation marker, the host and VM counts, and an expandable host list with state, cores, CPU %, memory %, running VMs and uptime. Its link opens the Virtualization dashboard scoped to that platform.
+3. The VM widget shows VM, instance (linked), tenant, platform, folder, vCPU, RAM, storage and running time; shows running VMs by default with the switch for the others; sorts by running time; and "View all" opens the full table with the same filter.
+4. A poll, a launch and a teardown update the widgets without a reload.
+5. A tenant user gets no capacity widget, and a VM widget limited to their tenant. The administrator's tenant filter scopes both widgets.
+6. No-data, monitoring-off and stale states are shown as such. Every existing tile and section is unchanged, and the existing T64 browser tests pass. The widgets pass the accessibility checks.
+
+---
+
+## T81 — Knowledge asset kinds: service and API
+
+**From:** Amendment A4.6. Decisions D12, D15, D24.
+**Owns:** `src/cyberrange/knowledge/`, `tests/knowledge/`, `src/cyberrange/api/routers/knowledge.py`, `tests/api/knowledge/`; widened by the orchestrator: `tests/api/routes_table.py`, `OWN_SUITE`, `docs/openapi.json`
+**Depends:** T55 T68
+
+Scope: an entry gains a kind. Content per kind as in A4.6 for `blog` and `video_demo`; `presentation` is declared here and completed by T82. Draft status and the lifecycle of A4.6. Related entries. Search and counts by kind. The existing routes keep working: a create without a kind is a scenario entry. New routes for the other kinds: create a draft, replace its content, publish. A store migration turns every existing entry into kind `scenario`.
+
+Acceptance:
+1. Entries created before this task, in the in-memory store and in a sqlite fixture database, read back as kind `scenario` with all their data. Every existing T55 API test passes unchanged.
+2. A blog holds an ordered list of blocks: text, video (an uploaded asset or an external link), document and image. Block count and text size are limited. A block refers only to an asset of the same entry. Adding, removing and reordering blocks round-trips. Rendered text is safe: an injected script element and a `javascript:` link do nothing.
+3. A video demo holds exactly one video, an optional poster image, a Markdown description and chapters whose timestamps strictly increase. Invalid chapters are refused with a stable code.
+4. The lifecycle draft, publish, unpublish, republish works for the new kinds. A draft is visible only to its owner and the tenant's curators, with no hint to anyone else. Publishing creates an immutable version. Publishing an edited entry creates the next version.
+5. Audience and right are enforced on every read path for every kind, including the download of a block's asset and search. The `use` right, `/use` and `/launch` are refused for a kind other than `scenario` with a stable code. A platform audience never grants `edit`.
+6. Search covers title, tags, summary and body text, with filters for kind, category and product, in a stable order. The counts per kind include only what the caller may see.
+7. A related entry that the reader may not see is left out, with no hint.
+8. An external video link is stored and never fetched. The tenant quota and the upload limits apply to every kind. Every state change is audited.
+9. Deleting a draft removes its assets and frees their quota.
+
+---
+
+## T82 — Office document uploads and the presentation kind
+
+**From:** Amendment A4.6. Decision D24. Invariant 14.
+**Owns:** `src/cyberrange/knowledge/` (content checks, outline extraction, presentation content), `tests/knowledge/`, `src/cyberrange/api/routers/knowledge.py`, `tests/api/knowledge/`; widened by the orchestrator: `docs/openapi.json`
+**Depends:** T71 T81
+
+Scope: the upload allow-list gains `.pptx` and `.docx`, decided by content and validated as containers as A4.6 describes, with the standard library only and without extracting to disk. Outline extraction for a deck: slide count, slide titles, speaker notes and the embedded thumbnail. The `presentation` kind: one deck, its outline, an optional PDF rendition, versions. Size limits come from `knowledge_max_presentation_bytes` and `knowledge_max_document_bytes`, read live through the provider of T71.
+
+Acceptance:
+1. A valid `.pptx` and a valid `.docx` are accepted and stored by checksum, and the declared type must agree with the content. Each of these is refused with a stable code before anything is stored, in one table-driven test with fixtures built in the test: a renamed ZIP, a macro-enabled deck, an embedded OLE object, an external relationship that is not a hyperlink, a DOCTYPE or entity declaration, an encrypted file, an archive over the entry-count, size or ratio limit, and an entry name that escapes the package.
+2. The size limit is checked before parsing. Memory and time for a file at the limit are bounded and asserted.
+3. Slide count, titles and notes match a generated deck. Outline text is screened for control characters and credential-looking text, and is searchable through T81.
+4. The server starts no process and makes no network call while handling a document, both asserted.
+5. A presentation entry goes from upload to draft to published. Replacing the deck creates the next version, and the earlier deck stays downloadable to those who can see that version. Quota is accounted.
+6. A download is served as an attachment with the stored type and `X-Content-Type-Options: nosniff`, is authorised on every request and supports range requests.
+7. The existing allow-list behaves as before; the existing content-check tests pass.
+
+---
+
+## T83 — Knowledge Center UX refresh: library, entry workspace, scenario publishing
+
+**From:** Amendment A4.7; amendment A3 area 6.
+**Owns:** `frontend/src/features/knowledge/` except `kinds/blog/`, `kinds/video-demo/` and `kinds/presentation/`; `frontend/e2e/knowledge/` (the library and scenario specs)
+**Depends:** T62 T69 T81
+
+Scope: the library, the entry workspace frame and the scenario publish flow of A4.7, and a kind registry inside the feature: each kind is a folder under `kinds/` that exports its card, reader and editor and is discovered without editing a shared file. The scenario kind moves into `kinds/scenario/`.
+
+Acceptance:
+1. The library has the "New" menu with the kinds the user may create, kind tabs with counts, search and the filters of A4.7 across kinds, and Cards and Table views that show the kind. Tab, filters and view are kept in the URL.
+2. A unit test registers a dummy kind by adding a folder, with no other file changed.
+3. Scenario publishing is the three-step flow: the approved scenario is chosen from a searchable list, the revision defaults to the latest approved, duration and resources are prefilled and editable, and each error is shown beside its field with the server's stable code. The published entry opens in the workspace. The existing T62 browser tests pass with selector changes only.
+4. The workspace shows, for every kind, the kind, status and version, the Details, Sharing and Versions panels, and Save draft, Publish and Unpublish with confirmation where an action is destructive. Leaving with unsaved changes asks first. A reader without the edit right gets no edit control.
+5. The form standard of A4.7 holds: a test asserts that every input has a programmatic label, tags and products are chip inputs, and the category is chosen from existing values with an option to add one.
+6. Every screen respects RBAC and tenant scope, passes the accessibility checks in both themes, and the publish flow works by keyboard alone.
+
+---
+
+## T84 — Blog and video-demo editors and readers
+
+**From:** Amendment A4.7.
+**Owns:** `frontend/src/features/knowledge/kinds/blog/`, `frontend/src/features/knowledge/kinds/video-demo/`, and their specs in `frontend/e2e/knowledge/`
+**Depends:** T83
+
+Scope: the block editor and article reader for `blog`, and the video editor with chapters and its reader for `video_demo`, as A4.7 describes.
+
+Acceptance:
+1. A browser test creates a blog with a text block, an uploaded video, an external-link video and an uploaded document; reorders blocks by keyboard and by pointer; saves the draft; previews; publishes. A user inside the audience reads it and a user outside cannot find it.
+2. The text block has a Markdown toolbar (heading, bold, italic, list, link, code, quote) and a live preview in which hostile Markdown does nothing.
+3. An upload over the limit shows the limit before any byte is sent. An upload shows progress and can be cancelled and retried. A refused type shows the server's reason.
+4. A document block shows name, type, size and checksum status and offers Download. Nothing is rendered inline.
+5. A video demo is created from an upload and from a link, with a poster and chapters. The chapter editor keeps time order and refuses a timestamp out of order. In the reader a chapter seeks the player.
+6. Editing a published blog and publishing again shows a new version in Versions.
+7. Both editors and readers pass the accessibility checks and work by keyboard alone.
+
+---
+
+## T85 — Presentation uploader and viewer
+
+**From:** Amendment A4.7.
+**Owns:** `frontend/src/features/knowledge/kinds/presentation/`, and its spec in `frontend/e2e/knowledge/`
+**Depends:** T82 T83
+
+Scope: the deck uploader, outline view and reader for `presentation`, as A4.7 describes.
+
+Acceptance:
+1. A browser test uploads a deck generated in the test, sees the slide count, titles and notes, fills in the details and publishes. A reader inside the audience sees the outline and downloads the deck.
+2. A macro-enabled deck is refused with the server's reason and nothing is created.
+3. A PDF rendition can be added and downloaded. Replacing the deck creates a new version and the earlier one stays listed.
+4. The outline lists each slide with its number, title and notes that expand, has a search within the outline, and shows the thumbnail when there is one.
+5. The uploader and viewer pass the accessibility checks and work by keyboard alone.
+
+---
+
+## T86 — Revision 3 acceptance: end-to-end, documentation, runbooks
+
+**From:** Amendment A4. Extends T66 for TR-12 to TR-16.
+**Owns:** the revision 3 rows in `tests/e2e/targets/`, the revision 3 walk in `frontend/e2e/milestones/`, `docs/acceptance.md`, `docs/runbooks/`, the configuration reference under `docs/operations/`
+**Depends:** T58 T66 T71 T73 T76 T78 T79 T80 T84 T85
+
+Acceptance:
+1. One end-to-end test per row passes on the simulated provider and the fake reader: (f) change a live setting and a restart-class setting, and verify the effect, the restart list and the audit entries; (g) register a virtualization platform, poll it, launch an instance, and find its VMs with folder, CPU, RAM, storage, running time and instance in the dashboard figures, then tear down and find them gone; (h) create and publish one entry of each of the four kinds, share it, read it as another user, and fail to find it from outside the audience.
+2. After every end-to-end test the provider inventory, allocations and active access grants are empty and the audit chain verifies.
+3. `docs/acceptance.md` has a row for each of TR-12 to TR-16 that names the tests proving it and what still needs real infrastructure. The existing test that checks the matrix covers the new rows.
+4. The configuration reference describes the Settings area, the precedence of D19 and the deployment-only items, and is generated from the T70 catalog.
+5. Runbooks exist for recovering from a bad stored setting, adding a vCenter for monitoring with a read-only account, and rotating a credential. Their command snippets run in dry-run mode in a test.
+6. A browser test walks sign-in, Settings, the wizard, the Virtualization dashboard, the Operations Dashboard widgets, creating a blog, and sign-out.
+
