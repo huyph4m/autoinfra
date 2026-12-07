@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 
 from cyberrange.adapters import ReceiptStatus
+from cyberrange.catalog.vsphere_starters import TOFU_ENTRY, vsphere_starter_packages
 from cyberrange.domain import EgressRule
 from cyberrange.iac.engine import PlannedChange
+from cyberrange.iac.live import OpenTofuEngine, _plan_attributes
 from cyberrange.providers.esxi import verify
 from cyberrange.providers.esxi.iac_testing import World, make_world
 from cyberrange.providers.esxi.testing import RES_A, RES_B, esxi_config
@@ -278,3 +280,112 @@ def test_the_adapter_reads_back_what_the_engine_made_and_fails_on_a_violation() 
     assert verify.PLANES_MERGED in codes(receipt)
     # what was created is recorded for teardown, not hidden
     assert any(ref.kind == "portgroup" for ref in receipt.resources_created)
+
+
+def _starter_switch_plan_json(description: str | None, *, vlan: int = VLAN) -> dict[str, Any]:
+    """Realistic ``tofu show -json`` output for the starter OpenTofu switch definition
+    (``catalog/vsphere_starters.py``): data sources for datacenter and VDS, plus one managed
+    ``vsphere_distributed_port_group`` carrying ``description`` and no ``plane`` attribute."""
+    switch_pkg = next(p for p in vsphere_starter_packages("opentofu") if p.manifest.id == "switch")
+    hcl = switch_pkg.files[TOFU_ENTRY].decode("utf-8")
+    assert 'description                     = "cr plane=${var.cr_context.segment.plane}"' in hcl
+    after: dict[str, Any] = {
+        "allow_forged_transmits": False,
+        "allow_mac_changes": False,
+        "allow_promiscuous": False,
+        "custom_attributes": {"101": RES_A},
+        "distributed_virtual_switch_uuid": "50 12 34 56-78 9a bc de",
+        "name": f"cr-{RES_A}-lan",
+        "type": "earlyBinding",
+        "vlan_id": vlan,
+    }
+    if description is not None:
+        after["description"] = description
+    return {
+        "format_version": "1.2",
+        "terraform_version": "1.8.5",
+        "resource_changes": [
+            {
+                "address": "data.vsphere_datacenter.dc",
+                "mode": "data",
+                "type": "vsphere_datacenter",
+                "name": "dc",
+                "change": {"actions": ["read"], "before": None, "after": {"name": "dc-lab"}},
+            },
+            {
+                "address": "data.vsphere_distributed_virtual_switch.vds",
+                "mode": "data",
+                "type": "vsphere_distributed_virtual_switch",
+                "name": "vds",
+                "change": {"actions": ["read"], "before": None, "after": {"name": "vds-lab"}},
+            },
+            {
+                "address": "vsphere_distributed_port_group.segment",
+                "mode": "managed",
+                "type": "vsphere_distributed_port_group",
+                "name": "segment",
+                "change": {
+                    "actions": ["create"],
+                    "before": None,
+                    "after": after,
+                },
+            },
+        ],
+    }
+
+
+def test_opentofu_plan_for_starter_switch_passes_verify_plan_and_rejects_wrong_plane() -> None:
+    policy = make_policy()
+    plan_doc = _starter_switch_plan_json("cr plane=lab_data")
+    changes = OpenTofuEngine._changes(plan_doc)
+    assert len(changes) == 1
+    assert changes[0].kind == "segment"
+    assert changes[0].attributes == {
+        "name": f"cr-{RES_A}-lan",
+        "vlan": VLAN,
+        "plane": "lab_data",
+    }
+    assert "description" not in changes[0].attributes
+    assert (
+        verify.verify_plan(
+            reservation=RES_A,
+            node="lan",
+            changes=changes,
+            inventory=[],
+            policy=policy,
+            expected_plane="lab_data",
+            expected_vlan=VLAN,
+        )
+        == []
+    )
+
+    for bad_description in (
+        "cr plane=management",
+        "cr plane=internet",
+        "cr plane=",
+        "cr no-plane-token",
+        "cr plane=lab_data plane=management",
+        None,
+    ):
+        bad_changes = OpenTofuEngine._changes(_starter_switch_plan_json(bad_description))
+        findings = verify.verify_plan(
+            reservation=RES_A,
+            node="lan",
+            changes=bad_changes,
+            inventory=[],
+            policy=policy,
+            expected_plane="lab_data",
+            expected_vlan=VLAN,
+        )
+        assert [f.code for f in findings] == [verify.PLANES_MERGED], bad_description
+
+    # disagreeing explicit plane and description token also fail closed
+    disagree = _plan_attributes(
+        {
+            "name": f"cr-{RES_A}-lan",
+            "vlan_id": VLAN,
+            "plane": "lab_data",
+            "description": "plane=access",
+        }
+    )
+    assert "plane" not in disagree

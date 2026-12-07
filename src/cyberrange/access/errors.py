@@ -62,10 +62,12 @@ class CredentialRevocationFailed(AccessError):
     default_code = CREDENTIAL_REVOCATION_FAILED
 
 
-class GatewayPeerFailed(AccessError):
+class GatewayPeerFailed(CredentialRevocationFailed):
     """The gateway could not hold, or could not drop, the peer of a grant (``details["cause"]``
-    is a stable code, never a message from the gateway). On issue nothing was stored; on
-    revoke the grant is revoked, its credentials are untouched and the call can be repeated."""
+    is a stable code, never a message from the gateway). Subclasses
+    :class:`CredentialRevocationFailed` so bulk revocation paths attempt every remaining grant
+    before reporting failures. On issue nothing was stored; on revoke the grant is revoked, its
+    credentials are untouched and the call can be repeated."""
 
     default_code = GATEWAY_PEER_FAILED
 

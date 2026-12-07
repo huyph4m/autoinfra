@@ -57,13 +57,13 @@ Nothing is live unless all of these are set by the site owner:
 | `CYBERRANGE_IAC_OPENTOFU_BIN` | Absolute path of `tofu` (1.8.x). |
 | `CYBERRANGE_IAC_ANSIBLE_BIN` | Absolute path of `ansible-playbook` (2.17.x). |
 | `CYBERRANGE_IAC_COMPOSE_BIN` | Absolute path of `docker` (compose v2). |
-| `CYBERRANGE_IAC_*_SHA256` | Optional sha256 pin of each binary. |
+| `CYBERRANGE_IAC_*_SHA256` | Required 64-character lowercase hex sha256 pin of each configured binary. |
 | `CYBERRANGE_IAC_PROVIDER_MIRROR` | Local directory used as the provider mirror. |
 | `CYBERRANGE_IAC_CONNECTIONS` | Comma-separated connection ids the live gate allows. |
 | `CYBERRANGE_IAC_WORKDIR_ROOT` | Parent of per-run work directories (owner-only). |
 | `CYBERRANGE_IAC_STATE_DIR` | Engine state directory (owner-only, secret material). |
 
-Binary checks run on every run: absolute path, not world-writable, optional sha256, and the
+Binary checks run on every run: absolute path, not world-writable, required sha256 digest, and the
 version line prefix. A failed check refuses the run before any process starts.
 
 ### Adding an engine binary and its provider mirror

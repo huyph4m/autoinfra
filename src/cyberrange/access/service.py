@@ -170,7 +170,8 @@ class AccessService:
                 protocol=spec.protocol,
                 expires_at=expires_at,
             )
-            peer_added = False
+            peer_attempted = False
+            grant: AccessGrant | None = None
             try:
                 self._require_unshared(material.key_id, material.private_key_ref, material.psk_ref)
                 grant = AccessGrant(
@@ -196,11 +197,11 @@ class AccessService:
                     expires_at=expires_at,
                 )
                 if self._peers is not None:
+                    peer_attempted = True
                     self._ensure_peer(grant, actor)
-                    peer_added = True
                 self._store.create_grant(grant)
             except Exception as failure:
-                if peer_added and self._peers is not None:
+                if peer_attempted and grant is not None and self._peers is not None:
                     dropped = self._drop_peer(grant)
                     if dropped is not None:
                         failure.add_note(f"the gateway peer could not be removed: {dropped}")
@@ -576,8 +577,12 @@ class AccessService:
         return self._finish_credentials(grant, actor)
 
     def sweep_expired(self, reservation_id: str | None = None) -> tuple[AccessGrant, ...]:
-        """Expire (and revoke credentials of) every grant past its expiry."""
+        """Expire (and revoke credentials of) every grant past its expiry.
+
+        Attempts every due grant even if one peer or credential removal fails, then raises
+        ``CredentialRevocationFailed`` listing any grants that still need retry."""
         out: list[AccessGrant] = []
+        failed: list[str] = []
         with self._lock:
             now = self._clock.now()
             reservations = (
@@ -586,7 +591,20 @@ class AccessService:
             for res in reservations:
                 for g in self._store.grants_for(res):
                     if g.status is GrantStatus.ACTIVE and g.expires_at <= now:
-                        out.append(self._expire(g, actor=SYSTEM_ACTOR))
+                        try:
+                            out.append(self._expire(g, actor=SYSTEM_ACTOR))
+                        except CredentialRevocationFailed:
+                            failed.append(g.id)
+                    elif g.status is GrantStatus.EXPIRED and not g.credentials_revoked:
+                        try:
+                            out.append(self._finish_credentials(g, SYSTEM_ACTOR))
+                        except CredentialRevocationFailed:
+                            failed.append(g.id)
+        if failed:
+            raise CredentialRevocationFailed(
+                "some expired grant credentials could not be revoked; retry",
+                details={"grant_ids": failed},
+            )
         return tuple(out)
 
     # -- emergency ------------------------------------------------------------------

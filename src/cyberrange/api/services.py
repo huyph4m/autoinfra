@@ -759,9 +759,10 @@ def _build_services(
     compute_receipts = MergedReceipts(tuple(i.compute_receipts for i in infra.values()))
 
     access_store = track(SqliteAccessStore(root / "access.db")) if sqlite else InMemoryAccessStore()
+    key_provider: KeyProvider = keys or FakeKeyProvider()
     access = AccessService(
         store=access_store,
-        keys=keys or FakeKeyProvider(),
+        keys=key_provider,
         gateway=GatewaySettings(
             endpoint=settings.access_gateway_endpoint,
             server_public_key=settings.access_gateway_public_key,
@@ -1036,7 +1037,7 @@ def _build_services(
         connections=connections,
         access_space=access_space,
         gateway=vpn_gateway,
-        keys=keys or FakeKeyProvider(),
+        keys=key_provider,
         environ=os.environ if environ is None else environ,
         approve=approve,
         clock=clock,

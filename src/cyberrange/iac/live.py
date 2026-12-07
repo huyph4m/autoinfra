@@ -8,7 +8,7 @@ exception 2). Nothing in the default gates constructs these engines: building th
 :class:`~cyberrange.iac.engine.LiveGate` and a connection on the gate's list, and only for an
 approved definition whose files re-hash to the pinned digest.
 
-Each engine runs the **pinned binary** (absolute path, optional SHA-256, version prefix checked
+Each engine runs the **pinned binary** (absolute path, SHA-256 digest, version prefix checked
 on every run) as an isolated worker process (:mod:`cyberrange.iac.worker`). The credential of the
 connection reaches the process through its environment (and, for OpenTofu, ``TF_VAR_*``);
 argv holds only fixed words and paths in the private working directory. Engine state is read back
@@ -425,29 +425,35 @@ class OpenTofuEngine(_ProcessEngine):
             extra_env=env,
             capture=True,
         )
-        changes: list[PlannedChange] = []
         try:
-            for change in _loads(shown.output).get("resource_changes", []):
-                actions = change["change"]["actions"]
-                action = (
-                    "create"
-                    if "create" in actions and "delete" not in actions
-                    else "delete"
-                    if "delete" in actions and "create" not in actions
-                    else "update"
-                    if "update" in actions or "create" in actions
-                    else "keep"
-                )
-                changes.append(
-                    PlannedChange(
-                        action,
-                        _kind(change["type"]),
-                        change["address"],
-                        _plan_attributes(change["change"].get("after")),
-                    )
-                )
+            return self._changes(_loads(shown.output))
         except (DomainValidationError, ValueError, KeyError, TypeError):
-            pass  # a plan we cannot summarise is still applied from the saved plan file
+            return ()  # a plan we cannot summarise is still applied from the saved plan file
+
+    @staticmethod
+    def _changes(plan_doc: Mapping[str, Any]) -> tuple[PlannedChange, ...]:
+        changes: list[PlannedChange] = []
+        for change in plan_doc.get("resource_changes", []):
+            if change.get("mode", "managed") != "managed":
+                continue
+            actions = change["change"]["actions"]
+            action = (
+                "create"
+                if "create" in actions and "delete" not in actions
+                else "delete"
+                if "delete" in actions and "create" not in actions
+                else "update"
+                if "update" in actions or "create" in actions
+                else "keep"
+            )
+            changes.append(
+                PlannedChange(
+                    action,
+                    _kind(change["type"]),
+                    change["address"],
+                    _plan_attributes(change["change"].get("after")),
+                )
+            )
         return tuple(sorted(changes, key=lambda c: (c.name, c.action)))
 
     def apply(self, job: EngineJob) -> EngineOutcome:
@@ -530,6 +536,18 @@ _PLAN_ATTRIBUTES = {
 only; everything else in a plan, including anything sensitive, stays in the plan file)."""
 
 
+def _description_plane(description: Any) -> str | None:
+    """Extract a single ``plane=<name>`` token from a planned resource's ``description``
+    (matching ``catalog.vsphere_starters`` and ``providers.esxi.pyvmomi_client._plane_of``).
+    Empty or repeated ``plane=`` tokens return ``None`` so plan-time checks fail closed."""
+    if not isinstance(description, str) or len(description) > 200:
+        return None
+    planes = [t.removeprefix("plane=") for t in description.split() if t.startswith("plane=")]
+    if len(planes) != 1 or not planes[0] or len(planes[0]) > 64:
+        return None
+    return planes[0]
+
+
 def _plan_attributes(after: Any) -> dict[str, Any]:
     if not isinstance(after, dict):
         return {}
@@ -540,6 +558,17 @@ def _plan_attributes(after: Any) -> dict[str, Any]:
             isinstance(value, str) and len(value) > 200
         ):
             found[target] = value
+    description = after.get("description")
+    derived = _description_plane(description)
+    if "plane" not in found:
+        if derived is not None:
+            found["plane"] = derived
+    elif (
+        isinstance(description, str)
+        and any(t.startswith("plane=") for t in description.split())
+        and derived != found["plane"]
+    ):
+        found.pop("plane", None)
     return found
 
 

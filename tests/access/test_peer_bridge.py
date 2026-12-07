@@ -8,9 +8,14 @@ import pytest
 
 from cyberrange.access import (
     AccessService,
+    CredentialRevocationFailed,
     GatewayPeerFailed,
     GrantStatus,
     InMemoryAccessStore,
+    InMemoryTunnelBackend,
+    ReservationAccessRevoker,
+    SiteToSiteService,
+    TeardownIncompleteError,
     VpnSessionService,
 )
 from cyberrange.access.testing import FakeKeyProvider, sample_scope
@@ -20,9 +25,16 @@ from cyberrange.access_gateway import (
     SimulatedGateway,
 )
 from cyberrange.connections import CatalogConnectionPermissions
-from cyberrange.domain import FixedClock, Principal, RecordingAuditSink, Role, SequentialIdFactory
+from cyberrange.domain import (
+    AuditOutcome,
+    FixedClock,
+    Principal,
+    RecordingAuditSink,
+    Role,
+    SequentialIdFactory,
+)
 
-from .world import GATEWAY
+from .world import GATEWAY, good_matrix
 
 ADMIN = Principal(id="admin-a", tenant="tenant-a", roles=(Role.TENANT_ADMIN.value,))
 
@@ -60,6 +72,16 @@ class Rig:
             ids=self.ids,
             audit=self.audit,
         )
+        self.tunnel_backend = InMemoryTunnelBackend(self.log)
+        self.s2s = SiteToSiteService(
+            store=self.store,
+            keys=self.keys,
+            backend=self.tunnel_backend,
+            clock=self.clock,
+            ids=self.ids,
+            audit=self.audit,
+        )
+        self.revoker = ReservationAccessRevoker(self.access, self.s2s)
 
     def issue(self, who: str = "alice"):  # type: ignore[no-untyped-def]
         spec = next(s for s in self.scope.requested_grants if s.principal == who)
@@ -152,3 +174,138 @@ def test_attach_peers_binds_once() -> None:
     with pytest.raises(Exception) as raised:
         rig.access.attach_peers(GatewayGrantPeers(rig.gateway))
     assert getattr(raised.value, "code", "") == "peers_attached"
+
+
+def test_issue_grant_removes_stray_peer_when_readback_fails() -> None:
+    rig = Rig()
+    add_peer = rig.gateway.add_peer
+
+    def add_then_fail_readback(spec):  # type: ignore[no-untyped-def]
+        peer = add_peer(spec)
+        rig.gateway.fail_next("list_peers")
+        return peer
+
+    rig.gateway.add_peer = add_then_fail_readback  # type: ignore[method-assign]
+    spec = next(s for s in rig.scope.requested_grants if s.principal == "alice")
+    with pytest.raises(GatewayPeerFailed) as raised:
+        rig.access.issue_grant(rig.scope, spec, actor="issuer")
+    assert raised.value.code == "gateway_peer_failed"
+    assert rig.store.grants_for(rig.scope.reservation_id) == ()
+    assert rig.peer_keys() == set()  # stray peer added before read-back failure was dropped
+    assert rig.keys._live == {}
+
+
+def test_emergency_disconnect_revokes_remaining_grants_when_one_peer_fails() -> None:
+    rig = Rig()
+    alice, bob = rig.issue("alice"), rig.issue("bob")
+    rig.gateway.fail_next("remove_peer")
+    before = len(rig.audit.events)
+    result = rig.access.emergency_disconnect(
+        rig.scope.reservation_id,
+        correlation_id=rig.scope.correlation_id,
+        actor="trainer",
+        reason="containment",
+        tenant=rig.scope.tenant,
+    )
+    assert set(result.revoked_grants) == {alice.id, bob.id}
+    assert result.failures == (alice.id,)
+    assert (
+        rig.quarantine_active()
+        if hasattr(rig, "quarantine_active")
+        else (result.quarantine is not None and result.quarantine.active)
+    )
+    # bob was still fully revoked (peer and keys gone); alice's peer remains for retry
+    assert rig.peer_keys() == {alice.public_key}
+    assert not rig.keys.exists(bob.key_id)
+    assert rig.keys.exists(alice.key_id)
+    assert rig.store.get_grant(bob.id).credentials_revoked is True
+    assert rig.store.get_grant(alice.id).status is GrantStatus.REVOKED
+    assert rig.store.get_grant(alice.id).credentials_revoked is False
+    events = rig.audit.events[before:]
+    peer_failures = [
+        e
+        for e in events
+        if e.action == "access.grant.revoke"
+        and e.outcome is AuditOutcome.FAILURE
+        and e.details.get("error_code") == "gateway_peer_failed"
+    ]
+    assert [e.subject_id for e in peer_failures] == [alice.id]
+    emergency = [e for e in events if e.action == "access.emergency.disconnect"][-1]
+    assert emergency.outcome is AuditOutcome.FAILURE
+    assert tuple(emergency.details["revocation_failures"]) == (alice.id,)
+
+    # retry completes cleanly once the gateway responds again
+    retried = rig.access.emergency_disconnect(
+        rig.scope.reservation_id,
+        correlation_id=rig.scope.correlation_id,
+        actor="trainer",
+        reason="containment",
+        tenant=rig.scope.tenant,
+    )
+    assert retried.failures == ()
+    assert rig.peer_keys() == set()
+    assert not rig.keys.exists(alice.key_id)
+    assert rig.store.get_grant(alice.id).credentials_revoked is True
+    assert rig.audit.events[-1].action == "access.emergency.disconnect"
+    assert rig.audit.events[-1].outcome is AuditOutcome.SUCCESS
+
+
+def test_reservation_closeout_revokes_remaining_grants_and_tunnels_when_one_peer_fails() -> None:
+    rig = Rig()
+    alice, bob = rig.issue("alice"), rig.issue("bob")
+    tunnel = rig.s2s.create_tunnel(rig.scope, good_matrix(), actor="poc-owner")
+    rig.clock.advance(15 * 60)
+    assert rig.s2s.validate_tunnel(tunnel.id, actor="poc-owner").activated
+    rig.gateway.fail_next("remove_peer")
+    before = len(rig.audit.events)
+    with pytest.raises(TeardownIncompleteError) as raised:
+        rig.revoker.revoke(
+            reservation_id=rig.scope.reservation_id,
+            correlation_id=rig.scope.correlation_id,
+            actor="workflow-engine",
+        )
+    assert raised.value.details["grant_ids"] == [alice.id]
+    assert raised.value.details["tunnel_ids"] == []
+    # bob's grant and the site-to-site tunnel were still revoked/torn down
+    assert rig.peer_keys() == {alice.public_key}
+    assert not rig.keys.exists(bob.key_id)
+    assert rig.store.get_grant(bob.id).credentials_revoked is True
+    assert rig.tunnel_backend.remaining_paths(tunnel.id) == ()
+    peer_failures = [
+        e
+        for e in rig.audit.events[before:]
+        if e.action == "access.grant.revoke"
+        and e.outcome is AuditOutcome.FAILURE
+        and e.details.get("error_code") == "gateway_peer_failed"
+    ]
+    assert [e.subject_id for e in peer_failures] == [alice.id]
+
+    # retry finishes the one remaining peer and credential cleanup
+    done = rig.revoker.revoke(
+        reservation_id=rig.scope.reservation_id,
+        correlation_id=rig.scope.correlation_id,
+        actor="workflow-engine",
+    )
+    assert done == (alice.id,)
+    assert rig.peer_keys() == set()
+    assert not rig.keys.exists(alice.key_id)
+    assert rig.store.get_grant(alice.id).credentials_revoked is True
+
+
+def test_sweep_expired_continues_past_a_peer_removal_failure_and_retry_completes() -> None:
+    rig = Rig()
+    alice, bob = rig.issue("alice"), rig.issue("bob")
+    rig.clock.advance(5 * 3600)
+    rig.gateway.fail_next("remove_peer")
+    with pytest.raises(CredentialRevocationFailed) as raised:
+        rig.access.sweep_expired()
+    assert raised.value.details["grant_ids"] == [alice.id]
+    assert rig.peer_keys() == {alice.public_key}
+    assert rig.store.get_grant(bob.id).status is GrantStatus.EXPIRED
+    assert rig.store.get_grant(bob.id).credentials_revoked is True
+    assert rig.store.get_grant(alice.id).status is GrantStatus.EXPIRED
+    assert rig.store.get_grant(alice.id).credentials_revoked is False
+    swept = rig.access.sweep_expired()
+    assert [g.id for g in swept] == [alice.id]
+    assert rig.peer_keys() == set()
+    assert rig.store.get_grant(alice.id).credentials_revoked is True

@@ -121,3 +121,17 @@ def test_an_issued_grant_is_a_peer_on_the_composed_gateway(tmp_path: Path) -> No
         assert [s.peer_present for s in sessions] == [True]
     finally:
         services.close()
+
+
+def test_access_service_and_gateway_adapter_share_the_default_key_provider(tmp_path: Path) -> None:
+    services = build(tmp_path, access_site=True)
+    try:
+        probe_adapter: Any = services.connections.adapters["vpn_gateway"]
+        site = next(iter(services.sites))
+        registry: Any = services.compiler._registry
+        (entry,) = registry.find(family=AdapterFamily.ACCESS, site=site)
+        site_adapter: Any = registry.get(entry.name, site=site).adapter
+        assert probe_adapter._keys is services.access._keys
+        assert site_adapter._keys is services.access._keys
+    finally:
+        services.close()

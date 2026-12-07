@@ -79,14 +79,15 @@ def _portgroup_vlan(pg: Any) -> int | None:
 
 
 def _plane_of(config: Any) -> str | None:
-    """The plane an IaC definition records in a port group's description (``plane=<name>``)."""
+    """The plane an IaC definition records in a port group's description (``plane=<name>``).
+    Empty or repeated ``plane=`` tokens return ``None`` so read-back fails closed."""
     description = getattr(config, "description", None)
     if not isinstance(description, str):
         return None
-    for token in description.split():
-        if token.startswith("plane="):
-            return token.removeprefix("plane=") or None
-    return None
+    planes = [t.removeprefix("plane=") for t in description.split() if t.startswith("plane=")]
+    if len(planes) != 1 or not planes[0]:
+        return None
+    return planes[0]
 
 
 def _vim() -> Any:

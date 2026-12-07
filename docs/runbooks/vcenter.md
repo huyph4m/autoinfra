@@ -29,7 +29,9 @@ removed. Run: `python -m pytest tests/e2e/test_live_vcenter_iac.py -o addopts=""
 ## Assertions
 
 Identical to the default-gate fake-vCenter test (launch, suspend, resume, reset, teardown,
-nothing left behind).
+nothing left behind). Teardown runs in recorded step order: port-binding detachment precedes
+port-group destruction, which precedes VLAN pool release (VM NICs are removed with the VM
+destroy).
 
 ## Failure handling
 
