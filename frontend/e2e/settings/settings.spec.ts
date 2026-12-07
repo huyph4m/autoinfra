@@ -298,12 +298,10 @@ test.describe('T73 Settings & Administration Hub, Catalog Pages, Checklist & Sta
     await expect(page).toHaveURL(/\/settings$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Settings & Administration' })).toBeVisible()
 
-    // Exact 6 A4.1 section titles in order
-    const headings = await page
-      .getByTestId('settings-sections-list')
-      .locator('.cr-kit-sd-title')
-      .allTextContents()
-    expect(headings.map((h) => h.trim())).toEqual([
+    // Exact 6 A4.1 section titles in order (auto-retrying locator assertion)
+    const sectionsList = page.getByTestId('settings-sections-list')
+    await expect(sectionsList).toBeVisible()
+    await expect(sectionsList.locator('.cr-kit-sd-title')).toHaveText([
       'GETTING STARTED',
       'PLATFORM CONFIGURATION',
       'VIRTUALIZATION & INFRASTRUCTURE',
@@ -352,6 +350,7 @@ test.describe('T73 Settings & Administration Hub, Catalog Pages, Checklist & Sta
     await expect(page.getByTestId('nav-item-settings')).toBeVisible()
     await page.getByTestId('nav-item-settings').click()
     await expect(page.getByTestId('settings-home-view')).toBeVisible()
+    await expect(page.getByTestId('settings-sections-list')).toBeVisible()
 
     await expect(page.getByTestId('settings-link-gs-setup-checklist')).toBeVisible()
     await expect(page.getByTestId('settings-link-pc-storage-data')).toBeVisible()
@@ -796,14 +795,15 @@ uvicorn.run(app, host="127.0.0.1", port=${overridePort}, log_level="warning")
     ]) {
       await page.goto(`${baseUrl}${roPath}`)
       await expect(page.getByTestId('settings-readonly-viewer-banner')).toBeVisible()
+      await expect(page.getByTestId('settings-catalog-form')).toBeVisible()
       await expect(page.getByTestId('settings-form-actions')).toHaveCount(0)
 
       // Every input/select/switch inside the form card is disabled
-      const enabledControls = await page
-        .getByTestId('settings-catalog-form')
-        .locator('input:not(:disabled), select:not(:disabled), button[role="switch"]:not(:disabled)')
-        .count()
-      expect(enabledControls, `Expected 0 editable controls on ${roPath}`).toBe(0)
+      await expect(
+        page
+          .getByTestId('settings-catalog-form')
+          .locator('input:not(:disabled), select:not(:disabled), button[role="switch"]:not(:disabled)'),
+      ).toHaveCount(0)
     }
     await page.getByTestId('shell-sign-out').click()
 
@@ -866,7 +866,13 @@ uvicorn.run(app, host="127.0.0.1", port=${overridePort}, log_level="warning")
       '/settings/allowed-file-types',
     ]) {
       await page.goto(`${baseUrl}${a11yPath}`)
+      await expect(
+        page.locator('[data-testid$="-view"], [data-testid^="settings-page-"]').first(),
+      ).toBeVisible()
       await expect(page.locator('.cr-loading-state')).toHaveCount(0)
+      if (a11yPath !== '/settings/allowed-file-types') {
+        await expect(page.getByTestId('settings-catalog-form')).toBeVisible()
+      }
       await assertEveryFormControlLabeled(page)
       await assertAccessibleInBothThemes(page)
     }
