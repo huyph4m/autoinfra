@@ -1160,6 +1160,122 @@
         "title": "BaselineRequest",
         "type": "object"
       },
+      "BootstrapAssignmentView": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "tenant": {
+            "title": "Tenant",
+            "type": "string"
+          },
+          "user": {
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "role",
+          "tenant"
+        ],
+        "title": "BootstrapAssignmentView",
+        "type": "object"
+      },
+      "BootstrapStatusView": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/BootstrapAssignmentView"
+            },
+            "title": "Assignments",
+            "type": "array"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          },
+          "password_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Ref"
+          },
+          "password_ref_resolved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Ref Resolved"
+          },
+          "password_variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Variable"
+          },
+          "platform_admin_exists": {
+            "default": false,
+            "title": "Platform Admin Exists",
+            "type": "boolean"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "BootstrapStatusView",
+        "type": "object"
+      },
       "BusinessBaselineIn": {
         "additionalProperties": false,
         "properties": {
@@ -5242,6 +5358,109 @@
         "title": "OrphanedResourcesSummaryView",
         "type": "object"
       },
+      "OverriddenEnvVarView": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_value": {
+            "title": "Effective Value"
+          },
+          "environment_value": {
+            "title": "Environment Value"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "variable": {
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "variable"
+        ],
+        "title": "OverriddenEnvVarView",
+        "type": "object"
+      },
+      "PendingRestartView": {
+        "additionalProperties": false,
+        "properties": {
+          "apply": {
+            "$ref": "#/components/schemas/SettingApply"
+          },
+          "change_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Id"
+          },
+          "effective_value": {
+            "title": "Effective Value"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "pending_value": {
+            "title": "Pending Value"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "page",
+          "page_id",
+          "apply",
+          "revision"
+        ],
+        "title": "PendingRestartView",
+        "type": "object"
+      },
       "PermissionView": {
         "additionalProperties": false,
         "properties": {
@@ -8268,6 +8487,41 @@
         "title": "ScriptView",
         "type": "object"
       },
+      "SecretReferenceStatusView": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "boolean"
+          },
+          "used_by": {
+            "items": {
+              "$ref": "#/components/schemas/SecretUsageView"
+            },
+            "title": "Used By",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/SecretVersionStatusView"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ref",
+          "used_by",
+          "versions",
+          "resolved"
+        ],
+        "title": "SecretReferenceStatusView",
+        "type": "object"
+      },
       "SecretRemovalRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8284,6 +8538,86 @@
           "removed"
         ],
         "title": "SecretRemovalRequest",
+        "type": "object"
+      },
+      "SecretUsageView": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "title": "SecretUsageView",
+        "type": "object"
+      },
+      "SecretVersionStatusView": {
+        "additionalProperties": false,
+        "properties": {
+          "file_dir_variable": {
+            "title": "File Dir Variable",
+            "type": "string"
+          },
+          "password_variable": {
+            "title": "Password Variable",
+            "type": "string"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "boolean"
+          },
+          "resolved_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved From"
+          },
+          "username_variable": {
+            "title": "Username Variable",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "username_variable",
+          "password_variable",
+          "file_dir_variable",
+          "resolved"
+        ],
+        "title": "SecretVersionStatusView",
         "type": "object"
       },
       "SessionList": {
@@ -8388,6 +8722,321 @@
         "title": "SessionView",
         "type": "object"
       },
+      "SettingApply": {
+        "description": "When a platform setting change takes effect (amendment A4.2, T68).",
+        "enum": [
+          "live",
+          "restart",
+          "deployment"
+        ],
+        "title": "SettingApply",
+        "type": "string"
+      },
+      "SettingBoundsView": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "exclusive_minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclusive Minimum"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          },
+          "properties": {
+            "title": "Properties"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "title": "SettingBoundsView",
+        "type": "object"
+      },
+      "SettingItemView": {
+        "additionalProperties": false,
+        "properties": {
+          "apply": {
+            "$ref": "#/components/schemas/SettingApply"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/SettingBoundsView"
+          },
+          "can_edit": {
+            "default": false,
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "change_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Id"
+          },
+          "default": {
+            "title": "Default"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "editable": {
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "effective_value": {
+            "title": "Effective Value"
+          },
+          "has_stored_value": {
+            "default": false,
+            "title": "Has Stored Value",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "pending_restart": {
+            "default": false,
+            "title": "Pending Restart",
+            "type": "boolean"
+          },
+          "pending_value": {
+            "title": "Pending Value"
+          },
+          "read_only_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only Reason"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "secret_resolved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Resolved"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "sensitive": {
+            "default": false,
+            "title": "Sensitive",
+            "type": "boolean"
+          },
+          "settings_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Field"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SettingSource"
+          },
+          "source_variables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Variables",
+            "type": "array"
+          },
+          "stored_value": {
+            "title": "Stored Value"
+          },
+          "sub_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sub Fields",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "value_type": {
+            "$ref": "#/components/schemas/SettingValueType"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "key",
+          "section",
+          "page",
+          "page_id",
+          "label",
+          "description",
+          "value_type",
+          "bounds",
+          "apply",
+          "editable",
+          "source"
+        ],
+        "title": "SettingItemView",
+        "type": "object"
+      },
+      "SettingSource": {
+        "description": "Where an effective setting value came from (decision D19).",
+        "enum": [
+          "default",
+          "environment",
+          "settings"
+        ],
+        "title": "SettingSource",
+        "type": "string"
+      },
+      "SettingValueType": {
+        "description": "Typed UI/API representation of a catalog setting (amendment A4.1, A4.2).",
+        "enum": [
+          "boolean",
+          "integer",
+          "number",
+          "choice",
+          "string",
+          "path",
+          "secret_ref",
+          "cidr",
+          "endpoint",
+          "list",
+          "object",
+          "tenant_quotas",
+          "status"
+        ],
+        "title": "SettingValueType",
+        "type": "string"
+      },
       "SettingView": {
         "additionalProperties": false,
         "properties": {
@@ -8446,6 +9095,217 @@
           "is_endpoint"
         ],
         "title": "SettingView",
+        "type": "object"
+      },
+      "SettingsCatalogList": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Items on this page.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SettingItemView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Offset of the next page; null on the last.",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsPageGroupView"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "pending_restart_count": {
+            "title": "Pending Restart Count",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Items matching the filters and visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total",
+          "limit",
+          "offset",
+          "next_offset",
+          "items",
+          "pages",
+          "pending_restart_count"
+        ],
+        "title": "SettingsCatalogList",
+        "type": "object"
+      },
+      "SettingsPageGroupView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SettingItemView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "page",
+          "page_id",
+          "items"
+        ],
+        "title": "SettingsPageGroupView",
+        "type": "object"
+      },
+      "SettingsStatusView": {
+        "additionalProperties": false,
+        "properties": {
+          "bootstrap": {
+            "$ref": "#/components/schemas/BootstrapStatusView"
+          },
+          "encrypted_secret_store_available": {
+            "default": false,
+            "title": "Encrypted Secret Store Available",
+            "type": "boolean"
+          },
+          "overridden_env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/OverriddenEnvVarView"
+            },
+            "title": "Overridden Env Vars",
+            "type": "array"
+          },
+          "pending_restarts": {
+            "items": {
+              "$ref": "#/components/schemas/PendingRestartView"
+            },
+            "title": "Pending Restarts",
+            "type": "array"
+          },
+          "redundant_stored_settings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Redundant Stored Settings",
+            "type": "array"
+          },
+          "secret_references": {
+            "items": {
+              "$ref": "#/components/schemas/SecretReferenceStatusView"
+            },
+            "title": "Secret References",
+            "type": "array"
+          },
+          "setup_checklist": {
+            "$ref": "#/components/schemas/SetupChecklistView"
+          },
+          "storage": {
+            "title": "Storage",
+            "type": "string"
+          },
+          "storage_persistent": {
+            "title": "Storage Persistent",
+            "type": "boolean"
+          },
+          "storage_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Warning"
+          }
+        },
+        "required": [
+          "storage",
+          "storage_persistent",
+          "pending_restarts",
+          "overridden_env_vars",
+          "redundant_stored_settings",
+          "bootstrap",
+          "secret_references",
+          "setup_checklist"
+        ],
+        "title": "SettingsStatusView",
+        "type": "object"
+      },
+      "SetupChecklistView": {
+        "additionalProperties": false,
+        "properties": {
+          "all_secrets_resolved": {
+            "title": "All Secrets Resolved",
+            "type": "boolean"
+          },
+          "durable_storage": {
+            "title": "Durable Storage",
+            "type": "boolean"
+          },
+          "health_scheduler_enabled": {
+            "title": "Health Scheduler Enabled",
+            "type": "boolean"
+          },
+          "instance_sweeper_enabled": {
+            "title": "Instance Sweeper Enabled",
+            "type": "boolean"
+          },
+          "platform_admin_exists": {
+            "title": "Platform Admin Exists",
+            "type": "boolean"
+          },
+          "tenant_quota_configured": {
+            "title": "Tenant Quota Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "platform_admin_exists",
+          "durable_storage",
+          "tenant_quota_configured",
+          "health_scheduler_enabled",
+          "instance_sweeper_enabled",
+          "all_secrets_resolved"
+        ],
+        "title": "SetupChecklistView",
         "type": "object"
       },
       "SharingBody": {
@@ -9581,6 +10441,33 @@
           }
         },
         "title": "UpdateScenarioRequest",
+        "type": "object"
+      },
+      "UpdateSettingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional compare-and-set revision (0 when never written).",
+            "title": "Revision"
+          },
+          "value": {
+            "description": "New value for the setting, validated against Settings.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "UpdateSettingRequest",
         "type": "object"
       },
       "UpdateUserRequest": {
@@ -32691,6 +33578,668 @@
         "summary": "Take a submitted draft back to editing",
         "tags": [
           "scenarios"
+        ]
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "operationId": "list_settings_api_v1_settings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Section"
+            }
+          },
+          {
+            "in": "query",
+            "name": "apply",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SettingApply"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apply"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SettingSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "editable",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Editable"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pending_restart",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pending Restart"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsCatalogList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Platform settings catalog, effective values, sources and pending-restart flags",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/status": {
+      "get": {
+        "operationId": "get_settings_status_api_v1_settings_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsStatusView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Pending restarts, overridden environment variables, bootstrap and secret references",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/{setting_key}": {
+      "delete": {
+        "operationId": "reset_setting_api_v1_settings__setting_key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setting_key",
+            "required": true,
+            "schema": {
+              "title": "Setting Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional compare-and-set revision.",
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional compare-and-set revision.",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingItemView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Reset a stored platform setting back to its environment or default value",
+        "tags": [
+          "settings"
+        ]
+      },
+      "get": {
+        "operationId": "get_setting_api_v1_settings__setting_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setting_key",
+            "required": true,
+            "schema": {
+              "title": "Setting Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingItemView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "One platform setting catalog entry and its resolved state",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "update_setting_api_v1_settings__setting_key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "setting_key",
+            "required": true,
+            "schema": {
+              "title": "Setting Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingItemView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Validate and store a platform setting value (effective at next start in T70)",
+        "tags": [
+          "settings"
         ]
       }
     },

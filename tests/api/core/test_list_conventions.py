@@ -162,6 +162,7 @@ OWN_SUITE = {
     "/knowledge/entries",  # tests/api/knowledge (T55: contract run with data)
     "/scenarios/{scenario_id}/revisions",  # tests/api/scenarios (check_contract there)
     "/templates",  # tests/api/templates (T51: contract run with data)
+    "/settings",  # tests/api/platform_settings (T70: contract run with platform_admin)
 }
 
 

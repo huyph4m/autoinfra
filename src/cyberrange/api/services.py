@@ -34,6 +34,7 @@ Time and IDs are injected (``clock``, ``ids``): production uses ``SystemClock`` 
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from collections.abc import Callable, Mapping
@@ -135,6 +136,7 @@ from cyberrange.identity import (
     InMemoryUserStore,
     SqliteSessionStore,
     SqliteUserStore,
+    UserStatus,
 )
 from cyberrange.instances import (
     EventRecorder,
@@ -169,6 +171,14 @@ from cyberrange.knowledge import (
     KnowledgeStore,
     Limits,
     SqliteKnowledgeStore,
+)
+from cyberrange.platform_settings import (
+    CatalogSettingsPermissions,
+    InMemorySettingsStore,
+    PlatformSettingsService,
+    SettingsStore,
+    SqliteSettingsStore,
+    resolve_effective_settings,
 )
 from cyberrange.poc import (
     BakeOffService,
@@ -297,6 +307,8 @@ class Services:
     attachments; also the scenario service's library hook."""
     dashboard: DashboardService
     """Live operations dashboard summary and change stream (task T59)."""
+    platform_settings: PlatformSettingsService
+    """Platform settings catalog, persisted overrides and D19 status (task T70)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -520,6 +532,7 @@ def build_services(
     role_source: RoleSource | None = None,
     environ: Mapping[str, str] | None = None,
     vcenter_iac: VcenterIac | None = None,
+    settings_store: SettingsStore | None = None,
 ) -> Services:
     """Wire the platform. See the module docstring for what is real and what is simulated.
 
@@ -555,6 +568,7 @@ def build_services(
             role_source=role_source,
             environ=environ,
             vcenter_iac=vcenter_iac,
+            settings_store=settings_store,
             closers=closers,
         )
     except BaseException as exc:
@@ -581,26 +595,42 @@ def _build_services(
     role_source: RoleSource | None,
     environ: Mapping[str, str] | None,
     vcenter_iac: VcenterIac | None,
+    settings_store: SettingsStore | None,
     closers: list[Callable[[], None]],
 ) -> Services:
-    settings = settings or Settings()
+    base_settings = settings or Settings()
     clock = clock or SystemClock()
     ids = ids or RandomIdFactory()
 
-    if settings.data_dir is not None:
-        root = Path(settings.data_dir)
+    if base_settings.data_dir is not None:
+        root = Path(base_settings.data_dir)
         root.mkdir(parents=True, exist_ok=True)
     else:
         scratch = tempfile.TemporaryDirectory(prefix="cyberrange-api-")
         closers.append(scratch.cleanup)
         root = Path(scratch.name)
-    sqlite = settings.storage == "sqlite"
+    sqlite = base_settings.storage == "sqlite"
 
     def track[T](store: T) -> T:
         close = getattr(store, "close", None)
         if close is not None:
             closers.append(close)
         return store
+
+    resolved_settings_store: SettingsStore = (
+        settings_store
+        if settings_store is not None
+        else (
+            track(SqliteSettingsStore(root / "settings.db")) if sqlite else InMemorySettingsStore()
+        )
+    )
+    settings_resolution = resolve_effective_settings(
+        base_settings,
+        store=resolved_settings_store,
+        data_dir=root,
+        environ=environ,
+    )
+    settings = settings_resolution.effective_settings
 
     audit_inner: AuditStore = (
         track(SqliteAuditStore(root / "audit.db")) if sqlite else InMemoryAuditStore()
@@ -1077,6 +1107,25 @@ def _build_services(
         known_tenants=tuple(settings.tenant_quotas.keys()),
     )
 
+    platform_settings = PlatformSettingsService(
+        resolution=settings_resolution,
+        store=resolved_settings_store,
+        data_dir=root,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=CatalogSettingsPermissions(
+            role_source if isinstance(role_source, RoleResolver) else None
+        ),
+        environ=environ,
+        has_platform_admin=lambda: any(
+            u.platform_admin and u.status is UserStatus.ACTIVE for u in user_store.list_users()
+        ),
+        connections_provider=connections.store.list_all,
+        inventory_sites_provider=lambda: inventory.sites,
+    )
+    platform_settings.log_startup_overrides_once(logging.getLogger("cyberrange.api"))
+
     if vcenter_iac is not None:
         _bind_vcenter_iac(
             vcenter_iac,
@@ -1142,5 +1191,6 @@ def _build_services(
         vpn_sessions=vpn_sessions,
         knowledge=knowledge,
         dashboard=dashboard,
+        platform_settings=platform_settings,
         _closers=closers,
     )

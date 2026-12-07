@@ -106,6 +106,16 @@ KNOWLEDGE_MANAGE = "knowledge.manage"
 entry of the caller's own tenant (T55)."""
 DASHBOARD_VIEW = "dashboard.view"
 """Read the live operations dashboard summary and its change stream (T59)."""
+SETTINGS_VIEW = "settings.view"
+"""Read platform settings, the configuration catalog and environment or restart status (T70)."""
+SETTINGS_MANAGE = "settings.manage"
+"""Change and reset platform settings (approver-grade; T70)."""
+VIRTUALIZATION_VIEW = "virtualization.view"
+"""Read the Virtualization dashboard and widgets within visibility rules (T70, T75-T80)."""
+VIRTUALIZATION_MANAGE = "virtualization.manage"
+"""Add, change, poll, disable and delete virtualization platforms (approver-grade; T70, T75)."""
+SECRET_WRITE = "secret.write"
+"""Enter a write-only credential into the encrypted secret store (approver-grade; T70, T72)."""
 
 
 def _service_spec(
@@ -250,6 +260,34 @@ _SPECS: tuple[PermissionSpec, ...] = (
         DASHBOARD_VIEW,
         "Read the live operations dashboard summary and its change stream.",
     ),
+    _service_spec(
+        "settings",
+        SETTINGS_VIEW,
+        "Read platform settings, the configuration catalog and environment or restart status.",
+    ),
+    _service_spec(
+        "settings",
+        SETTINGS_MANAGE,
+        "Change and reset platform settings (approver-grade).",
+        restricted=True,
+    ),
+    _service_spec(
+        "virtualization",
+        VIRTUALIZATION_VIEW,
+        "Read the Virtualization dashboard and widgets within tenant and platform visibility.",
+    ),
+    _service_spec(
+        "virtualization",
+        VIRTUALIZATION_MANAGE,
+        "Add, change, poll, disable and delete virtualization platforms (approver-grade).",
+        restricted=True,
+    ),
+    _service_spec(
+        "secret",
+        SECRET_WRITE,
+        "Enter a write-only credential version into the encrypted secret store (approver-grade).",
+        restricted=True,
+    ),
 )
 
 PERMISSION_CATALOG: Mapping[str, PermissionSpec] = MappingProxyType(
@@ -329,19 +367,19 @@ PLATFORM_ROLE_PERMISSIONS: Mapping[PlatformRole, frozenset[str]] = MappingProxyT
         | _KNOWLEDGE_CURATE,
         # Administers the platform: everything except approver-grade permissions and the
         # actions that reach into a range (those stay with range roles and membership) -
-        # plus approval of node definitions, the one approver-grade permission an
-        # administrator holds (the registry still refuses the author approving their own).
+        # plus the service-enforced approver-grade platform administration permissions
+        # (definition approval, platform settings, virtualization platforms, credential entry).
         PlatformRole.PLATFORM_ADMIN: frozenset(
             p
             for p, spec in PERMISSION_CATALOG.items()
             if not spec.restricted and spec.action not in RANGE_ACCESS_ACTIONS
         )
-        | {DEFINITION_APPROVE},
+        | {DEFINITION_APPROVE, SETTINGS_MANAGE, VIRTUALIZATION_MANAGE, SECRET_WRITE},
     }
 )
-"""Documented permission sets of the platform roles (immutable). The only ``restricted``
-permission in any of them is ``definition.approve`` in ``platform_admin``; safety, run,
-topology and POC approvals stay with the range approver roles."""
+"""Documented permission sets of the platform roles (immutable). Platform roles never gain
+safety, run, topology, reservation or POC approver powers; those stay with the range
+approver roles."""
 
 RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
     {
@@ -361,11 +399,13 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
         | _INTEGRATION_VIEW
         | _VPN_VIEW
         | _KNOWLEDGE_VIEW
-        | _DASHBOARD_VIEW,
+        | _DASHBOARD_VIEW
+        | frozenset({VIRTUALIZATION_VIEW}),
         Role.EVALUATOR: _DASHBOARD_VIEW,
         Role.AUDITOR: _DASHBOARD_VIEW,
         # A tenant administrator administers its own tenant's users, role assignments and
-        # connections, curates its library, and reads its tenant's dashboard.
+        # connections, curates its library, reads its tenant's dashboard and provisioned VMs,
+        # and writes credentials inside its tenant's own namespace (A4.8).
         Role.TENANT_ADMIN: frozenset(
             {
                 USER_MANAGE,
@@ -381,6 +421,8 @@ RANGE_ROLE_PERMISSIONS: Mapping[Role, frozenset[str]] = MappingProxyType(
                 KNOWLEDGE_PUBLISH,
                 KNOWLEDGE_MANAGE,
                 DASHBOARD_VIEW,
+                VIRTUALIZATION_VIEW,
+                SECRET_WRITE,
             }
         ),
     }

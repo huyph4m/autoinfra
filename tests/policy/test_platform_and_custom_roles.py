@@ -57,11 +57,20 @@ def test_platform_roles_exist_beside_range_roles() -> None:
 
 
 def test_platform_roles_never_gain_approver_powers() -> None:
-    # definition.approve (a service-enforced permission) is the one exception: platform_admin
-    # holds it, and the registry refuses an author approving their own definition.
-    restricted = restricted_permissions() - {"definition.approve"}
+    # Only service-enforced administrative permissions (definition approval, platform
+    # settings, virtualization platforms, credential entry) may sit on platform_admin;
+    # safety, run, topology, reservation and POC approver actions never do.
+    admin_service_restricted = {
+        "definition.approve",
+        "settings.manage",
+        "virtualization.manage",
+        "secret.write",
+    }
+    restricted = restricted_permissions() - admin_service_restricted
     for role, perms in PLATFORM_ROLE_PERMISSIONS.items():
         assert not perms & restricted, role
+        if role is not PlatformRole.PLATFORM_ADMIN:
+            assert not perms & restricted_permissions(), role
         assert role not in SAFETY_APPROVER_ROLES
     engine = PolicyEngine(load_default_bundle())
     for role in PlatformRole:
@@ -100,7 +109,7 @@ def test_viewer_can_view_but_not_edit() -> None:
 
 @pytest.mark.parametrize("role", list(PlatformRole))
 def test_custom_role_equals_platform_role_with_same_permissions(role: PlatformRole) -> None:
-    perms = PLATFORM_ROLE_PERMISSIONS[role] - {"definition.approve"}  # restricted: not custom
+    perms = PLATFORM_ROLE_PERMISSIONS[role] - restricted_permissions()  # restricted: not custom
     builtin_engine = PolicyEngine(load_default_bundle())
     resolver = StaticRoleResolver([custom("acme.clone", perms)])
     engine = PolicyEngine(load_default_bundle(), resolver)
