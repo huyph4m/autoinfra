@@ -2111,11 +2111,11 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T68 | Kernel revision for settings, virtualization and knowledge kinds | A4 | M6 | — (runs alone) | TR-13 TR-14 TR-15 | `worker_complex` | merged |
 | T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | merged |
 | T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | merged |
-| T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | in_progress |
+| T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | merged |
 | T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
 | T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | in_progress |
 | T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | merged |
-| T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | pending |
+| T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | in_progress |
 | T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | pending |
 | T77 | Dashboard read models: virtualization capacity and provisioned VMs | A4.5 | M7 | T59 T75 | TR-14 | `worker_complex` | pending |
 | T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | pending |
