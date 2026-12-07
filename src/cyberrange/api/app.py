@@ -84,6 +84,7 @@ def create_app(
     if services is None:
         services = build_services(settings, clock=clock, ids=ids, **service_overrides)
     settings = services.settings
+    services.platform_settings.log_startup_overrides_once(LOG)
     if identity_provider is None:
         identity_provider = SessionIdentityProvider(services.identity, services.role_source)
     if not identity_provider.production_ready:

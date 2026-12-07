@@ -56,6 +56,7 @@ class Route:
         if "{entry}" in path:
             path = path.replace("{entry}", _entry_id(w))
         path = path.replace("{asset}", _NO_ASSET).replace("{upload}", _NO_ASSET)
+        path = path.replace("{setting_key}", "job_workers")
         path = path.replace("{node}", "dut").replace("{number}", "1")
         return path
 
@@ -449,6 +450,12 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/rbac/assignments/{rbac_assignment}"),
     Route("DELETE", "/rbac/assignments/{rbac_assignment}"),
     Route("GET", "/rbac/users/{rbac_user}/effective-permissions"),
+    # platform settings (T70): settings.view reads, settings.manage (approver-grade) writes
+    Route("GET", "/settings", resource=False),
+    Route("GET", "/settings/status", resource=False),
+    Route("GET", "/settings/{setting_key}", resource=False),
+    Route("PUT", "/settings/{setting_key}", lambda w: {"value": 4}, resource=False),
+    Route("DELETE", "/settings/{setting_key}", resource=False),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})

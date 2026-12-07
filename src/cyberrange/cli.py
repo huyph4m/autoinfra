@@ -52,21 +52,40 @@ from cyberrange.api import Services, Settings, build_services
 from cyberrange.catalog import ComponentCatalog, TemplateCatalog
 from cyberrange.domain import (
     DEFAULT_EPOCH,
+    AuditEvent,
+    AuditOutcome,
     CyberRangeError,
     DomainValidationError,
     EvidenceValidity,
     FixedClock,
+    IdPrefix,
     Principal,
+    RandomIdFactory,
     RangeState,
     Role,
     RunState,
     SequentialIdFactory,
+    SettingApply,
+    SystemClock,
     TimeWindow,
     Topology,
+    looks_like_secret_value,
 )
 from cyberrange.evidence import verify_package_dir, verify_package_zip
 from cyberrange.evidence.package import ARTIFACT_DIR, PACKAGE_JSON
 from cyberrange.inventory import ReservationState
+from cyberrange.platform_settings import (
+    SETTINGS_CATALOG,
+    InMemorySettingsStore,
+    PlatformSettingsService,
+    SettingNotEditableError,
+    SettingNotFoundError,
+    SettingsStore,
+    SqliteSettingsStore,
+    StoredSettingInvalidError,
+    extract_entry_value,
+    resolve_effective_settings,
+)
 from cyberrange.runs import RunRequest
 from cyberrange.testcases import ResolutionStatus, ResolveRequest
 from cyberrange.topology import diff_topologies, validate_topology
@@ -771,12 +790,24 @@ def health_report(services: Services) -> dict[str, Any]:
             "; ".join(findings) if findings else "no orphaned or missing resource",
         )
     )
+    overridden_env = [o.to_data() for o in services.platform_settings.overridden_env_vars()]
+    checks.append(
+        _check(
+            "settings_overrides",
+            "warn" if overridden_env else "ok",
+            "stored platform settings override environment variable(s): "
+            + ", ".join(f"{o['variable']} ({o['key']})" for o in overridden_env)
+            if overridden_env
+            else "no environment variable is overridden by stored settings",
+        )
+    )
     failed = [c for c in checks if c["status"] == "fail"]
     return {
         "healthy": not failed,
         "checked_at": now.isoformat(),
         "checks": checks,
         "failed": [c["name"] for c in failed],
+        "overridden_env_vars": overridden_env,
         "not_checked": list(NOT_CHECKED),
     }
 
@@ -805,6 +836,246 @@ def _deployment_overrides(args: argparse.Namespace) -> dict[str, str]:
     if args.inventory:
         out["CYBERRANGE_INVENTORY_FILE"] = args.inventory
     return out
+
+
+# -------------------------------------------------------------------------------- settings
+
+
+@contextmanager
+def _open_settings_store(base: Settings) -> Iterator[tuple[SettingsStore, Path | None]]:
+    if base.storage == "sqlite":
+        assert base.data_dir is not None
+        root = Path(base.data_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        store: SettingsStore = SqliteSettingsStore(root / "settings.db")
+        try:
+            yield store, root
+        finally:
+            store.close()
+    else:
+        root_opt = Path(base.data_dir) if base.data_dir is not None else None
+        mem = InMemorySettingsStore()
+        try:
+            yield mem, root_opt
+        finally:
+            mem.close()
+
+
+def _offline_settings_service(
+    base: Settings,
+    store: SettingsStore,
+    data_dir: Path | None,
+    environ: Mapping[str, str],
+) -> tuple[PlatformSettingsService, list[Callable[[], None]]]:
+    """Build ``PlatformSettingsService`` directly from disk/env without a running API server."""
+    from cyberrange.audit import InMemoryAuditStore, SqliteAuditStore
+    from cyberrange.connections.store import InMemoryConnectionStore, SqliteConnectionStore
+    from cyberrange.identity import InMemoryUserStore, SqliteUserStore, UserStatus
+
+    closers: list[Callable[[], None]] = []
+    sqlite = base.storage == "sqlite" and data_dir is not None
+    try:
+        resolution = resolve_effective_settings(
+            base, store=store, data_dir=data_dir, environ=environ
+        )
+        if sqlite and data_dir is not None and (data_dir / "users.db").is_file():
+            users = SqliteUserStore(data_dir / "users.db")
+            closers.append(users.close)
+        else:
+            users = InMemoryUserStore()  # type: ignore[assignment]
+        if sqlite and data_dir is not None and (data_dir / "connections.db").is_file():
+            conns = SqliteConnectionStore(data_dir / "connections.db")
+            closers.append(conns.close)
+        else:
+            conns = InMemoryConnectionStore()  # type: ignore[assignment]
+        if sqlite and data_dir is not None:
+            audit = SqliteAuditStore(data_dir / "audit.db")
+            closers.append(audit.close)
+        else:
+            audit = InMemoryAuditStore()  # type: ignore[assignment]
+        service = PlatformSettingsService(
+            resolution=resolution,
+            store=store,
+            data_dir=data_dir,
+            clock=SystemClock(),
+            ids=RandomIdFactory(),
+            audit=audit,
+            environ=environ,
+            has_platform_admin=lambda: any(
+                u.platform_admin and u.status is UserStatus.ACTIVE for u in users.list_users()
+            ),
+            connections_provider=conns.list_all,
+        )
+        return service, closers
+    except BaseException:
+        for closer in reversed(closers):
+            closer()
+        raise
+
+
+def _cli_setting_dict(state: Any) -> dict[str, Any]:
+    e = state.entry
+    return {
+        "key": e.key,
+        "settings_field": e.settings_field,
+        "section": e.section,
+        "page": e.page,
+        "label": e.label,
+        "description": e.description,
+        "value_type": e.value_type.value,
+        "bounds": e.bounds.to_data(),
+        "default": e.default,
+        "source_variables": list(e.source_variables),
+        "apply": e.apply.value,
+        "editable": e.editable,
+        "sensitive": e.sensitive,
+        "source": state.source.value,
+        "effective_value": state.effective_value,
+        "stored_value": state.stored_value,
+        "has_stored_value": state.has_stored_value,
+        "revision": state.revision,
+        "change_id": state.change_id,
+        "updated_at": state.updated_at.isoformat() if state.updated_at else None,
+        "updated_by": state.updated_by,
+        "secret_resolved": state.secret_resolved,
+    }
+
+
+def cmd_settings_list(args: argparse.Namespace, ctx: Context) -> int:
+    env = {**ctx.environ, **_deployment_overrides(args)}
+    base = Settings.from_env(env)
+    with _open_settings_store(base) as (store, data_dir):
+        service, closers = _offline_settings_service(base, store, data_dir, env)
+        try:
+            states = service.list_settings_as_system()
+            filtered = [
+                _cli_setting_dict(s)
+                for s in states
+                if (args.page is None or s.entry.page == args.page)
+                and (args.apply is None or s.entry.apply.value == args.apply)
+                and (args.source is None or s.source.value == args.source)
+            ]
+            overridden = [o.to_data() for o in service.overridden_env_vars()]
+        finally:
+            for closer in reversed(closers):
+                closer()
+    ctx.emit(
+        {
+            "count": len(filtered),
+            "settings": filtered,
+            "overridden_env_vars": overridden,
+        }
+    )
+    ctx.note(f"{len(filtered)} setting(s)")
+    return EXIT_OK
+
+
+def cmd_settings_get(args: argparse.Namespace, ctx: Context) -> int:
+    env = {**ctx.environ, **_deployment_overrides(args)}
+    base = Settings.from_env(env)
+    with _open_settings_store(base) as (store, data_dir):
+        service, closers = _offline_settings_service(base, store, data_dir, env)
+        try:
+            state = service.get_setting_as_system(args.key)
+            payload = _cli_setting_dict(state)
+        finally:
+            for closer in reversed(closers):
+                closer()
+    ctx.emit(payload)
+    ctx.note(f"{args.key}: source={payload['source']} apply={payload['apply']}")
+    return EXIT_OK
+
+
+def cmd_settings_unset(args: argparse.Namespace, ctx: Context) -> int:
+    """Remove a stored setting directly from ``settings.db`` without starting services, so an
+    operator can recover even when a stored value no longer validates at start-up (T70 c7)."""
+    from cyberrange.audit import SqliteAuditStore
+
+    env = {**ctx.environ, **_deployment_overrides(args)}
+    base = Settings.from_env(env)
+    key: str = args.key
+    with _open_settings_store(base) as (store, data_dir):
+        entry = SETTINGS_CATALOG.get(key)
+        stored_exists = store.has_key(key)
+        if entry is None and not stored_exists:
+            raise SettingNotFoundError(f"setting {key!r} not found", details={"key": key})
+        if (
+            entry is not None
+            and not stored_exists
+            and (entry.apply is SettingApply.DEPLOYMENT or not entry.editable)
+        ):
+            raise SettingNotEditableError(
+                f"setting {key!r} is not editable",
+                details={"key": key, "apply": entry.apply.value},
+            )
+        old_val: Any = None
+        if stored_exists:
+            try:
+                prev = store.get(key)
+                old_val = prev.value if prev is not None else None
+            except StoredSettingInvalidError:
+                old_val = None  # corrupt or unparseable stored value: never echo it
+
+        had_stored, new_rev = store.unset(key)
+        fallback_val = (
+            extract_entry_value(base, entry)
+            if entry is not None and entry.settings_field is not None
+            else None
+        )
+
+        if base.storage == "sqlite" and data_dir is not None:
+            audit_old = (
+                f"wg-public:{old_val}"
+                if key == "access_gateway_public_key"
+                and isinstance(old_val, str)
+                and looks_like_secret_value(old_val)
+                else old_val
+            )
+            audit_new = (
+                f"wg-public:{fallback_val}"
+                if key == "access_gateway_public_key"
+                and isinstance(fallback_val, str)
+                and looks_like_secret_value(fallback_val)
+                else fallback_val
+            )
+            audit = SqliteAuditStore(data_dir / "audit.db")
+            try:
+                ids = RandomIdFactory()
+                audit.emit(
+                    AuditEvent.new(
+                        clock=SystemClock(),
+                        ids=ids,
+                        actor="cli-operator",
+                        action="settings.reset",
+                        subject_type="setting",
+                        subject_id=key,
+                        tenant=None,
+                        correlation_id=ids.new_id(IdPrefix.CORRELATION),
+                        outcome=AuditOutcome.SUCCESS,
+                        details={
+                            "key": key,
+                            "old_value": audit_old,
+                            "new_value": audit_new,
+                            "had_stored_value": had_stored,
+                            "revision": new_rev,
+                            "via": "cli",
+                        },
+                    )
+                )
+            finally:
+                audit.close()
+
+    ctx.emit(
+        {
+            "key": key,
+            "unset": True,
+            "had_stored_value": had_stored,
+            "revision": new_rev,
+            "effective_value": fallback_val,
+        }
+    )
+    ctx.note(f"unset {key} (had_stored_value={str(had_stored).lower()})")
+    return EXIT_OK
 
 
 # ----------------------------------------------------------------------------------- serve
@@ -901,6 +1172,36 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("reconcile", "orphan reconciliation report (read-only; never deletes)")
     _add_deployment_flags(p)
     p.set_defaults(handler=cmd_reconcile)
+
+    settings_cmd = add("settings", "inspect or recover persisted platform settings (offline)")
+    stsub = settings_cmd.add_subparsers(dest="settings_command", required=True, metavar="ACTION")
+    p = stsub.add_parser("list", help="list platform settings with effective values and sources")
+    p.add_argument("--page", help="filter by exact Settings page title")
+    p.add_argument(
+        "--apply",
+        choices=("live", "restart", "deployment"),
+        help="filter by apply class",
+    )
+    p.add_argument(
+        "--source",
+        choices=("default", "environment", "settings"),
+        help="filter by effective source",
+    )
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_settings_list)
+
+    p = stsub.add_parser("get", help="show one platform setting by key")
+    p.add_argument("key")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_settings_get)
+
+    p = stsub.add_parser(
+        "unset",
+        help="remove a stored setting override (recovers bad stored values)",
+    )
+    p.add_argument("key")
+    _add_deployment_flags(p)
+    p.set_defaults(handler=cmd_settings_unset)
 
     p = add("serve", "run the API with uvicorn")
     p.add_argument("--host", default="127.0.0.1")

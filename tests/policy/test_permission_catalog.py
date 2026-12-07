@@ -22,6 +22,11 @@ from cyberrange.policy.catalog import (
     DEFINITION_APPROVE,
     DEFINITION_MANAGE,
     RANGE_ROLE_PERMISSIONS,
+    SECRET_WRITE,
+    SETTINGS_MANAGE,
+    SETTINGS_VIEW,
+    VIRTUALIZATION_MANAGE,
+    VIRTUALIZATION_VIEW,
     range_role_permissions,
 )
 
@@ -48,6 +53,11 @@ def test_every_action_maps_to_exactly_one_permission() -> None:
         "knowledge.publish",
         "knowledge.manage",
         DASHBOARD_VIEW,
+        SETTINGS_VIEW,
+        SETTINGS_MANAGE,
+        VIRTUALIZATION_VIEW,
+        VIRTUALIZATION_MANAGE,
+        SECRET_WRITE,
     }
     assert set(mapped) | service_enforced == set(PERMISSION_CATALOG)
     for action in Action:
@@ -147,6 +157,7 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "vpn.session.view",
             "knowledge.view",
             DASHBOARD_VIEW,
+            VIRTUALIZATION_VIEW,
         },
         Role.EVALUATOR: {DASHBOARD_VIEW},
         Role.AUDITOR: {DASHBOARD_VIEW},
@@ -164,6 +175,8 @@ def test_definition_permissions_are_granted_to_the_documented_roles_only() -> No
             "knowledge.publish",
             "knowledge.manage",
             DASHBOARD_VIEW,
+            VIRTUALIZATION_VIEW,
+            SECRET_WRITE,
         },
     } == RANGE_ROLE_PERMISSIONS
     assert range_role_permissions(["template_owner"]) == {
@@ -244,3 +257,55 @@ def test_a_custom_role_can_hold_every_knowledge_permission() -> None:
 
     role = RoleDefinition(id="acme.librarian", permissions=KNOWLEDGE)
     assert set(role.permissions) == set(KNOWLEDGE)
+
+
+# ----------------------------------------- T70 / A4.8: settings, virtualization, secret
+
+
+def test_revision3_permissions_and_default_holders_match_amendment_a4_8() -> None:
+    from pydantic import ValidationError
+
+    from cyberrange.policy import RoleDefinition
+
+    expected = {
+        SETTINGS_VIEW: ("settings", False),
+        SETTINGS_MANAGE: ("settings", True),
+        VIRTUALIZATION_VIEW: ("virtualization", False),
+        VIRTUALIZATION_MANAGE: ("virtualization", True),
+        SECRET_WRITE: ("secret", True),
+    }
+    for perm, (area, is_restricted) in expected.items():
+        spec = PERMISSION_CATALOG[perm]
+        assert spec.area == area
+        assert spec.action is None
+        assert spec.restricted is is_restricted
+        assert spec.description.strip()
+        assert actions_for(perm) == ()
+
+    assert {SETTINGS_MANAGE, VIRTUALIZATION_MANAGE, SECRET_WRITE} <= restricted_permissions()
+
+    # Default platform-role holders
+    for perm in expected:
+        holders = {r for r, perms in PLATFORM_ROLE_PERMISSIONS.items() if perm in perms}
+        assert holders == {PlatformRole.PLATFORM_ADMIN}, perm
+
+    # Default range-role holders
+    range_holders = {
+        p: {r for r, perms in RANGE_ROLE_PERMISSIONS.items() if p in perms} for p in expected
+    }
+    assert range_holders[SETTINGS_VIEW] == set()
+    assert range_holders[SETTINGS_MANAGE] == set()
+    assert range_holders[VIRTUALIZATION_VIEW] == {Role.RANGE_OPERATOR, Role.TENANT_ADMIN}
+    assert range_holders[VIRTUALIZATION_MANAGE] == set()
+    assert range_holders[SECRET_WRITE] == {Role.TENANT_ADMIN}
+
+    # Custom roles: settings.view and virtualization.view yes; approver-grade three no
+    custom = RoleDefinition(
+        id="acme.ops_observer",
+        permissions=(SETTINGS_VIEW, VIRTUALIZATION_VIEW),
+    )
+    assert set(custom.permissions) == {SETTINGS_VIEW, VIRTUALIZATION_VIEW}
+    for restricted_perm in (SETTINGS_MANAGE, VIRTUALIZATION_MANAGE, SECRET_WRITE):
+        with pytest.raises(ValidationError) as err:
+            RoleDefinition(id="acme.bad", permissions=(restricted_perm,))
+        assert "restricted_permission" in str(err.value)
