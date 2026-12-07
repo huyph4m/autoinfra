@@ -1,7 +1,7 @@
 import {
   type ApiClient,
-  type ListParams,
   type ListResponse,
+  type QueryParams,
   apiClient,
   createIdempotencyKey,
 } from '../../../shell'
@@ -11,14 +11,22 @@ import type {
   AssetView,
   AssetsResponse,
   ConnectionOption,
+  CreateDraftPayload,
+  DifficultyLevel,
   DirectoryUserOption,
-  EntrySummary,
+  EntryCountsView,
+  EntryListResponse,
+  EntryStatus,
   EntryView,
+  KnowledgeKind,
   LaunchEntryPayload,
   LaunchEntryResponse,
   NewVersionPayload,
+  PublishDraftPayload,
   PublishEntryPayload,
+  SaveDraftPayload,
   SaveScriptPayload,
+  ScenarioDetailView,
   ScenarioRevisionOption,
   ScriptHistoryResponse,
   ScriptView,
@@ -35,12 +43,17 @@ import {
   validateUploadPrecheck,
 } from '../model/uploadValidation'
 
-export interface KnowledgeEntriesFilter extends ListParams {
+export interface KnowledgeCountsFilter {
   q?: string
   category?: string
   product?: string
   tag?: string
-  status?: 'published' | 'unpublished'
+  difficulty?: DifficultyLevel | string
+  status?: EntryStatus
+}
+
+export interface KnowledgeEntriesFilter extends KnowledgeCountsFilter {
+  kind?: KnowledgeKind | string
   sort?: string
   limit?: number
   offset?: number
@@ -68,18 +81,32 @@ export class ClientUploadLimitError extends Error {
 
 export function createKnowledgeApi(client: ApiClient = apiClient) {
   return {
-    listEntries(params: KnowledgeEntriesFilter = {}): Promise<ListResponse<EntrySummary>> {
-      const cleanParams: ListParams = {
+    listEntries(params: KnowledgeEntriesFilter = {}): Promise<EntryListResponse> {
+      const cleanParams: QueryParams = {
         limit: params.limit ?? 100,
         offset: params.offset ?? 0,
         sort: params.sort || undefined,
+        kind: params.kind || undefined,
         q: params.q?.trim() || undefined,
         category: params.category?.trim() || undefined,
         product: params.product?.trim() || undefined,
         tag: params.tag?.trim() || undefined,
+        difficulty: params.difficulty || undefined,
         status: params.status || undefined,
       }
-      return client.list<EntrySummary>('/knowledge/entries', cleanParams)
+      return client.get<EntryListResponse>('/knowledge/entries', cleanParams)
+    },
+
+    getEntryCounts(params: KnowledgeCountsFilter = {}): Promise<EntryCountsView> {
+      const cleanParams: QueryParams = {
+        q: params.q?.trim() || undefined,
+        category: params.category?.trim() || undefined,
+        product: params.product?.trim() || undefined,
+        tag: params.tag?.trim() || undefined,
+        difficulty: params.difficulty || undefined,
+        status: params.status || undefined,
+      }
+      return client.get<EntryCountsView>('/knowledge/entries/counts', cleanParams)
     },
 
     getEntry(entryId: string): Promise<EntryView> {
@@ -90,6 +117,55 @@ export function createKnowledgeApi(client: ApiClient = apiClient) {
       return client.post<EntryView>('/knowledge/entries', payload, {
         idempotencyKey: idempotencyKey ?? createIdempotencyKey('kc-pub'),
       })
+    },
+
+    createDraft(payload: CreateDraftPayload, idempotencyKey?: string): Promise<EntryView> {
+      return client.post<EntryView>(
+        '/knowledge/entries',
+        {
+          ...payload,
+          sharing: payload.sharing ?? { audience: 'private', right: 'view', users: [] },
+        },
+        {
+          idempotencyKey: idempotencyKey ?? createIdempotencyKey('kc-draft'),
+        },
+      )
+    },
+
+    saveDraft(entryId: string, payload: SaveDraftPayload): Promise<EntryView> {
+      return client.put<EntryView>(
+        `/knowledge/entries/${encodeURIComponent(entryId)}/draft`,
+        payload,
+      )
+    },
+
+    publishDraft(
+      entryId: string,
+      payload: PublishDraftPayload = {},
+      idempotencyKey?: string,
+    ): Promise<EntryView> {
+      return client.post<EntryView>(
+        `/knowledge/entries/${encodeURIComponent(entryId)}/publish`,
+        payload,
+        {
+          idempotencyKey: idempotencyKey ?? createIdempotencyKey('kc-pubdraft'),
+        },
+      )
+    },
+
+    deleteDraft(entryId: string, expectedRevision?: number): Promise<void> {
+      return client.delete<void>(
+        `/knowledge/entries/${encodeURIComponent(entryId)}`,
+        undefined,
+        expectedRevision !== undefined ? { query: { expected_revision: expectedRevision } } : undefined,
+      )
+    },
+
+    setRelatedEntries(entryId: string, relatedEntryIds: string[]): Promise<EntryView> {
+      return client.put<EntryView>(
+        `/knowledge/entries/${encodeURIComponent(entryId)}/related`,
+        { related_entry_ids: relatedEntryIds },
+      )
     },
 
     listVersions(entryId: string): Promise<VersionListResponse> {
@@ -357,6 +433,10 @@ export function createKnowledgeApi(client: ApiClient = apiClient) {
         limit: 100,
         sort: 'title',
       })
+    },
+
+    getScenarioDetail(scenarioId: string): Promise<ScenarioDetailView> {
+      return client.get<ScenarioDetailView>(`/scenarios/${encodeURIComponent(scenarioId)}`)
     },
 
     listScenarioRevisions(scenarioId: string): Promise<ListResponse<ScenarioRevisionOption>> {

@@ -1,11 +1,20 @@
 import type { AssetKind, EntryAudience, EntryRight, SharingPayload } from './types'
 
-/** Default operator limits matching `src/cyberrange/knowledge/service.py::Limits` (Decision D12). */
+/** Default operator limits matching `src/cyberrange/knowledge/service.py::Limits` (Decisions D12, D24). */
 export const DEFAULT_MAX_VIDEO_BYTES = 500 * 1024 * 1024
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+export const DEFAULT_MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+export const DEFAULT_MAX_PRESENTATION_BYTES = 100 * 1024 * 1024
 export const DEFAULT_CHUNK_BYTES = 512 * 1024
 
+export const DOCX_MEDIA_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+export const PPTX_MEDIA_TYPE =
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+
 export const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/ogg'])
+export const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif'])
+export const ALLOWED_DOCUMENT_TYPES = new Set(['application/pdf', DOCX_MEDIA_TYPE, PPTX_MEDIA_TYPE])
 export const ALLOWED_ATTACHMENT_TYPES = new Set([
   'application/pdf',
   'image/png',
@@ -14,6 +23,8 @@ export const ALLOWED_ATTACHMENT_TYPES = new Set([
   'text/plain',
   'text/markdown',
   'text/csv',
+  DOCX_MEDIA_TYPE,
+  PPTX_MEDIA_TYPE,
 ])
 
 export const TAG_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,39}$/
@@ -22,6 +33,8 @@ export const USER_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
 export interface KnowledgeUploadLimits {
   maxVideoBytes: number
   maxAttachmentBytes: number
+  maxDocumentBytes: number
+  maxPresentationBytes: number
   chunkBytes: number
 }
 
@@ -42,6 +55,12 @@ export function resolveKnowledgeLimits(
     maxVideoBytes: overrides?.maxVideoBytes ?? runtime?.maxVideoBytes ?? DEFAULT_MAX_VIDEO_BYTES,
     maxAttachmentBytes:
       overrides?.maxAttachmentBytes ?? runtime?.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES,
+    maxDocumentBytes:
+      overrides?.maxDocumentBytes ?? runtime?.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
+    maxPresentationBytes:
+      overrides?.maxPresentationBytes ??
+      runtime?.maxPresentationBytes ??
+      DEFAULT_MAX_PRESENTATION_BYTES,
     chunkBytes: overrides?.chunkBytes ?? runtime?.chunkBytes ?? DEFAULT_CHUNK_BYTES,
   }
 }
@@ -76,6 +95,15 @@ const EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
   md: 'text/markdown',
   markdown: 'text/markdown',
   csv: 'text/csv',
+  docx: DOCX_MEDIA_TYPE,
+  pptx: PPTX_MEDIA_TYPE,
+}
+
+function allowedSetForKind(kind: AssetKind): ReadonlySet<string> {
+  if (kind === 'video') return ALLOWED_VIDEO_TYPES
+  if (kind === 'image') return ALLOWED_IMAGE_TYPES
+  if (kind === 'document') return ALLOWED_DOCUMENT_TYPES
+  return ALLOWED_ATTACHMENT_TYPES
 }
 
 export function inferDeclaredMediaType(
@@ -84,7 +112,7 @@ export function inferDeclaredMediaType(
   kind: AssetKind,
 ): string {
   const normalizedMime = browserMime.split(';')[0]?.trim().toLowerCase() ?? ''
-  const allowedSet = kind === 'video' ? ALLOWED_VIDEO_TYPES : ALLOWED_ATTACHMENT_TYPES
+  const allowedSet = allowedSetForKind(kind)
   if (normalizedMime && allowedSet.has(normalizedMime)) {
     return normalizedMime
   }
@@ -116,8 +144,22 @@ export type UploadPrecheckResult =
       maxBytes: number
     }
 
+function maxBytesForFile(
+  fileName: string,
+  declaredType: string,
+  kind: AssetKind,
+  resolved: KnowledgeUploadLimits,
+): number {
+  if (kind === 'video') return resolved.maxVideoBytes
+  const isPptx =
+    declaredType === PPTX_MEDIA_TYPE || fileName.toLowerCase().endsWith('.pptx')
+  if (isPptx) return resolved.maxPresentationBytes
+  if (kind === 'document') return resolved.maxDocumentBytes
+  return resolved.maxAttachmentBytes
+}
+
 /**
- * Client-side upload pre-check (T62 Criterion 4, Invariant 14):
+ * Client-side upload pre-check (T62 Criterion 4, T84/T85, Invariant 14):
  * checks size against the configured limit and media type against the closed allow-list
  * BEFORE a single byte or HTTP request is sent over the network.
  */
@@ -127,8 +169,9 @@ export function validateUploadPrecheck(
   limits?: Partial<KnowledgeUploadLimits>,
 ): UploadPrecheckResult {
   const resolved = resolveKnowledgeLimits(limits)
-  const maxBytes = kind === 'video' ? resolved.maxVideoBytes : resolved.maxAttachmentBytes
-  const label = kind === 'video' ? 'video' : 'attachment'
+  const declaredType = inferDeclaredMediaType(file?.name ?? '', file?.type ?? '', kind)
+  const maxBytes = maxBytesForFile(file?.name ?? '', declaredType, kind, resolved)
+  const label = kind
 
   if (!file || file.size < 1) {
     return {
@@ -148,13 +191,16 @@ export function validateUploadPrecheck(
     }
   }
 
-  const declaredType = inferDeclaredMediaType(file.name, file.type, kind)
-  const allowed = kind === 'video' ? ALLOWED_VIDEO_TYPES : ALLOWED_ATTACHMENT_TYPES
+  const allowed = allowedSetForKind(kind)
   if (!allowed.has(declaredType)) {
     const allowedText =
       kind === 'video'
         ? 'MP4, WebM, or Ogg video'
-        : 'PDF, PNG, JPEG, GIF, or plain text (.txt, .md, .csv)'
+        : kind === 'image'
+          ? 'PNG, JPEG, or GIF image'
+          : kind === 'document'
+            ? 'PDF, DOCX, or PPTX document'
+            : 'PDF, DOCX, PPTX, PNG, JPEG, GIF, or plain text (.txt, .md, .csv)'
     return {
       ok: false,
       code: 'type_not_allowed',
@@ -175,11 +221,16 @@ export function normalizeTagInput(raw: string): { valid: string[]; invalid: stri
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)
+  return validateTagList(tokens)
+}
+
+export function validateTagList(tokens: readonly string[]): { valid: string[]; invalid: string[] } {
   const seen = new Set<string>()
   const valid: string[] = []
   const invalid: string[] = []
-  for (const token of tokens) {
-    if (seen.has(token)) continue
+  for (const raw of tokens) {
+    const token = raw.trim().toLowerCase()
+    if (!token || seen.has(token)) continue
     seen.add(token)
     if (TAG_PATTERN.test(token)) valid.push(token)
     else invalid.push(token)
@@ -189,20 +240,32 @@ export function normalizeTagInput(raw: string): { valid: string[]; invalid: stri
 
 /**
  * Normalize sharing payload to match `EntrySharing` model invariants (`src/cyberrange/knowledge/models.py`).
+ * Enforces kind-specific rights (Amendment A4.6: `use` is valid only for `scenario`).
  */
 export function normalizeSharingPayload(
   audience: EntryAudience,
   right: EntryRight,
   usersList: readonly string[],
-): { ok: true; payload: SharingPayload } | { ok: false; error: string } {
+  supportedRights: readonly EntryRight[] = ['view', 'use', 'edit'],
+): { ok: true; payload: SharingPayload } | { ok: false; code: string; field: 'audience' | 'right' | 'users'; error: string } {
   if (audience === 'private') {
     return {
       ok: true,
       payload: { audience: 'private', right: 'view', users: [] },
     }
   }
+  if (!supportedRights.includes(right) && !(audience === 'platform' && right === 'edit')) {
+    return {
+      ok: false,
+      code: 'use_not_supported_for_kind',
+      field: 'right',
+      error: `The "${right}" right is not offered for this entry kind.`,
+    }
+  }
   if (audience === 'platform') {
-    const safeRight: EntryRight = right === 'edit' ? 'use' : right
+    const fallbackRight: EntryRight = supportedRights.includes('use') ? 'use' : 'view'
+    const safeRight: EntryRight =
+      right === 'edit' || !supportedRights.includes(right) ? fallbackRight : right
     return {
       ok: true,
       payload: { audience: 'platform', right: safeRight, users: [] },
@@ -215,6 +278,8 @@ export function normalizeSharingPayload(
     if (cleaned.length === 0) {
       return {
         ok: false,
+        code: 'users_required',
+        field: 'users',
         error: 'Specify at least one user ID when sharing with named users.',
       }
     }
@@ -222,6 +287,8 @@ export function normalizeSharingPayload(
     if (bad) {
       return {
         ok: false,
+        code: 'users_invalid',
+        field: 'users',
         error: `Invalid user identifier "${bad}". Use valid user IDs (e.g. usr_000002).`,
       }
     }

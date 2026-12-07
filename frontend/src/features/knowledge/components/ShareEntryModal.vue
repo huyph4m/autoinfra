@@ -1,7 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
-import { ApiError, ErrorBanner, ModalDialog, useAuth, useToasts } from '../../../shell'
+import { computed, ref, watch } from 'vue'
+import {
+  ErrorBanner,
+  FormField,
+  ModalDialog,
+  TagInput,
+  useAuth,
+  useToasts,
+} from '../../../shell'
 import { knowledgeApi } from '../api/knowledgeApi'
+import { getKnowledgeKindModule } from '../kinds/registry'
+import { type FieldErrorMap, extractFieldErrorsFromApiError } from '../model/fieldErrors'
 import type { DirectoryUserOption, EntryAudience, EntryRight, EntryView } from '../model/types'
 import { normalizeSharingPayload } from '../model/uploadValidation'
 
@@ -17,28 +26,28 @@ const emit = defineEmits<{
 
 const auth = useAuth()
 const toasts = useToasts()
-const baseId = useId()
 
 const audience = ref<EntryAudience>('private')
 const right = ref<EntryRight>('view')
-const usersInput = ref('')
+const sharedUsers = ref<string[]>([])
 const directoryUsers = ref<DirectoryUserOption[]>([])
 const saving = ref(false)
-const apiError = ref<ApiError | { code?: string; message?: string } | null>(null)
-const validationError = ref('')
+const fieldErrors = ref<FieldErrorMap>({})
 
+const kindMod = computed(() => getKnowledgeKindModule(props.entry.kind))
 const canManagePlatform = computed(() => auth.hasPermission('knowledge.manage'))
 const canReadUsers = computed(() => auth.hasPermission('user.manage'))
+const supportsUseRight = computed(() => kindMod.value.supportedRights.includes('use'))
+const directorySuggestions = computed(() => directoryUsers.value.map((u) => u.id))
 
 watch(
   () => props.open,
   async (isOpen) => {
     if (!isOpen) return
-    apiError.value = null
-    validationError.value = ''
+    fieldErrors.value = {}
     audience.value = props.entry.sharing.audience
     right.value = props.entry.sharing.right
-    usersInput.value = props.entry.sharing.users.join(', ')
+    sharedUsers.value = [...props.entry.sharing.users]
 
     if (canReadUsers.value) {
       try {
@@ -56,32 +65,30 @@ watch(audience, (nextAud) => {
   if (nextAud === 'private') {
     right.value = 'view'
   } else if (nextAud === 'platform' && right.value === 'edit') {
-    right.value = 'use'
+    right.value = supportsUseRight.value ? 'use' : 'view'
   }
 })
 
 function toggleDirectoryUser(userId: string) {
-  const tokens = usersInput.value
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean)
-  const set = new Set(tokens)
+  const set = new Set(sharedUsers.value)
   if (set.has(userId)) set.delete(userId)
   else set.add(userId)
-  usersInput.value = Array.from(set).join(', ')
+  sharedUsers.value = Array.from(set)
 }
 
 async function onSubmit() {
-  apiError.value = null
-  validationError.value = ''
+  fieldErrors.value = {}
 
-  const tokens = usersInput.value
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean)
-  const normalized = normalizeSharingPayload(audience.value, right.value, tokens)
+  const normalized = normalizeSharingPayload(
+    audience.value,
+    right.value,
+    sharedUsers.value,
+    kindMod.value.supportedRights,
+  )
   if (!normalized.ok) {
-    validationError.value = normalized.error
+    fieldErrors.value = {
+      [normalized.field]: { code: normalized.code, message: normalized.error },
+    }
     return
   }
 
@@ -91,10 +98,7 @@ async function onSubmit() {
     toasts.success(`Sharing updated to "${updated.sharing.audience}" (${updated.sharing.right}).`)
     emit('updated', updated)
   } catch (err) {
-    apiError.value =
-      err instanceof ApiError
-        ? err
-        : { code: 'sharing_failed', message: err instanceof Error ? err.message : String(err) }
+    fieldErrors.value = extractFieldErrorsFromApiError(err)
   } finally {
     saving.value = false
   }
@@ -109,17 +113,12 @@ async function onSubmit() {
     @close="emit('close')"
   >
     <form id="kc-share-form" @submit.prevent="onSubmit">
-      <div v-if="apiError" style="margin-bottom: 14px">
-        <ErrorBanner :error="apiError" dismissible @dismiss="apiError = null" />
-      </div>
-      <div
-        v-if="validationError"
-        class="cr-banner cr-banner-danger"
-        role="alert"
-        style="margin-bottom: 14px"
-        data-testid="share-validation-error"
-      >
-        <span>{{ validationError }}</span>
+      <div v-if="fieldErrors.general" style="margin-bottom: 14px">
+        <ErrorBanner
+          :error="{ code: fieldErrors.general.code, message: fieldErrors.general.message }"
+          dismissible
+          @dismiss="delete fieldErrors.general"
+        />
       </div>
 
       <div class="cr-banner cr-banner-info" style="margin-bottom: 14px" data-testid="share-current-summary">
@@ -132,60 +131,85 @@ async function onSubmit() {
         </div>
       </div>
 
-      <div class="cr-field">
-        <label class="cr-field-label" :for="`${baseId}-audience`">Audience</label>
+      <FormField
+        v-slot="{ id, describedby, invalid }"
+        label="Audience"
+        help="Changes take effect immediately on every list, search, detail, and asset download request."
+        :error="fieldErrors.audience?.message"
+        :code="fieldErrors.audience?.code"
+      >
         <select
-          :id="`${baseId}-audience`"
+          :id="id"
           v-model="audience"
           class="cr-select"
+          :class="{ invalid }"
+          :aria-describedby="describedby"
           data-testid="share-audience-select"
         >
           <option value="private">Private (owner &amp; tenant curators only)</option>
           <option value="users">Named users (selected user IDs in this tenant)</option>
           <option value="tenant">Tenant ({{ props.entry.tenant }})</option>
-          <option value="platform" :disabled="!canManagePlatform && props.entry.sharing.audience !== 'platform'">
+          <option
+            value="platform"
+            :disabled="!canManagePlatform && props.entry.sharing.audience !== 'platform'"
+          >
             Platform (all tenants{{ canManagePlatform ? '' : ' — requires knowledge.manage' }})
           </option>
         </select>
-        <p class="cr-field-desc">
-          Changes take effect immediately on every list, search, detail, and asset download request.
-        </p>
-      </div>
+      </FormField>
 
-      <div class="cr-field">
-        <label class="cr-field-label" :for="`${baseId}-right`">Granted Right</label>
+      <FormField
+        v-slot="{ id, describedby, invalid }"
+        label="Granted Right"
+        help="Platform audience never grants edit."
+        :error="fieldErrors.right?.message"
+        :code="fieldErrors.right?.code"
+      >
         <select
-          :id="`${baseId}-right`"
+          :id="id"
           v-model="right"
           class="cr-select"
+          :class="{ invalid }"
+          :aria-describedby="describedby"
           :disabled="audience === 'private'"
           data-testid="share-right-select"
         >
-          <option value="view">View — read overview, script, video &amp; download assets</option>
-          <option value="use">Use — view + copy scenario &amp; launch instances</option>
+          <option value="view">View — read content &amp; download assets</option>
+          <option v-if="supportsUseRight" value="use">
+            Use — view + copy scenario &amp; launch instances
+          </option>
           <option v-if="audience !== 'platform'" value="edit">
-            Edit — use + publish new versions, edit script &amp; manage assets
+            Edit — publish new versions &amp; manage content
           </option>
         </select>
-      </div>
+      </FormField>
 
-      <div v-if="audience === 'users'" class="cr-field" style="margin-bottom: 0">
-        <label class="cr-field-label" :for="`${baseId}-users`">
-          Named User IDs (comma-separated)
-          <span class="cr-required-star" aria-hidden="true">*</span>
-        </label>
-        <input
-          :id="`${baseId}-users`"
-          v-model="usersInput"
-          type="text"
-          class="cr-input"
-          placeholder="usr_000002, usr_000003"
-          data-testid="share-users-input"
-        />
+      <div v-if="audience === 'users'">
+        <FormField
+          v-slot="{ id }"
+          label="Named User IDs"
+          required
+          help="Type a user ID (e.g. usr_000002) and press Enter or comma."
+          :error="fieldErrors.users?.message"
+          :code="fieldErrors.users?.code"
+        >
+          <div style="width: 100%" data-testid="share-users-field">
+            <TagInput
+              :input-id="id"
+              :model-value="sharedUsers"
+              :suggestions="directorySuggestions"
+              label="Named User IDs"
+              :max="100"
+              placeholder="usr_000002"
+              @update:model-value="(next) => (sharedUsers = next)"
+            />
+          </div>
+        </FormField>
+
         <div
           v-if="directoryUsers.length > 0"
           class="kc-chip-row"
-          style="margin-top: 8px"
+          style="margin-top: 4px"
           data-testid="share-directory-suggestions"
         >
           <button
