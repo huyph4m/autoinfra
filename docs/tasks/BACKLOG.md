@@ -1423,7 +1423,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T63 | Administration screens | H-T37 | M4 | T43 T46 T48 T49 T50 T56 | TR-5 TR-7 TR-8 TR-9 TR-10 | merged |
 | T64 | Dashboard screen | H-T38 | M4 | T49 T59 | TR-11 | merged |
 | T65 | Single sign-on provider (waits for D9 issuer + dependency) | H-T39 | M5 | T45 | TR-7 | pending (gated) |
-| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | pending |
+| T66 | Target acceptance: CLI, end-to-end per target, runbooks, acceptance matrix | H-T18 adj. | M5 | T51 T55 T57 T59 T60 T61 T62 T63 T64 T67 | all | in_progress |
 | T67 | Evaluation & POC operations screens | A3 | M4 | T49 | eval / POC (§6–§7, §9, §10.3–§10.5) | merged |
 
 T37 (API status-code polish) is folded into T45 as its criterion 9.
@@ -2113,7 +2113,7 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | merged |
 | T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | merged |
 | T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
-| T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | in_progress |
+| T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | merged |
 | T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | merged |
 | T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | in_progress |
 | T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | pending |
