@@ -2363,6 +2363,108 @@
         "title": "CreateConnectionRequest",
         "type": "object"
       },
+      "CreatePlatformRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_endpoint": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Endpoint"
+          },
+          "connection_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlatformKind",
+            "default": "vcenter"
+          },
+          "linked_site": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Site"
+          },
+          "metric_groups": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricGroupsRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "polling_interval_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polling Interval Seconds"
+          },
+          "real_vcenter_opted_in": {
+            "default": false,
+            "title": "Real Vcenter Opted In",
+            "type": "boolean"
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Shared With",
+            "type": "array"
+          },
+          "simulated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulated"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/PlatformVisibility",
+            "default": "platform_admins"
+          }
+        },
+        "required": [
+          "name",
+          "connection_id"
+        ],
+        "title": "CreatePlatformRequest",
+        "type": "object"
+      },
       "CreateRoleRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5535,6 +5637,60 @@
         "title": "MeView",
         "type": "object"
       },
+      "MetricGroupsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "alarms_and_events": {
+            "default": true,
+            "title": "Alarms And Events",
+            "type": "boolean"
+          },
+          "capacity": {
+            "default": true,
+            "title": "Capacity",
+            "type": "boolean"
+          },
+          "utilization_history": {
+            "default": true,
+            "title": "Utilization History",
+            "type": "boolean"
+          },
+          "vm_inventory": {
+            "default": true,
+            "title": "Vm Inventory",
+            "type": "boolean"
+          }
+        },
+        "title": "MetricGroupsRequest",
+        "type": "object"
+      },
+      "MetricGroupsView": {
+        "additionalProperties": false,
+        "properties": {
+          "alarms_and_events": {
+            "default": true,
+            "title": "Alarms And Events",
+            "type": "boolean"
+          },
+          "capacity": {
+            "default": true,
+            "title": "Capacity",
+            "type": "boolean"
+          },
+          "utilization_history": {
+            "default": true,
+            "title": "Utilization History",
+            "type": "boolean"
+          },
+          "vm_inventory": {
+            "default": true,
+            "title": "Vm Inventory",
+            "type": "boolean"
+          }
+        },
+        "title": "MetricGroupsView",
+        "type": "object"
+      },
       "NewVersionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6072,6 +6228,543 @@
         "title": "PlanSummary",
         "type": "object"
       },
+      "PlatformKind": {
+        "description": "Hypervisor / provider kind of a virtualization platform (decision D22, amendment A4.4).",
+        "enum": [
+          "vcenter",
+          "simulated"
+        ],
+        "title": "PlatformKind",
+        "type": "string"
+      },
+      "PlatformList": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Items on this page.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Offset of the next page; null on the last.",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Items matching the filters and visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total",
+          "limit",
+          "offset",
+          "next_offset",
+          "items"
+        ],
+        "title": "PlatformList",
+        "type": "object"
+      },
+      "PlatformPollView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_count": {
+            "default": 0,
+            "title": "Cluster Count",
+            "type": "integer"
+          },
+          "datastore_count": {
+            "default": 0,
+            "title": "Datastore Count",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "host_count": {
+            "default": 0,
+            "title": "Host Count",
+            "type": "integer"
+          },
+          "partial": {
+            "default": false,
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/PlatformView"
+          },
+          "polled_at": {
+            "format": "date-time",
+            "title": "Polled At",
+            "type": "string"
+          },
+          "running_vm_count": {
+            "default": 0,
+            "title": "Running Vm Count",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "boolean"
+          },
+          "vm_count": {
+            "default": 0,
+            "title": "Vm Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "platform",
+          "succeeded",
+          "polled_at",
+          "duration_ms"
+        ],
+        "title": "PlatformPollView",
+        "type": "object"
+      },
+      "PlatformProbeView": {
+        "additionalProperties": false,
+        "properties": {
+          "api_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Type"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "product_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Version"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "simulated": {
+            "default": false,
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          }
+        },
+        "required": [
+          "ok",
+          "status",
+          "reason",
+          "latency_ms",
+          "observed_at"
+        ],
+        "title": "PlatformProbeView",
+        "type": "object"
+      },
+      "PlatformSource": {
+        "description": "How a virtualization platform entered the registry.",
+        "enum": [
+          "inventory_site",
+          "connection"
+        ],
+        "title": "PlatformSource",
+        "type": "string"
+      },
+      "PlatformStateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "title": "PlatformStateRequest",
+        "type": "object"
+      },
+      "PlatformStatus": {
+        "description": "Operational status of a monitored virtualization platform (amendment A4.4).",
+        "enum": [
+          "ok",
+          "stale",
+          "unreachable",
+          "auth_failed",
+          "not_opted_in",
+          "disabled",
+          "no_data"
+        ],
+        "title": "PlatformStatus",
+        "type": "string"
+      },
+      "PlatformTypeList": {
+        "additionalProperties": false,
+        "properties": {
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformTypeView"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "types"
+        ],
+        "title": "PlatformTypeList",
+        "type": "object"
+      },
+      "PlatformTypeView": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_type": {
+            "title": "Connection Type",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "title": "Icon",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "requires_credential": {
+            "title": "Requires Credential",
+            "type": "boolean"
+          },
+          "supports_tls": {
+            "title": "Supports Tls",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "description",
+          "connection_type",
+          "icon",
+          "supports_tls",
+          "requires_credential"
+        ],
+        "title": "PlatformTypeView",
+        "type": "object"
+      },
+      "PlatformView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_count": {
+            "default": 0,
+            "title": "Cluster Count",
+            "type": "integer"
+          },
+          "connected_host_count": {
+            "default": 0,
+            "title": "Connected Host Count",
+            "type": "integer"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "datastore_count": {
+            "default": 0,
+            "title": "Datastore Count",
+            "type": "integer"
+          },
+          "deletable": {
+            "default": true,
+            "title": "Deletable",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "has_data": {
+            "default": false,
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "host_count": {
+            "default": 0,
+            "title": "Host Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_good_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Good Poll At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "last_poll_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll Duration Ms"
+          },
+          "last_probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatformProbeView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linked_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Site"
+          },
+          "metric_groups": {
+            "$ref": "#/components/schemas/MetricGroupsView"
+          },
+          "missed_polls": {
+            "default": 0,
+            "title": "Missed Polls",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "polling_interval_seconds": {
+            "title": "Polling Interval Seconds",
+            "type": "integer"
+          },
+          "product_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Version"
+          },
+          "real_vcenter_opted_in": {
+            "title": "Real Vcenter Opted In",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "running_vm_count": {
+            "default": 0,
+            "title": "Running Vm Count",
+            "type": "integer"
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared With",
+            "type": "array"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PlatformSource"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlatformStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uses_default_interval": {
+            "title": "Uses Default Interval",
+            "type": "boolean"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/PlatformVisibility"
+          },
+          "vm_count": {
+            "default": 0,
+            "title": "Vm Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "source",
+          "endpoint",
+          "visibility",
+          "shared_with",
+          "polling_interval_seconds",
+          "uses_default_interval",
+          "metric_groups",
+          "enabled",
+          "real_vcenter_opted_in",
+          "simulated",
+          "status",
+          "revision",
+          "created_at",
+          "updated_at",
+          "created_by"
+        ],
+        "title": "PlatformView",
+        "type": "object"
+      },
+      "PlatformVisibility": {
+        "description": "Who may observe tenant-scoped provisioned VMs on a virtualization platform (A4.3, A4.4).\n\nPlatform, cluster, host, datastore, and unmanaged-VM figures are always restricted to\nplatform administrators regardless of this setting (invariant 16).",
+        "enum": [
+          "platform_admins",
+          "shared",
+          "all_tenants"
+        ],
+        "title": "PlatformVisibility",
+        "type": "string"
+      },
       "PocProvisionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6195,6 +6888,26 @@
           "description"
         ],
         "title": "PolicyView",
+        "type": "object"
+      },
+      "PollPlatformRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 300.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "PollPlatformRequest",
         "type": "object"
       },
       "PresentationContentRequest": {
@@ -6451,6 +7164,111 @@
           "validation"
         ],
         "title": "PreviewView",
+        "type": "object"
+      },
+      "ProbeCandidateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ca_ref": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ca Ref"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "credential_ref": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Ref"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlatformKind",
+            "default": "vcenter"
+          },
+          "real_vcenter_opted_in": {
+            "default": false,
+            "title": "Real Vcenter Opted In",
+            "type": "boolean"
+          },
+          "simulated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulated"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 300.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "tls_verify": {
+            "default": true,
+            "title": "Tls Verify",
+            "type": "boolean"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "title": "ProbeCandidateRequest",
         "type": "object"
       },
       "ProbeView": {
@@ -10868,6 +11686,26 @@
         "title": "TestConnectionRequest",
         "type": "object"
       },
+      "TestPlatformRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 300.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "TestPlatformRequest",
+        "type": "object"
+      },
       "TimelineView": {
         "additionalProperties": false,
         "properties": {
@@ -11139,6 +11977,131 @@
           }
         },
         "title": "UpdateConnectionRequest",
+        "type": "object"
+      },
+      "UpdatePlatformRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "clear_linked_site": {
+            "default": false,
+            "title": "Clear Linked Site",
+            "type": "boolean"
+          },
+          "confirm_endpoint": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Endpoint"
+          },
+          "linked_site": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Site"
+          },
+          "metric_groups": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricGroupsRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "polling_interval_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polling Interval Seconds"
+          },
+          "real_vcenter_opted_in": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real Vcenter Opted In"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "shared_with": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared With"
+          },
+          "use_default_polling_interval": {
+            "default": false,
+            "title": "Use Default Polling Interval",
+            "type": "boolean"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatformVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "UpdatePlatformRequest",
         "type": "object"
       },
       "UpdateRoleRequest": {
@@ -39025,6 +39988,1135 @@
         "summary": "Revoke one session",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platform-types": {
+      "get": {
+        "operationId": "list_platform_types_api_v1_virtualization_platform_types_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformTypeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Available virtualization platform types for the monitoring setup wizard",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platforms": {
+      "get": {
+        "operationId": "list_platforms_api_v1_virtualization_platforms_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "enabled",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Simulated"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Registered virtualization platforms (platform administrators only per A4.4)",
+        "tags": [
+          "virtualization"
+        ]
+      },
+      "post": {
+        "operationId": "create_platform_api_v1_virtualization_platforms_post",
+        "parameters": [
+          {
+            "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Repeating a mutating request with the same key (same caller, same route, same body) returns the original response and creates nothing new; the same key with a different body is a 409.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlatformRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Register a monitor-only virtualization platform from a vCenter connection",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platforms/{platform_id}": {
+      "delete": {
+        "operationId": "delete_platform_api_v1_virtualization_platforms__platform_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Delete a monitor-only platform's own records and snapshots (vCenter is untouched)",
+        "tags": [
+          "virtualization"
+        ]
+      },
+      "patch": {
+        "operationId": "update_platform_api_v1_virtualization_platforms__platform_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlatformRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Update a virtualization platform's polling, metric groups, visibility, or opt-in",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platforms/{platform_id}/disable": {
+      "post": {
+        "operationId": "disable_platform_api_v1_virtualization_platforms__platform_id__disable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PlatformStateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Disable periodic polling for a virtualization platform",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platforms/{platform_id}/enable": {
+      "post": {
+        "operationId": "enable_platform_api_v1_virtualization_platforms__platform_id__enable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PlatformStateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Enable periodic polling for a virtualization platform (requires passing probe)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platforms/{platform_id}/poll": {
+      "post": {
+        "operationId": "poll_platform_api_v1_virtualization_platforms__platform_id__poll_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PollPlatformRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformPollView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Run an immediate read-only snapshot poll on a virtualization platform",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/platforms/{platform_id}/test": {
+      "post": {
+        "operationId": "test_platform_api_v1_virtualization_platforms__platform_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TestPlatformRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformProbeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Run a read-only connection probe against a registered virtualization platform",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/probe": {
+      "post": {
+        "operationId": "probe_candidate_platform_api_v1_virtualization_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeCandidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformProbeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Stateless read-only probe for a candidate virtualization platform connection",
+        "tags": [
+          "virtualization"
         ]
       }
     },

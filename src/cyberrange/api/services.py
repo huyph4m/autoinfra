@@ -199,7 +199,7 @@ from cyberrange.policy import (
     RoleResolver,
     SqliteApprovalStore,
 )
-from cyberrange.providers.esxi import build_esxi_adapters
+from cyberrange.providers.esxi import LIVE_MONITOR_OPT_IN, build_esxi_adapters
 from cyberrange.providers.esxi.compose import VcenterIac, compose_vcenter_iac
 from cyberrange.rbac import (
     InMemoryRbacStore,
@@ -223,6 +223,20 @@ from cyberrange.runs import (
 from cyberrange.scenarios import InMemoryScenarioStore, ScenarioService, SqliteScenarioStore
 from cyberrange.testcases import StimulusResolver, TestCaseCatalog, load_default_catalog
 from cyberrange.topology import InMemoryRevisionStore, RevisionService, SqliteRevisionStore
+from cyberrange.virtualization import (
+    CatalogVirtualizationPermissions,
+    InMemoryPlatformSnapshotStore,
+    InMemoryVirtualizationPlatformStore,
+    MonitorReaderRegistry,
+    PlatformSnapshotStore,
+    ReaderMode,
+    SiteMonitorBinding,
+    SqlitePlatformSnapshotStore,
+    SqliteVirtualizationPlatformStore,
+    VirtualizationCollector,
+    VirtualizationPlatformStore,
+    VirtualizationService,
+)
 from cyberrange.workflow import (
     InMemoryWorkflowStore,
     RangeLifecycleService,
@@ -308,6 +322,10 @@ class Services:
     """Live operations dashboard summary and change stream (task T59)."""
     platform_settings: PlatformSettingsService
     """Platform settings catalog, persisted overrides and D19 status (task T70)."""
+    virtualization: VirtualizationService
+    """Read-only virtualization platform registry, setup operations and A4.4 queries (task T75)."""
+    virtualization_collector: VirtualizationCollector
+    """Periodic read-only virtualization snapshot collector (task T75)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -1120,6 +1138,56 @@ def _build_services(
         known_tenants=tuple(settings.tenant_quotas.keys()),
     )
 
+    env_map = os.environ if environ is None else environ
+    virt_reader_mode: ReaderMode = (
+        "real" if env_map.get(LIVE_MONITOR_OPT_IN) == "1" else "simulated"
+    )
+    virt_platform_store: VirtualizationPlatformStore = (
+        track(SqliteVirtualizationPlatformStore(root / "virtualization.db"))
+        if sqlite
+        else InMemoryVirtualizationPlatformStore()
+    )
+    virt_snapshot_store: PlatformSnapshotStore = (
+        track(SqlitePlatformSnapshotStore(root / "virtualization.db"))
+        if sqlite
+        else InMemoryPlatformSnapshotStore()
+    )
+    virt_site_bindings = {
+        inv_site.name: SiteMonitorBinding(
+            site=inv_site,
+            provider_inventory=infra[inv_site.name].backend,
+            vsphere_client=infra[inv_site.name].client,
+        )
+        for inv_site in inventory.sites
+    }
+    virt_readers = MonitorReaderRegistry(
+        clock=clock,
+        connections=connections,
+        site_bindings=virt_site_bindings,
+        default_mode=virt_reader_mode,
+    )
+    closers.append(virt_readers.close)
+    virtualization = VirtualizationService(
+        store=virt_platform_store,
+        snapshots=virt_snapshot_store,
+        readers=virt_readers,
+        connections=connections,
+        inventory=inventory,
+        reservations=reservations,
+        instances=instances,
+        scenarios=scenarios,
+        policy=policy,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        permissions=CatalogVirtualizationPermissions(
+            role_source if isinstance(role_source, RoleResolver) else None
+        ),
+        live_settings=live_settings,
+    )
+    connections.usage.register(virtualization.connection_usages)  # type: ignore[attr-defined]
+    virtualization_collector = VirtualizationCollector(virtualization)
+
     platform_settings.bind_status_providers(
         has_platform_admin=lambda: any(
             u.platform_admin and u.status is UserStatus.ACTIVE for u in user_store.list_users()
@@ -1194,5 +1262,7 @@ def _build_services(
         knowledge=knowledge,
         dashboard=dashboard,
         platform_settings=platform_settings,
+        virtualization=virtualization,
+        virtualization_collector=virtualization_collector,
         _closers=closers,
     )
