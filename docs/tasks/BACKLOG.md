@@ -2109,7 +2109,7 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | ID | Task | From | Milestone | Depends | Targets | Suggested worker | Status |
 |---|---|---|---|---|---|---|---|
 | T68 | Kernel revision for settings, virtualization and knowledge kinds | A4 | M6 | — (runs alone) | TR-13 TR-14 TR-15 | `worker_complex` | merged |
-| T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | in_progress |
+| T69 | Shell kit additions: wizard, settings directory, charts, tree, form field, icons | A4.1, A4.3–A4.7 | M6 | T49 | TR-12 TR-14 TR-16 | `worker_standard` | merged |
 | T70 | Platform settings service and API | A4.1, A4.2 | M6 | T68 T45 T48 | TR-13 | `worker_complex` | pending |
 | T71 | Live application of settings | A4.2 | M6 | T70 T81 | TR-13 | `worker_complex` | pending |
 | T72 | Encrypted secret store and write-only credential entry | A4.3; D18 | M6 | T46 T70 | TR-12 | `worker_complex` | pending (gated on D18) |
