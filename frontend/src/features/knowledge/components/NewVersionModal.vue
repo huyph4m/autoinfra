@@ -1,14 +1,32 @@
 <script setup lang="ts">
 import { ref, useId, watch } from 'vue'
-import { ApiError, ErrorBanner, ModalDialog, useToasts } from '../../../shell'
+import {
+  ErrorBanner,
+  FormField,
+  ModalDialog,
+  TagInput,
+  useToasts,
+} from '../../../shell'
 import { knowledgeApi } from '../api/knowledgeApi'
+import { type FieldErrorMap, extractFieldErrorsFromApiError } from '../model/fieldErrors'
 import type { DifficultyLevel, EntryView } from '../model/types'
-import { TAG_PATTERN, normalizeTagInput } from '../model/uploadValidation'
+import { TAG_PATTERN, validateTagList } from '../model/uploadValidation'
+import CategoryPicker from './CategoryPicker.vue'
 
-const props = defineProps<{
-  open: boolean
-  entry: EntryView
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    entry: EntryView
+    knownCategories?: readonly string[]
+    knownTags?: readonly string[]
+    knownProducts?: readonly string[]
+  }>(),
+  {
+    knownCategories: () => [],
+    knownTags: () => [],
+    knownProducts: () => [],
+  },
+)
 
 const emit = defineEmits<{
   close: []
@@ -16,36 +34,34 @@ const emit = defineEmits<{
 }>()
 
 const toasts = useToasts()
-const baseId = useId()
+const checkboxId = useId()
 
 const title = ref('')
 const summary = ref('')
 const category = ref('')
-const tagsInput = ref('')
-const productsInput = ref('')
+const tags = ref<string[]>([])
+const products = ref<string[]>([])
 const difficulty = ref<DifficultyLevel>('intermediate')
 const durationMinutes = ref('')
-const vcpu = ref(0)
-const memoryMb = ref(0)
-const storageGb = ref(0)
+const vcpu = ref('0')
+const memoryMb = ref('0')
+const storageGb = ref('0')
 const changeNote = ref('')
 const useLatestRevision = ref(false)
 
 const saving = ref(false)
-const apiError = ref<ApiError | { code?: string; message?: string } | null>(null)
-const validationError = ref('')
+const fieldErrors = ref<FieldErrorMap>({})
 
 watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen) return
-    apiError.value = null
-    validationError.value = ''
+    fieldErrors.value = {}
     title.value = props.entry.title
     summary.value = props.entry.summary
     category.value = props.entry.category
-    tagsInput.value = props.entry.tags.join(', ')
-    productsInput.value = props.entry.products.join(', ')
+    tags.value = [...props.entry.tags]
+    products.value = [...props.entry.products]
     difficulty.value = (
       ['beginner', 'intermediate', 'advanced', 'expert'].includes(props.entry.difficulty)
         ? props.entry.difficulty
@@ -55,9 +71,9 @@ watch(
       props.entry.estimated_duration_minutes !== null
         ? String(props.entry.estimated_duration_minutes)
         : ''
-    vcpu.value = props.entry.estimated_resources.vcpu
-    memoryMb.value = props.entry.estimated_resources.memory_mb
-    storageGb.value = props.entry.estimated_resources.storage_gb
+    vcpu.value = String(props.entry.estimated_resources.vcpu)
+    memoryMb.value = String(props.entry.estimated_resources.memory_mb)
+    storageGb.value = String(props.entry.estimated_resources.storage_gb)
     changeNote.value = ''
     useLatestRevision.value = false
   },
@@ -65,34 +81,51 @@ watch(
 )
 
 async function onSubmit() {
-  apiError.value = null
-  validationError.value = ''
+  fieldErrors.value = {}
 
   if (!title.value.trim()) {
-    validationError.value = 'Title is required.'
+    fieldErrors.value = { title: { code: 'title_blank', message: 'Title is required.' } }
     return
   }
   const cat = category.value.trim().toLowerCase()
   if (!TAG_PATTERN.test(cat)) {
-    validationError.value = 'Category must match lowercase slug format (a-z, 0-9, ., _, -).'
+    fieldErrors.value = {
+      category: {
+        code: 'category_invalid',
+        message: 'Category must match lowercase slug format (a-z, 0-9, ., _, -).',
+      },
+    }
     return
   }
-  const tags = normalizeTagInput(tagsInput.value)
-  if (tags.invalid.length > 0) {
-    validationError.value = `Invalid tag(s): ${tags.invalid.join(', ')}`
+  const tagCheck = validateTagList(tags.value)
+  if (tagCheck.invalid.length > 0) {
+    fieldErrors.value = {
+      tags: { code: 'tag_invalid', message: `Invalid tag(s): ${tagCheck.invalid.join(', ')}` },
+    }
     return
   }
-  const products = normalizeTagInput(productsInput.value)
-  if (products.invalid.length > 0) {
-    validationError.value = `Invalid product(s): ${products.invalid.join(', ')}`
+  const prodCheck = validateTagList(products.value)
+  if (prodCheck.invalid.length > 0) {
+    fieldErrors.value = {
+      products: {
+        code: 'product_invalid',
+        message: `Invalid product(s): ${prodCheck.invalid.join(', ')}`,
+      },
+    }
     return
   }
 
   let parsedDuration: number | null = null
-  if (durationMinutes.value.trim()) {
-    const n = Number.parseInt(durationMinutes.value.trim(), 10)
+  const durRaw = String(durationMinutes.value ?? '').trim()
+  if (durRaw) {
+    const n = Number.parseInt(durRaw, 10)
     if (!Number.isFinite(n) || n < 1) {
-      validationError.value = 'Duration must be at least 1 minute or left empty.'
+      fieldErrors.value = {
+        estimated_duration_minutes: {
+          code: 'duration_invalid',
+          message: 'Duration must be at least 1 minute or left empty.',
+        },
+      }
       return
     }
     parsedDuration = n
@@ -104,8 +137,8 @@ async function onSubmit() {
       title: title.value.trim(),
       summary: summary.value.trim(),
       category: cat,
-      tags: tags.valid,
-      products: products.valid,
+      tags: tagCheck.valid,
+      products: prodCheck.valid,
       difficulty: difficulty.value,
       estimated_duration_minutes: parsedDuration,
       estimated_resources: {
@@ -121,10 +154,7 @@ async function onSubmit() {
     toasts.success(`Published version v${updated.version}.`)
     emit('published', updated)
   } catch (err) {
-    apiError.value =
-      err instanceof ApiError
-        ? err
-        : { code: 'version_failed', message: err instanceof Error ? err.message : String(err) }
+    fieldErrors.value = extractFieldErrorsFromApiError(err)
   } finally {
     saving.value = false
   }
@@ -140,101 +170,136 @@ async function onSubmit() {
     @close="emit('close')"
   >
     <form id="kc-new-version-form" @submit.prevent="onSubmit">
-      <div v-if="apiError" style="margin-bottom: 14px">
-        <ErrorBanner :error="apiError" dismissible @dismiss="apiError = null" />
-      </div>
-      <div
-        v-if="validationError"
-        class="cr-banner cr-banner-danger"
-        role="alert"
-        style="margin-bottom: 14px"
-      >
-        <span>{{ validationError }}</span>
+      <div v-if="fieldErrors.general" style="margin-bottom: 14px">
+        <ErrorBanner
+          :error="{ code: fieldErrors.general.code, message: fieldErrors.general.message }"
+          dismissible
+          @dismiss="delete fieldErrors.general"
+        />
       </div>
 
       <div class="kc-form-grid-2">
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-title`">
-            Title
-            <span class="cr-required-star" aria-hidden="true">*</span>
-          </label>
+        <FormField
+          v-slot="{ id, describedby, invalid }"
+          label="Title"
+          required
+          :error="fieldErrors.title?.message"
+          :code="fieldErrors.title?.code"
+        >
           <input
-            :id="`${baseId}-title`"
+            :id="id"
             v-model="title"
             type="text"
             required
             maxlength="200"
             class="cr-input"
+            :class="{ invalid }"
+            :aria-describedby="describedby"
             data-testid="new-version-title-input"
           />
-        </div>
+        </FormField>
 
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-category`">
-            Category
-            <span class="cr-required-star" aria-hidden="true">*</span>
-          </label>
-          <input
-            :id="`${baseId}-category`"
-            v-model="category"
-            type="text"
-            required
-            maxlength="40"
-            class="cr-input"
-            data-testid="new-version-category-input"
-          />
-        </div>
+        <CategoryPicker
+          :model-value="category"
+          :categories="props.knownCategories"
+          :error="fieldErrors.category?.message"
+          :code="fieldErrors.category?.code"
+          select-test-id="new-version-category-select"
+          new-input-test-id="new-version-category-new-input"
+          @update:model-value="(val) => (category = val)"
+        />
       </div>
 
-      <div class="cr-field">
-        <label class="cr-field-label" :for="`${baseId}-summary`">Summary</label>
+      <FormField
+        v-slot="{ id, describedby, invalid }"
+        label="Summary"
+        :error="fieldErrors.summary?.message"
+        :code="fieldErrors.summary?.code"
+      >
         <textarea
-          :id="`${baseId}-summary`"
+          :id="id"
           v-model="summary"
           rows="2"
           maxlength="2000"
           class="cr-textarea"
+          :class="{ invalid }"
+          :aria-describedby="describedby"
           data-testid="new-version-summary-input"
         />
-      </div>
+      </FormField>
 
       <div class="kc-form-grid-3">
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-diff`">Difficulty</label>
-          <select :id="`${baseId}-diff`" v-model="difficulty" class="cr-select">
+        <FormField v-slot="{ id, describedby }" label="Difficulty">
+          <select :id="id" v-model="difficulty" class="cr-select" :aria-describedby="describedby">
             <option value="beginner">Beginner</option>
             <option value="intermediate">Intermediate</option>
             <option value="advanced">Advanced</option>
             <option value="expert">Expert</option>
           </select>
-        </div>
+        </FormField>
 
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-tags`">Tags</label>
-          <input :id="`${baseId}-tags`" v-model="tagsInput" type="text" class="cr-input" />
-        </div>
+        <FormField
+          v-slot="{ id }"
+          label="Tags"
+          help="Press Enter or comma to add."
+          :error="fieldErrors.tags?.message"
+          :code="fieldErrors.tags?.code"
+        >
+          <TagInput
+            :input-id="id"
+            :model-value="tags"
+            :suggestions="[...props.knownTags]"
+            label="Tags"
+            :max="20"
+            @update:model-value="(next) => (tags = next.map((t) => t.toLowerCase()))"
+          />
+        </FormField>
 
-        <div class="cr-field">
-          <label class="cr-field-label" :for="`${baseId}-products`">Products</label>
-          <input :id="`${baseId}-products`" v-model="productsInput" type="text" class="cr-input" />
-        </div>
+        <FormField
+          v-slot="{ id }"
+          label="Demonstrated products"
+          help="Press Enter or comma to add."
+          :error="fieldErrors.products?.message"
+          :code="fieldErrors.products?.code"
+        >
+          <TagInput
+            :input-id="id"
+            :model-value="products"
+            :suggestions="[...props.knownProducts]"
+            label="Demonstrated products"
+            :max="20"
+            @update:model-value="(next) => (products = next.map((p) => p.toLowerCase()))"
+          />
+        </FormField>
       </div>
 
-      <div class="cr-field">
-        <label class="cr-field-label" :for="`${baseId}-note`">Change Note</label>
+      <FormField
+        v-slot="{ id, describedby, invalid }"
+        label="Change Note"
+        help="Describe what changed in this version."
+        :error="fieldErrors.change_note?.message"
+        :code="fieldErrors.change_note?.code"
+      >
         <input
-          :id="`${baseId}-note`"
+          :id="id"
           v-model="changeNote"
           type="text"
           maxlength="1000"
           class="cr-input"
+          :class="{ invalid }"
+          :aria-describedby="describedby"
           placeholder="Describe what changed in this version…"
           data-testid="new-version-note-input"
         />
-      </div>
+      </FormField>
 
-      <label v-if="props.entry.source_scenario_id" class="cr-checkbox-row">
+      <label
+        v-if="props.entry.source_scenario_id"
+        :for="checkboxId"
+        class="cr-checkbox-row"
+      >
         <input
+          :id="checkboxId"
           v-model="useLatestRevision"
           type="checkbox"
           data-testid="new-version-use-latest-checkbox"

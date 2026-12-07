@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { ShellIcon, useAuth } from '../../../shell'
-import { knowledgeApi } from '../api/knowledgeApi'
-import type { EntryView, ScenarioRevisionOption } from '../model/types'
+import { computed, ref, watch } from 'vue'
+import { ShellIcon, useAuth } from '../../../../shell'
+import { knowledgeApi } from '../../api/knowledgeApi'
+import type { EntryView, ScenarioRevisionOption } from '../../model/types'
 
 const props = defineProps<{
   entry: EntryView
@@ -11,6 +11,10 @@ const props = defineProps<{
 
 const auth = useAuth()
 const revisionDetail = ref<ScenarioRevisionOption | null>(null)
+
+const topoSummary = computed(
+  () => props.entry.topology ?? { node_count: 0, link_count: 0, node_types: [] },
+)
 
 watch(
   () => [props.entry.source_revision_id, props.displayedDigest] as const,
@@ -39,15 +43,15 @@ watch(
         </h2>
         <p style="margin: 3px 0 0; font-size: 12.5px; color: var(--cr-ink-muted)">
           Read-only architecture view of the immutable revision pinned by digest
-          <code class="kc-mono">{{ props.displayedDigest }}</code>
+          <code class="kc-mono">{{ props.displayedDigest || '—' }}</code>
         </p>
       </div>
       <div class="kc-chip-row">
         <span class="kc-chip" data-testid="topo-node-count">
-          {{ props.entry.topology.node_count }} Nodes
+          {{ topoSummary.node_count }} Nodes
         </span>
         <span class="kc-chip" data-testid="topo-link-count">
-          {{ props.entry.topology.link_count }} Links
+          {{ topoSummary.link_count }} Links
         </span>
       </div>
     </div>
@@ -63,7 +67,7 @@ watch(
           >
             <div style="display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13.5px">
               <ShellIcon name="designer" :size="15" />
-              <span>{{ node.name || node.id }}</span>
+              <span>{{ node.name || node.label || node.id }}</span>
             </div>
             <span class="kc-mono" style="color: var(--cr-ink-secondary)">{{ node.type }}</span>
             <div class="kc-chip-row" style="margin-top: 2px">
@@ -97,9 +101,9 @@ watch(
 
     <div v-else data-testid="topo-summary-diagram">
       <div class="kc-meta-label" style="margin-bottom: 8px">Included Component Families</div>
-      <div v-if="props.entry.topology.node_types.length > 0" class="kc-topology-grid">
+      <div v-if="topoSummary.node_types.length > 0" class="kc-topology-grid">
         <div
-          v-for="ntype in props.entry.topology.node_types"
+          v-for="ntype in topoSummary.node_types"
           :key="ntype"
           class="kc-topo-node"
         >

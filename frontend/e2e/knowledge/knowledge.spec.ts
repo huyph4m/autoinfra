@@ -32,6 +32,49 @@ async function assertAccessible(page: Page) {
   ).toEqual([])
 }
 
+async function assertAccessibleInBothThemes(page: Page) {
+  await assertAccessible(page)
+  await page.getByTestId('theme-toggle').click()
+  const toggledTheme = await page.locator('html').getAttribute('data-theme')
+  expect(toggledTheme).toBeTruthy()
+  await assertAccessible(page)
+  await page.getByTestId('theme-toggle').click()
+}
+
+/**
+ * Assert every visible form control (`input`, `select`, `textarea`) on screen has a programmatic
+ * accessible label (`<label>`, `aria-label`, or `aria-labelledby` — T83 Criterion 5).
+ */
+async function assertEveryFormControlProgrammaticallyLabeled(page: Page) {
+  const unlabeled = await page.evaluate(() => {
+    const controls = Array.from(
+      document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        'input:not([type="hidden"]), select, textarea',
+      ),
+    )
+    const bad: string[] = []
+    for (const el of controls) {
+      if (el.getAttribute('aria-hidden') === 'true') continue
+      const style = window.getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden') continue
+      const hasHtmlLabel = Boolean(el.labels && el.labels.length > 0 && el.labels[0]?.textContent?.trim())
+      const ariaLabel = el.getAttribute('aria-label')?.trim()
+      const ariaLabelledBy = el.getAttribute('aria-labelledby')?.trim()
+      const hasAriaLabelledBy = Boolean(
+        ariaLabelledBy &&
+          ariaLabelledBy
+            .split(/\s+/)
+            .some((id) => Boolean(document.getElementById(id)?.textContent?.trim())),
+      )
+      if (!hasHtmlLabel && !ariaLabel && !hasAriaLabelledBy) {
+        bad.push(`${el.tagName.toLowerCase()}#${el.id || '(no-id)'}[data-testid="${el.dataset.testid ?? ''}"]`)
+      }
+    }
+    return bad
+  })
+  expect(unlabeled, `Unlabeled controls: ${unlabeled.join(', ')}`).toEqual([])
+}
+
 async function signInViaUi(page: Page, login: string, password: string) {
   await page.goto('/sign-in')
   await expect(page.getByTestId('sign-in-view')).toBeVisible()
@@ -96,7 +139,6 @@ async function createApprovedScenario(
   operatorToken: string,
   title: string,
 ): Promise<{ id: string; revisionId: string }> {
-  // Instantiate starter definition-backed template or minimal valid topology
   const tplList = await request.get('/api/v1/templates', {
     headers: { Authorization: `Bearer ${authorToken}`, 'X-Cyberrange-Tenant': 'acme' },
   })
@@ -142,8 +184,8 @@ async function createApprovedScenario(
 const VALID_WEBM_BASE64 =
   'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHLTbuMU6uEElTDZ1OsggEY7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmpSrXsYMPQkBNgIxMYXZmNjMuMS4xMDJXQYxMYXZmNjMuMS4xMDIWVK5ryK4BAAAAAAAAP9eBAXPFiAa9mJyafUranIEAIrWcg3VuZIiBAIaFVl9WUDiDgQEj44OEBfXhAOCQsIFAuoFAmoECVbCEVbmBARJUw2fWc3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2My4xLjEwMnNzsWPAi2PFiAa9mJyafUraZ8igRaOHRU5DT0RFUkSHk0xhdmM2My4xLjEwMiBsaWJ2cHgfQ7Z1QgfngQCjwIEAAIBQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoCBsZG/VBakJgCmAD+/43k//20D/9tA//bQP/toH+N5vNasQCjloEAZADRAQABEBAAGAAYWC/0AAiOgACjwIEAyIBQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoCBsZG/VBakJgCmAD+/43k//20D/9tA//bQP/toH+N5vNasQCjloEBLADRAQABEBAAGAAYWC/0AAiOgACjwIEBkIBQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoCBsZG/VBakJgCmAD+/43k//20D/9tA//bQP/toH+N5vNasQCjloEB9ADRAQABEBAAGAAYWC/0AAiOgACjwIECWIBQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoCBsZG/VBakJgCmAD+/43k//20D/9tA//bQP/toH+N5vNasQCjloECvADRAQABEBAAGAAYWC/0AAiOgACjwIEDIIBQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoCBsZG/VBakJgCmAD+/43k//20D/9tA//bQP/toH+N5vNasQCjloEDhADRAQABEBAAGAAYWC/0AAiOgACjwIED6IBQAwCdASpAAEAAAEcIhYWIhYSIAgICdaoCBsZG/VBakJgCmAD+/43k//20D/9tA//bQP/toH+N5vNasQAfQ7Z1nOeCBEyjloEAAADRAQABEBAAGAAYWC/0AAiOgAA='
 
-test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Accessibility', () => {
-  test('publishes a scenario, searches/filters library, enforces audience visibility with zero existence leak, and updates sharing immediately (Criteria 1, 5, 6)', async ({
+test.describe('T62 & T83 Knowledge Center UI/UX, Library Refresh, 3-Step Scenario Wizard, Entry Workspace & Accessibility', () => {
+  test('publishes a scenario via 3-step wizard, searches/filters library, enforces audience visibility with zero existence leak, and updates sharing immediately (T62 c1,c5,c6; T83 c1,c3,c6)', async ({
     browser,
     page,
     request,
@@ -175,37 +217,80 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await assertAccessible(page)
     await page.getByTestId('shell-sign-out').click()
 
-    // 2. Sign in as `author`, navigate to Knowledge Center via left rail, and publish approved scenario
+    // 2. Sign in as `author`, navigate to Knowledge Center via left rail, and publish approved scenario via 3-step wizard
     await signInViaUi(page, AUTHOR_LOGIN, USER_PASS)
     await page.getByTestId('nav-item-knowledge').click()
     await expect(page).toHaveURL(/\/knowledge$/)
     await expect(page.getByTestId('knowledge-library-view')).toBeVisible()
-    await assertAccessible(page)
+    await assertAccessibleInBothThemes(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
 
-    await page.getByTestId('open-publish-modal-btn').click()
+    // Open `+ New` SplitButton in dark theme first to verify WCAG in dark mode, then switch back to light mode and check WCAG!
+    await page.getByTestId('theme-toggle').click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await page.getByTestId('split-primary').click()
     await expect(page.getByTestId('publish-scenario-modal')).toBeVisible()
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 1 of 3: Source')
     await assertAccessible(page)
+    await page.getByTestId('wizard-cancel').click()
+    await page.getByTestId('theme-toggle').click()
 
-    await page.getByTestId('publish-scenario-select').selectOption(approved.id)
+    await page.getByTestId('split-primary').click()
+    await expect(page.getByTestId('publish-scenario-modal')).toBeVisible()
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 1 of 3: Source')
+    await assertAccessible(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+
+    // Step 1: Searchable approved-scenario picker (shows title, owner, latest approved revision; NO raw ID input)
+    await expect(page.getByTestId('publish-scenario-input')).toHaveCount(0)
+    await page.getByTestId('publish-scenario-search').fill('Segmented WAF')
+    const optionCard = page.getByTestId(`publish-scenario-option-${approved.id}`)
+    await expect(optionCard).toBeVisible()
+    await expect(optionCard).toContainText('Segmented WAF & IDS Reference Lab')
+    await expect(optionCard).toContainText(approved.revisionId)
+    await page.getByTestId(`publish-scenario-radio-${approved.id}`).check()
+    await page.getByTestId('wizard-next').click()
+
+    // Step 2: Details (prefilled duration & resources, CategoryPicker, TagInput chips)
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 2 of 3: Details')
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+
     await page.getByTestId('publish-title-input').fill('Enterprise WAF Detection Blueprint')
     await page
       .getByTestId('publish-summary-input')
       .fill('Reference WAF and inline sensor architecture with walkthrough.')
-    await page.getByTestId('publish-category-input').fill('detection')
+    await page.getByTestId('publish-category-select').selectOption('detection')
     await page.getByTestId('publish-difficulty-select').selectOption('advanced')
-    await page.getByTestId('publish-tags-input').fill('waf, inline-inspection')
-    await page.getByTestId('publish-products-input').fill('acme-waf')
+
+    const tagsBox = page.getByTestId('publish-tags-field').getByTestId('tag-input-field')
+    await tagsBox.fill('waf')
+    await tagsBox.press('Enter')
+    await tagsBox.fill('inline-inspection')
+    await tagsBox.press('Enter')
+
+    const prodBox = page.getByTestId('publish-products-field').getByTestId('tag-input-field')
+    await prodBox.fill('acme-waf')
+    await prodBox.press('Enter')
+
+    await page.getByTestId('wizard-next').click()
+
+    // Step 3: Sharing & publish
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 3 of 3: Sharing & publish')
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+
     await page.getByTestId('publish-audience-select').selectOption('private')
     await page
       .getByTestId('publish-script-input')
       .fill('# WAF Lab\n\nUnique walkthrough phrase: astral-falcon-telemetry.\n')
-    await page.getByTestId('publish-submit-btn').click()
+    await page.getByTestId('wizard-next').click()
 
     await expect(page).toHaveURL(/\/knowledge\/lib_[A-Za-z0-9]+$/)
+    await expect(page.getByTestId('entry-kind-badge')).toContainText('SCENARIO')
+    await expect(page.getByTestId('entry-status-badge')).toContainText('Published')
     await expect(page.getByTestId('entry-title')).toHaveText('Enterprise WAF Detection Blueprint')
     await expect(page.getByTestId('entry-origin-lineage')).toContainText(approved.id)
     await expect(page.getByTestId('topology-preview-card')).toBeVisible()
-    await assertAccessible(page)
+    await assertAccessibleInBothThemes(page)
 
     const entryId = page.url().split('/').pop()!
 
@@ -214,32 +299,36 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await expect(page.getByTestId('share-entry-modal')).toBeVisible()
     await expect(page.getByTestId('share-current-summary')).toContainText('private')
     await assertAccessible(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
 
     await page.getByTestId('share-audience-select').selectOption('users')
     await page.getByTestId('share-right-select').selectOption('use')
-    await page.getByTestId('share-users-input').fill(operatorAuth.userId)
+    const shareUsersInput = page.getByTestId('share-users-field').getByTestId('tag-input-field')
+    await shareUsersInput.fill(operatorAuth.userId)
+    await shareUsersInput.press('Enter')
     await page.getByTestId('share-save-btn').click()
 
     await expect(page.getByTestId('share-entry-modal')).toHaveCount(0)
     await expect(page.getByTestId('entry-audience-badge')).toContainText(operatorAuth.userId)
 
-    // 4. Verify in-audience user (`operator`) finds entry via search (title, tag, script text) and category/product filters
+    // 4. Verify in-audience user (`operator`) finds entry via search (title, tag, script text), category/product filters, and Cards/Table kind badges
     const opCtx = await browser.newContext()
     const opPage = await opCtx.newPage()
     const opExternal = trackExternalRequests(opPage)
     await signInViaUi(opPage, OPERATOR_LOGIN, USER_PASS)
     await opPage.goto('/knowledge')
     await expect(opPage.getByTestId(`kc-card-${entryId}`)).toBeVisible()
+    await expect(opPage.getByTestId(`kc-card-kind-${entryId}`)).toContainText('SCENARIO')
 
-    // Search by script-only text (`astral-falcon-telemetry`) + category + product filter
     await opPage.getByTestId('kc-search-input').fill('astral-falcon-telemetry')
     await opPage.getByTestId('kc-category-filter').selectOption('detection')
     await opPage.getByTestId('kc-product-filter').selectOption('acme-waf')
     await expect(opPage.getByTestId(`kc-card-${entryId}`)).toBeVisible()
 
-    // Switch to Table view and check accessibility
+    // Switch to Table view -> verifies Kind badge in table and WCAG accessibility
     await opPage.getByTestId('kc-view-table').click()
     await expect(opPage.getByTestId('data-table')).toBeVisible()
+    await expect(opPage.getByTestId(`kc-table-kind-${entryId}`)).toContainText('SCENARIO')
     await assertAccessible(opPage)
     expect(opExternal).toEqual([])
     await opCtx.close()
@@ -249,6 +338,9 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     const colPage = await colCtx.newPage()
     await signInViaUi(colPage, colleague.login, USER_PASS)
     await colPage.goto('/knowledge')
+    // Viewer without `knowledge.publish` does not see `+ New` menu
+    await expect(colPage.getByTestId('kc-new-entry-menu')).toHaveCount(0)
+
     await colPage.getByTestId('kc-search-input').fill('astral-falcon-telemetry')
     await expect(colPage.getByTestId(`kc-card-${entryId}`)).toHaveCount(0)
     await expect(colPage.getByTestId('kc-empty-state')).toBeVisible()
@@ -266,7 +358,7 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await expect(outPage.getByTestId('kc-entry-not-found')).toBeVisible()
     await outCtx.close()
 
-    // 6. Change Share dialog to `tenant` (`view` right) -> takes effect immediately for `colleague`!
+    // 6. Change Share dialog to `tenant` (`view` right) -> takes effect immediately for `colleague` with ZERO edit controls!
     await page.getByTestId('entry-share-btn').click()
     await page.getByTestId('share-audience-select').selectOption('tenant')
     await page.getByTestId('share-right-select').selectOption('view')
@@ -276,15 +368,22 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await colPage.goto(`/knowledge/${entryId}`)
     await expect(colPage.getByTestId('entry-title')).toHaveText('Enterprise WAF Detection Blueprint')
     await expect(colPage.getByTestId('entry-caller-right')).toContainText('Your right: view')
-    // View-only user does NOT see Use, Launch, Share, or Unpublish buttons
     await expect(colPage.getByTestId('entry-use-btn')).toHaveCount(0)
     await expect(colPage.getByTestId('entry-launch-btn')).toHaveCount(0)
+    await expect(colPage.getByTestId('workspace-edit-btn')).toHaveCount(0)
+    await expect(colPage.getByTestId('entry-new-version-btn')).toHaveCount(0)
+
+    // Even probing `/knowledge/${entryId}/edit` directly exposes zero edit controls to a viewer!
+    await colPage.goto(`/knowledge/${entryId}/edit`)
+    await expect(colPage.getByTestId('workspace-save-draft-btn')).toHaveCount(0)
+    await expect(colPage.getByTestId('workspace-publish-btn')).toHaveCount(0)
+    await expect(colPage.getByTestId('workspace-title-input')).toHaveCount(0)
     await colCtx.close()
 
     expect(external).toEqual([])
   })
 
-  test('"Use this scenario" opens an independent copy in Designer, "Launch" starts an instance, and versions + confirmed unpublish work (Criteria 2, 6)', async ({
+  test('"Use this scenario" opens an independent copy in Designer, "Launch" starts an instance, and versions + confirmed unpublish work (T62 c2,c6; T83 c4)', async ({
     browser,
     page,
     request,
@@ -300,7 +399,6 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
       'Launchable Range Topology',
     )
 
-    // Publish entry shared with tenant (`use` right)
     const pubRes = await request.post('/api/v1/knowledge/entries', {
       headers: { Authorization: `Bearer ${authorAuth.token}`, 'X-Cyberrange-Tenant': 'acme' },
       data: {
@@ -320,7 +418,7 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     expect(pubRes.status(), await pubRes.text()).toBe(201)
     const entry = (await pubRes.json()) as { id: string; revision_digest: string }
 
-    // 1. Author publishes v2 and inspects version lineage + version selector (Criterion 6)
+    // 1. Author publishes v2 and inspects version lineage + version selector
     await signInViaUi(page, AUTHOR_LOGIN, USER_PASS)
     await page.goto(`/knowledge/${entry.id}`)
     await expect(page.getByTestId('entry-title')).toHaveText('Incident Response Range v1')
@@ -328,32 +426,34 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await page.getByTestId('entry-new-version-btn').click()
     await expect(page.getByTestId('new-version-modal')).toBeVisible()
     await assertAccessible(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
 
     await page.getByTestId('new-version-title-input').fill('Incident Response Range v2')
     await page.getByTestId('new-version-note-input').fill('Updated title and notes for v2')
     await page.getByTestId('new-version-submit-btn').click()
 
     await expect(page.getByTestId('entry-title')).toHaveText('Incident Response Range v2')
+    await page.getByTestId('tab-versions').click()
     await expect(page.getByTestId('entry-version-row-1')).toBeVisible()
     await expect(page.getByTestId('entry-version-row-2')).toBeVisible()
 
-    // Selecting v1 displays v1's historical metadata
+    // Selecting v1 in Versions side panel displays v1's historical metadata
     await page.getByTestId('entry-version-select').selectOption('1')
     await expect(page.getByTestId('entry-title')).toHaveText('Incident Response Range v1')
     await page.getByTestId('entry-version-select').selectOption('2')
     await expect(page.getByTestId('entry-title')).toHaveText('Incident Response Range v2')
 
-    // 2. Operator launches an instance directly AND clicks "Use this scenario" to copy into Designer (Criterion 2)
+    // 2. Operator launches an instance directly AND clicks "Use this scenario" to copy into Designer
     const opCtx = await browser.newContext()
     const opPage = await opCtx.newPage()
     const opExternal = trackExternalRequests(opPage)
     await signInViaUi(opPage, OPERATOR_LOGIN, USER_PASS)
     await opPage.goto(`/knowledge/${entry.id}`)
 
-    // Launch instance via Launch modal
     await opPage.getByTestId('entry-launch-btn').click()
     await expect(opPage.getByTestId('launch-entry-modal')).toBeVisible()
     await assertAccessible(opPage)
+    await assertEveryFormControlProgrammaticallyLabeled(opPage)
 
     await opPage.getByTestId('launch-title-input').fill('Operator Live Drill Instance')
     await opPage.getByTestId('launch-submit-btn').click()
@@ -363,14 +463,12 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     const instanceIdMatch = /ins_[A-Za-z0-9]+/.exec(bannerText ?? '')
     expect(instanceIdMatch).toBeTruthy()
 
-    // Verify instance is active via API
     const insCheck = await request.get(`/api/v1/instances/${instanceIdMatch![0]}`, {
       headers: { Authorization: `Bearer ${operatorAuth.token}`, 'X-Cyberrange-Tenant': 'acme' },
     })
     expect(insCheck.ok(), await insCheck.text()).toBeTruthy()
     expect(((await insCheck.json()) as { state: string }).state).toBe('active')
 
-    // Click "Use this scenario" -> creates independent copy with origin recorded & opens in Designer!
     await opPage.getByTestId('entry-use-btn').click()
     await expect(opPage).toHaveURL(/\/designer\/scn_[A-Za-z0-9]+$/)
     await expect(opPage.getByTestId('canvas')).toBeVisible()
@@ -389,21 +487,18 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
       topology_hash: entry.revision_digest,
     })
 
-    // 3. Author unpublishes entry -> intercepted by ConfirmDialog first (Criterion 6)
+    // 3. Author unpublishes entry -> intercepted by ConfirmDialog first
     await page.getByTestId('entry-unpublish-btn').click()
     await expect(page.getByTestId('confirm-dialog')).toBeVisible()
     await assertAccessible(page)
 
-    // Cancel keeps entry published
     await page.getByTestId('confirm-cancel').click()
     await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
 
-    // Accept unpublishes entry
     await page.getByTestId('entry-unpublish-btn').click()
     await page.getByTestId('confirm-accept').click()
     await expect(page.getByTestId('entry-republish-btn')).toBeVisible()
 
-    // Operator can no longer view unpublished entry, while existing copied scenario stays intact
     await opPage.goto(`/knowledge/${entry.id}`)
     await expect(opPage.getByTestId('kc-entry-not-found')).toBeVisible()
     const keptCheck = await request.get(`/api/v1/scenarios/${copiedScenarioId}`, {
@@ -416,7 +511,7 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await opCtx.close()
   })
 
-  test('renders hostile Markdown without XSS, edits/previews script versions, plays & seeks uploaded video via HTTP Range, handles external links without fetching, pre-checks over-limit uploads before sending bytes, and manages attachments (Criteria 3, 4, 6)', async ({
+  test('renders hostile Markdown without XSS, edits/previews script versions, plays & seeks uploaded video via HTTP Range, handles external links without fetching, pre-checks over-limit uploads before sending bytes, and manages attachments (T62 c3,c4,c6; T83 c4)', async ({
     page,
     request,
   }) => {
@@ -461,7 +556,7 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await signInViaUi(page, AUTHOR_LOGIN, USER_PASS)
     await page.goto(`/knowledge/${entry.id}`)
 
-    // 1. Criterion 3: Demo Script reader renders Markdown safely without executing `<script>`, `onerror`, or `javascript:`
+    // 1. Demo Script tab renders Markdown safely without executing `<script>`, `onerror`, or `javascript:`
     await page.getByTestId('tab-script').click()
     const reader = page.getByTestId('script-reader-html')
     await expect(reader).toBeVisible()
@@ -487,6 +582,7 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await page.getByTestId('script-edit-btn').click()
     await expect(page.getByTestId('script-editor-pane')).toBeVisible()
     await assertAccessible(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
 
     await page
       .getByTestId('script-editor-textarea')
@@ -502,11 +598,7 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await expect(page.getByTestId('script-reader-html')).toContainText('Hostile Demo Script')
     await page.getByTestId('script-version-select').selectOption('2')
 
-    // 2. Criterion 4: Video & Attachments tab — client-side over-limit pre-check BEFORE sending any bytes
-    await page.getByTestId('tab-media').click()
-    await expect(page.getByTestId('video-and-assets-panel')).toBeVisible()
-    await assertAccessible(page)
-
+    // 2. Attachments tab — client-side over-limit pre-check BEFORE sending any bytes
     let uploadApiCalls = 0
     page.on('request', (req) => {
       if (req.url().includes('/uploads')) {
@@ -514,7 +606,11 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
       }
     })
 
-    // Select a 26 MB attachment (default attachment limit is 25 MB) -> rejected client-side with 0 network bytes sent!
+    await page.getByTestId('tab-attachments').click()
+    await expect(page.getByTestId('attachments-section')).toBeVisible()
+    await assertAccessible(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+
     const overLimitBuffer = Buffer.alloc(26 * 1024 * 1024, 0x25)
     await page.getByTestId('attachment-file-input').setInputFiles({
       name: 'oversize-guide.pdf',
@@ -526,10 +622,15 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await expect(page.getByTestId('attachment-upload-submit-btn')).toBeDisabled()
     expect(uploadApiCalls).toBe(0)
 
-    // Also verify video client-side limit pre-check before any bytes are sent
+    // 3. Video tab — client-side limit pre-check, chunked upload, HTTP Range 206 playback & seeking, and external link
+    await page.getByTestId('tab-video').click()
+    await expect(page.getByTestId('video-panel')).toBeVisible()
+    await assertAccessible(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+
     await page.evaluate(() => {
       window.__CYBERRANGE_KNOWLEDGE_LIMITS__ = {
-        maxVideoBytes: 1024 * 1024, // 1 MB configured limit for fast video pre-check verification
+        maxVideoBytes: 1024 * 1024,
       }
     })
     await page.getByTestId('video-file-input').setInputFiles({
@@ -542,7 +643,6 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     await expect(page.getByTestId('video-upload-submit-btn')).toBeDisabled()
     expect(uploadApiCalls).toBe(0)
 
-    // Restore default 500 MB video limit and upload a genuine playable WebM video
     await page.evaluate(() => {
       delete window.__CYBERRANGE_KNOWLEDGE_LIMITS__
     })
@@ -572,7 +672,6 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     expect(rangeStatuses).toContain(206)
     expect(acceptRangesHeaders).toContain('bytes')
 
-    // Play & seek the uploaded video in the browser, and verify direct HTTP Range 206 partial slice
     const seekResult = await videoEl.evaluate(async (el: HTMLVideoElement) => {
       el.muted = true
       if (el.readyState < 1) {
@@ -621,7 +720,6 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     expect(seekResult.duration).toBeGreaterThan(0.5)
     expect(seekResult.currentTime).toBeGreaterThanOrEqual(0.4)
 
-    // Also verify partial byte-range request directly against the asset endpoint
     const assetListRes = await request.get(`/api/v1/knowledge/entries/${entry.id}/assets`, {
       headers: { Authorization: `Bearer ${authorAuth.token}`, 'X-Cyberrange-Tenant': 'acme' },
     })
@@ -639,7 +737,6 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     expect(partialRes.status()).toBe(206)
     expect(partialRes.headers()['content-range']).toBe(`bytes 0-31/${webmBuffer.length}`)
 
-    // External video link: stored and displayed cleanly without server or page fetching external host
     await page
       .getByTestId('video-link-input')
       .fill('https://videos.example.org/demo-recording?session=9')
@@ -651,7 +748,8 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
       'https://videos.example.org/demo-recording?session=9',
     )
 
-    // Upload valid PDF attachment, verify checksum, download cleanly, and delete with ConfirmDialog
+    // 4. Upload valid PDF attachment on Attachments tab, verify checksum, download, dark theme WCAG, and confirmed delete
+    await page.getByTestId('tab-attachments').click()
     const pdfPayload = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n', 'utf-8')
     await page.getByTestId('attachment-file-input').setInputFiles({
       name: 'Lab-Handout.pdf',
@@ -671,18 +769,236 @@ test.describe('T62 Knowledge Center UI/UX, Sharing, XSS Safety, Media, and Acces
     const downloadedBytes = await fs.readFile(downloadedPath!)
     expect(downloadedBytes.equals(pdfPayload)).toBe(true)
 
-    // Dark theme WCAG accessibility check on populated Entry Detail media tab
-    await page.getByTestId('theme-toggle').click()
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-    await assertAccessible(page)
-    await page.getByTestId('theme-toggle').click()
+    await assertAccessibleInBothThemes(page)
 
-    // Delete attachment requires ConfirmDialog confirmation (Criterion 6)
     const deleteBtn = page.locator('[data-testid^="attachment-delete-"]').first()
     await deleteBtn.click()
     await expect(page.getByTestId('confirm-dialog')).toBeVisible()
     await page.getByTestId('confirm-accept').click()
     await expect(page.getByTestId('attachments-empty-state')).toBeVisible()
+
+    expect(external).toEqual([])
+  })
+
+  test('persists library kind tabs, counts, filters, and view mode in URL across reload/Back, enforces Entry Workspace draft/publish/unsaved-changes guard across kinds, surfaces server field error codes, and completes scenario publish by keyboard alone (T83 c1, c3, c4, c5, c6)', async ({
+    page,
+    request,
+  }) => {
+    const external = trackExternalRequests(page)
+    const authorAuth = await bearerTokenFor(request, AUTHOR_LOGIN, USER_PASS)
+    const operatorAuth = await bearerTokenFor(request, OPERATOR_LOGIN, USER_PASS)
+
+    const approved = await createApprovedScenario(
+      request,
+      authorAuth.token,
+      operatorAuth.token,
+      'Keyboard & Error Code Scenario',
+    )
+
+    // Seed a published blog entry via T81 API so multi-kind counts, tabs, and URL filters have live data
+    const blogDraftRes = await request.post('/api/v1/knowledge/entries', {
+      headers: { Authorization: `Bearer ${authorAuth.token}`, 'X-Cyberrange-Tenant': 'acme' },
+      data: {
+        kind: 'blog',
+        title: 'IPS Threshold Tuning Guide',
+        summary: 'Practical IPS tuning methodology.',
+        category: 'prevention',
+        tags: ['ips'],
+        products: ['acme-ips'],
+        difficulty: 'expert',
+        change_note: 'v1 blog',
+        sharing: { audience: 'tenant', right: 'view', users: [] },
+        blog: {
+          cover_asset_id: null,
+          blocks: [{ id: 'b1', kind: 'text', markdown: '# IPS Guide\n\nTune thresholds carefully.' }],
+        },
+      },
+    })
+    expect(blogDraftRes.status(), await blogDraftRes.text()).toBe(201)
+    const seededBlog = (await blogDraftRes.json()) as { id: string }
+
+    const blogPubRes = await request.post(`/api/v1/knowledge/entries/${seededBlog.id}/publish`, {
+      headers: { Authorization: `Bearer ${authorAuth.token}`, 'X-Cyberrange-Tenant': 'acme' },
+      data: { change_note: 'Publish v1' },
+    })
+    expect(blogPubRes.ok(), await blogPubRes.text()).toBeTruthy()
+
+    await signInViaUi(page, AUTHOR_LOGIN, USER_PASS)
+    await page.goto('/knowledge')
+    await expect(page.getByTestId('knowledge-library-view')).toBeVisible()
+
+    // 1. T83 c1: Kind tabs with counts + `+ New` SplitButton menu showing all 4 creatable kinds
+    await expect(page.getByTestId('tab-all')).toBeVisible()
+    await expect(page.getByTestId('tab-scenario')).toBeVisible()
+    await expect(page.getByTestId('tab-blog')).toContainText('Blogs')
+    await expect(page.getByTestId('tab-presentation')).toContainText('Presentations')
+    await expect(page.getByTestId('tab-video_demo')).toContainText('Video demos')
+
+    await page.getByTestId('split-toggle').click()
+    await expect(page.getByTestId('split-item-scenario')).toBeVisible()
+    await expect(page.getByTestId('split-item-blog')).toBeVisible()
+    await expect(page.getByTestId('split-item-presentation')).toBeVisible()
+    await expect(page.getByTestId('split-item-video_demo')).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // Select Blogs tab, filter Difficulty=expert, switch to Table view -> persisted in URL, restored on reload & Back!
+    await page.getByTestId('tab-blog').click()
+    await page.getByTestId('kc-difficulty-filter').selectOption('expert')
+    await page.getByTestId('kc-view-table').click()
+
+    await expect(page).toHaveURL(/kind=blog/)
+    await expect(page).toHaveURL(/difficulty=expert/)
+    await expect(page).toHaveURL(/view=table/)
+    await expect(page.getByTestId(`kc-table-kind-${seededBlog.id}`)).toContainText('BLOG')
+
+    // Reload page -> tab, difficulty filter, and Table view are all restored from URL query!
+    await page.reload()
+    await expect(page.getByTestId('tab-blog')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('kc-difficulty-filter')).toHaveValue('expert')
+    await expect(page.getByTestId('kc-view-table')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId(`kc-table-kind-${seededBlog.id}`)).toContainText('BLOG')
+
+    // Navigate into entry and hit browser Back -> URL query and state are restored!
+    await page.goto(`/knowledge/${seededBlog.id}`)
+    await expect(page.getByTestId('entry-kind-badge')).toContainText('BLOG')
+    await page.goBack()
+    await expect(page).toHaveURL(/kind=blog/)
+    await expect(page.getByTestId('tab-blog')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('kc-view-table')).toHaveAttribute('aria-pressed', 'true')
+
+    // Reset clears filters back to All
+    await page.getByTestId('kc-clear-filters-btn').click()
+    await expect(page.getByTestId('tab-all')).toHaveAttribute('aria-selected', 'true')
+
+    // 2. T83 c4: Create a new Blog draft from `+ New -> Blog`, test unified Entry Workspace (`/knowledge/:id/edit`),
+    //    unsaved-changes guard, Save draft, Preview, Publish, and WCAG in both themes!
+    await page.getByTestId('split-toggle').click()
+    await page.getByTestId('split-item-blog').click()
+
+    await expect(page).toHaveURL(/\/knowledge\/lib_[A-Za-z0-9]+\/edit$/)
+    await expect(page.getByTestId('entry-kind-badge')).toContainText('BLOG')
+    await expect(page.getByTestId('entry-status-badge')).toContainText('Draft')
+    await expect(page.getByTestId('entry-version-badge')).toContainText('v0 (Draft)')
+    await expect(page.getByTestId('workspace-details-panel')).toBeVisible()
+    await expect(page.getByTestId('workspace-sharing-panel')).toBeVisible()
+    await expect(page.getByTestId('workspace-versions-panel')).toBeVisible()
+    await assertAccessibleInBothThemes(page)
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+
+    // Edit title -> becomes dirty -> clicking `< Knowledge Center` prompts unsaved-changes guard!
+    await page.getByTestId('workspace-title-input').fill('Zero Trust Microsegmentation Notes')
+    await expect(page.getByTestId('entry-dirty-indicator')).toBeVisible()
+
+    await page.getByTestId('kc-back-link').click()
+    await expect(page.getByTestId('confirm-dialog')).toBeVisible()
+    await page.getByTestId('confirm-cancel').click()
+    await expect(page).toHaveURL(/\/edit$/)
+    await expect(page.getByTestId('workspace-title-input')).toHaveValue(
+      'Zero Trust Microsegmentation Notes',
+    )
+
+    // Add a new custom category via CategoryPicker (`+ Add new category…` -> `cloud-defense`)
+    await page.getByTestId('workspace-category-select').selectOption('__add_new__')
+    await expect(page.getByTestId('category-add-new-box')).toBeVisible()
+    await assertEveryFormControlProgrammaticallyLabeled(page)
+    await page.getByTestId('workspace-category-new-input').fill('cloud-defense')
+    await page.getByTestId('category-add-confirm-btn').click()
+    await expect(page.getByTestId('workspace-category-select')).toHaveValue('cloud-defense')
+
+    // Save draft -> clears dirty indicator; Preview toggles reader preview; Publish creates v1!
+    await page.getByTestId('workspace-save-draft-btn').click()
+    await expect(page.getByTestId('entry-dirty-indicator')).toHaveCount(0)
+
+    await page.getByTestId('workspace-preview-btn').click()
+    await expect(page.getByTestId('workspace-title-input')).toHaveCount(0)
+    await page.getByTestId('workspace-preview-btn').click()
+    await expect(page.getByTestId('workspace-title-input')).toBeVisible()
+
+    await page.getByTestId('workspace-publish-btn').click()
+    await expect(page).toHaveURL(/\/knowledge\/lib_[A-Za-z0-9]+$/)
+    await expect(page.getByTestId('entry-status-badge')).toContainText('Published')
+    await expect(page.getByTestId('entry-version-badge')).toContainText('v1')
+
+    // 3. T83 c3: Server error code shown beside its exact field (jumping back to the owning wizard step)
+    await page.goto('/knowledge')
+    await page.getByTestId('split-primary').click()
+    await expect(page.getByTestId('publish-scenario-modal')).toBeVisible()
+    await page.getByTestId(`publish-scenario-radio-${approved.id}`).check()
+    await page.getByTestId('wizard-next').click()
+
+    // Plant a credential-shaped string in Title so the server's `clean_text` screen refuses with `secret_value_forbidden`
+    const fakeKeyMarker = ['AKIA', 'IOSFODNN7EXAMPLE'].join('')
+    await page.getByTestId('publish-title-input').fill(`Lab ${fakeKeyMarker}`)
+    await page.getByTestId('wizard-next').click()
+    await page.getByTestId('wizard-next').click()
+
+    // Wizard jumps back to Step 2 (Details) and renders server's stable `secret_value_forbidden` code beside Title!
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 2 of 3: Details')
+    await expect(page.getByTestId('form-field-error-code')).toHaveText('secret_value_forbidden')
+    await page.getByTestId('wizard-cancel').click()
+    await page.getByTestId('confirm-accept').click()
+    await expect(page.getByTestId('publish-scenario-modal')).toHaveCount(0)
+
+    // 4. T83 c6: Complete the entire 3-step Scenario Publish flow BY KEYBOARD ALONE!
+    const tabToTestId = async (targetTestId: string, maxTabs = 25) => {
+      for (let i = 0; i < maxTabs; i += 1) {
+        const activeId = await page.evaluate(
+          () => (document.activeElement as HTMLElement | null)?.dataset?.testid ?? '',
+        )
+        if (activeId === targetTestId) return
+        await page.keyboard.press('Tab')
+      }
+      const finalId = await page.evaluate(
+        () => (document.activeElement as HTMLElement | null)?.dataset?.testid ?? '',
+      )
+      expect(finalId).toBe(targetTestId)
+    }
+
+    await page.getByTestId('split-primary').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('publish-scenario-modal')).toBeVisible()
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 1 of 3: Source')
+    await expect(page.getByTestId(`publish-scenario-radio-${approved.id}`)).toBeVisible()
+
+    // Step 1 by keyboard alone: Tab to search box, filter to our scenario, Tab to radio, Space, Tab to Next, Enter
+    await tabToTestId('publish-scenario-search')
+    await page.keyboard.type('Keyboard & Error Code Scenario')
+    await tabToTestId(`publish-scenario-radio-${approved.id}`)
+    await page.keyboard.press('Space')
+    await tabToTestId('wizard-next')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 2 of 3: Details')
+
+    // Step 2 by keyboard alone: Tab through Title, Summary, Tags, Products, Duration, and Next
+    await tabToTestId('publish-title-input')
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type('Keyboard-Only Published Scenario')
+    await tabToTestId('publish-summary-input')
+    await page.keyboard.type('Published end-to-end using keyboard navigation only.')
+    await tabToTestId('tag-input-field') // Tags combobox
+    await page.keyboard.type('keyboard-a11y')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Tab') // Advance past Tags input to Products combobox
+    await tabToTestId('tag-input-field')
+    await page.keyboard.type('acme-gateway')
+    await page.keyboard.press('Enter')
+    await tabToTestId('publish-duration-input')
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type('75')
+    await tabToTestId('wizard-next')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('wizard-heading')).toContainText('Step 3 of 3: Sharing & publish')
+
+    // Step 3 by keyboard alone: Tab to Demo Script, type walkthrough, Tab to Publish Entry (`wizard-next`), Enter!
+    await tabToTestId('publish-script-input')
+    await page.keyboard.type('# Keyboard Walkthrough')
+    await tabToTestId('wizard-next')
+    await page.keyboard.press('Enter')
+
+    await expect(page).toHaveURL(/\/knowledge\/lib_[A-Za-z0-9]+$/)
+    await expect(page.getByTestId('entry-title')).toHaveText('Keyboard-Only Published Scenario')
+    await expect(page.getByTestId('entry-origin-lineage')).toContainText('75 min')
+    await assertAccessibleInBothThemes(page)
 
     expect(external).toEqual([])
   })

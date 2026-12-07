@@ -4,18 +4,19 @@ import {
   ApiError,
   EmptyState,
   ErrorBanner,
+  FormField,
   LoadingState,
   useToasts,
-} from '../../../shell'
-import { knowledgeApi } from '../api/knowledgeApi'
+} from '../../../../shell'
+import { knowledgeApi } from '../../api/knowledgeApi'
+import SafeHtmlProse from '../../components/SafeHtmlProse'
 import {
   MAX_SCRIPT_BYTES,
   renderSafeMarkdown,
   sanitizeRenderedScriptHtml,
-} from '../model/markdownSafe'
-import type { ScriptRevisionView, ScriptView } from '../model/types'
-import SafeHtmlProse from './SafeHtmlProse'
-import { formatBytes } from '../model/uploadValidation'
+} from '../../model/markdownSafe'
+import type { ScriptRevisionView, ScriptView } from '../../model/types'
+import { formatBytes } from '../../model/uploadValidation'
 
 const props = defineProps<{
   entryId: string
@@ -25,6 +26,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   scriptSaved: [version: number]
+  dirty: [isDirty: boolean]
 }>()
 
 const toasts = useToasts()
@@ -38,12 +40,23 @@ const selectedVersion = ref<number>(0)
 const loading = ref(false)
 const saving = ref(false)
 const editing = ref(false)
+const initialDraftMarkdown = ref('')
 const draftMarkdown = ref('')
 const draftChangeNote = ref('')
 const error = ref<ApiError | { code?: string; message?: string } | null>(null)
 
 const utf8Bytes = computed(() => new TextEncoder().encode(draftMarkdown.value).length)
 const overScriptLimit = computed(() => utf8Bytes.value > MAX_SCRIPT_BYTES)
+
+const isScriptDirty = computed(
+  () =>
+    editing.value &&
+    (draftMarkdown.value !== initialDraftMarkdown.value || draftChangeNote.value.trim().length > 0),
+)
+
+watch(isScriptDirty, (val) => {
+  emit('dirty', val)
+})
 
 const renderedReaderHtml = computed(() =>
   currentScript.value ? sanitizeRenderedScriptHtml(currentScript.value.html) : '',
@@ -90,6 +103,7 @@ watch(
   () => [props.entryId, props.initialScriptVersion] as const,
   () => {
     editing.value = false
+    emit('dirty', false)
     void loadScriptWorkspace(true)
   },
   { immediate: true },
@@ -114,7 +128,9 @@ async function onSelectScriptVersion(event: Event) {
 }
 
 function startEditing() {
-  draftMarkdown.value = currentScript.value?.markdown ?? '# Demo Script\n\n1. Open the lab.\n'
+  const baseline = currentScript.value?.markdown ?? '# Demo Script\n\n1. Open the lab.\n'
+  initialDraftMarkdown.value = baseline
+  draftMarkdown.value = baseline
   draftChangeNote.value = ''
   editing.value = true
 }
@@ -122,6 +138,7 @@ function startEditing() {
 function cancelEditing() {
   editing.value = false
   error.value = null
+  emit('dirty', false)
 }
 
 async function saveDraft() {
@@ -140,6 +157,7 @@ async function saveDraft() {
     const hist = await knowledgeApi.listScriptVersions(props.entryId)
     history.value = hist.items
     editing.value = false
+    emit('dirty', false)
     toasts.success(`Demo script v${saved.number} saved.`)
     emit('scriptSaved', saved.number)
   } catch (err) {
@@ -203,24 +221,27 @@ async function saveDraft() {
     <div v-if="editing" data-testid="script-editor-pane">
       <div class="kc-split-editor">
         <div>
-          <label class="cr-field-label" :for="`${baseId}-md`" style="margin-bottom: 6px">
-            Markdown Source ({{ formatBytes(utf8Bytes) }} / {{ formatBytes(MAX_SCRIPT_BYTES) }})
-          </label>
-          <textarea
-            :id="`${baseId}-md`"
-            v-model="draftMarkdown"
-            rows="14"
-            class="cr-textarea kc-mono"
-            :class="{ invalid: overScriptLimit }"
-            data-testid="script-editor-textarea"
-          />
-          <p v-if="overScriptLimit" class="cr-field-error" role="alert">
-            Script exceeds the {{ formatBytes(MAX_SCRIPT_BYTES) }} limit.
-          </p>
+          <FormField
+            v-slot="{ id, describedby, invalid }"
+            :label="`Markdown Source (${formatBytes(utf8Bytes)} / ${formatBytes(MAX_SCRIPT_BYTES)})`"
+            :error="overScriptLimit ? `Script exceeds the ${formatBytes(MAX_SCRIPT_BYTES)} limit.` : ''"
+            :code="overScriptLimit ? 'script_too_large' : ''"
+          >
+            <textarea
+              :id="id"
+              v-model="draftMarkdown"
+              rows="14"
+              class="cr-textarea kc-mono"
+              :class="{ invalid }"
+              :aria-describedby="describedby"
+              :aria-invalid="invalid || undefined"
+              data-testid="script-editor-textarea"
+            />
+          </FormField>
         </div>
 
         <div>
-          <div class="cr-field-label" style="margin-bottom: 6px">
+          <div class="cr-kit-field-label" style="margin-bottom: 5px">
             Live Safe Preview
           </div>
           <div
@@ -233,21 +254,23 @@ async function saveDraft() {
         </div>
       </div>
 
-      <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 14px">
-        <div class="cr-field" style="flex: 1; min-width: 220px; margin-bottom: 0">
-          <label class="cr-field-label" :for="`${baseId}-note`">Version Change Note</label>
-          <input
-            :id="`${baseId}-note`"
-            v-model="draftChangeNote"
-            type="text"
-            maxlength="1000"
-            class="cr-input"
-            placeholder="e.g. Added step 3 firewall verification checks"
-            data-testid="script-change-note-input"
-          />
+      <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 8px">
+        <div style="flex: 1; min-width: 220px">
+          <FormField v-slot="{ id, describedby }" label="Version Change Note">
+            <input
+              :id="id"
+              v-model="draftChangeNote"
+              type="text"
+              maxlength="1000"
+              class="cr-input"
+              :aria-describedby="describedby"
+              placeholder="e.g. Added step 3 firewall verification checks"
+              data-testid="script-change-note-input"
+            />
+          </FormField>
         </div>
 
-        <div style="display: flex; gap: 8px">
+        <div style="display: flex; gap: 8px; margin-bottom: 14px">
           <button
             type="button"
             class="cr-btn"
