@@ -149,6 +149,16 @@ class PyVmomiClient:
     def config(self) -> EsxiSiteConfig:
         return self._config
 
+    @property
+    def service_instance(self) -> Any:
+        """The connected ``ServiceInstance`` (if any), for sharing a read-only monitor session."""
+        return self._si
+
+    @property
+    def service_content(self) -> Any:
+        """The bound ``ServiceContent`` (if connected), for sharing a read-only monitor session."""
+        return None if self._bound is None else self._bound.content
+
     # -- connection -----------------------------------------------------------------
 
     def connect(self) -> AboutInfo:
