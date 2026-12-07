@@ -1117,27 +1117,6 @@ def _build_services(
         ids=ids,
         audit=audit,
     )
-    dashboard_store: DashboardStore = (
-        track(SqliteDashboardStore(root / "dashboard.db")) if sqlite else InMemoryDashboardStore()
-    )
-    dashboard = DashboardService(
-        store=dashboard_store,
-        scenarios=scenarios,
-        instances=instances,
-        vpn_sessions=vpn_sessions,
-        identity=identity,
-        integrations=integration_health,
-        inventory=inventory,
-        reservations=reservations,
-        quotas=quotas,
-        policy=policy,
-        audit=audit,
-        clock=clock,
-        ids=ids,
-        permissions=vpn_permissions,
-        known_tenants=tuple(settings.tenant_quotas.keys()),
-    )
-
     env_map = os.environ if environ is None else environ
     virt_reader_mode: ReaderMode = (
         "real" if env_map.get(LIVE_MONITOR_OPT_IN) == "1" else "simulated"
@@ -1187,6 +1166,29 @@ def _build_services(
     )
     connections.usage.register(virtualization.connection_usages)  # type: ignore[attr-defined]
     virtualization_collector = VirtualizationCollector(virtualization)
+
+    dashboard_store: DashboardStore = (
+        track(SqliteDashboardStore(root / "dashboard.db")) if sqlite else InMemoryDashboardStore()
+    )
+    dashboard = DashboardService(
+        store=dashboard_store,
+        scenarios=scenarios,
+        instances=instances,
+        vpn_sessions=vpn_sessions,
+        identity=identity,
+        integrations=integration_health,
+        inventory=inventory,
+        reservations=reservations,
+        quotas=quotas,
+        policy=policy,
+        audit=audit,
+        clock=clock,
+        ids=ids,
+        virtualization=virtualization,
+        permissions=vpn_permissions,
+        known_tenants=tuple(settings.tenant_quotas.keys()),
+    )
+    closers.append(dashboard.close_subscriptions)
 
     platform_settings.bind_status_providers(
         has_platform_admin=lambda: any(

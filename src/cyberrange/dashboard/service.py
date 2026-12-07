@@ -41,7 +41,10 @@ from cyberrange.dashboard.models import (
     CapacityQuotaRollup,
     DashboardConfig,
     DashboardEvent,
+    DashboardHostCapacityItem,
     DashboardIntegrationItem,
+    DashboardPlatformCapacityItem,
+    DashboardProvisionedVmItem,
     DashboardScope,
     DashboardSummary,
     DashboardVpnSession,
@@ -49,6 +52,7 @@ from cyberrange.dashboard.models import (
     IntegrationHealthRollup,
     OrphanedResourceItem,
     OrphanedResourcesFigures,
+    ProvisionedVmsFigures,
     QuotaDimensions,
     RecentActivityFigures,
     RecentScenarioItem,
@@ -56,6 +60,8 @@ from cyberrange.dashboard.models import (
     ScenarioFigures,
     SiteCapacitySummary,
     TenantCapacityQuota,
+    VirtualizationCapacityFigures,
+    VirtualizationWidgetStatus,
     VpnFigures,
 )
 from cyberrange.dashboard.observer import DashboardHealthSink, ObservedAuditStore
@@ -94,7 +100,29 @@ from cyberrange.inventory import (
 from cyberrange.policy import Action, PolicyEngine, ResourceContext
 from cyberrange.policy.catalog import DASHBOARD_VIEW
 from cyberrange.scenarios import Caller, ScenarioEntry, ScenarioService, ScenarioStatus
+from cyberrange.virtualization import (
+    PlatformOverview,
+    PlatformStatus,
+    PollCompletedEvent,
+    ProvisionedVmsQueryResult,
+    VirtualizationPlatform,
+    VirtualizationService,
+)
 from cyberrange.workflow import ReconciliationReport
+
+_SYSTEM_VIRT_READER = Principal(
+    id="system.dashboard",
+    tenant="platform",
+    roles=(PlatformRole.PLATFORM_ADMIN.value,),
+)
+
+_DEGRADED_PLATFORM_STATUSES: frozenset[PlatformStatus] = frozenset(
+    {
+        PlatformStatus.STALE,
+        PlatformStatus.UNREACHABLE,
+        PlatformStatus.AUTH_FAILED,
+    }
+)
 
 
 class Permissions(Protocol):
@@ -184,7 +212,7 @@ def _stream_kind(action: str) -> str | None:
     return None
 
 
-CacheKey = tuple[str, str, tuple[str, ...], tuple[str, ...], str | None]
+CacheKey = tuple[str, str, tuple[str, ...], tuple[str, ...], str | None, bool]
 
 
 @dataclass(frozen=True)
@@ -209,9 +237,17 @@ def _coalesce_events(events: Sequence[DashboardEvent]) -> list[DashboardEvent]:
     }
     provisioned_instances = {e.subject_id for e in events if e.action == "instance.provision"}
     revoked_vpn_grants = {e.subject_id for e in events if e.action == "vpn.session.revoke"}
+    latest_poll_seq_by_platform = {
+        e.subject_id: e.seq for e in events if e.action == "virtualization.poll"
+    }
 
     result: list[DashboardEvent] = []
     for event in events:
+        if (
+            event.action == "virtualization.poll"
+            and latest_poll_seq_by_platform.get(event.subject_id) != event.seq
+        ):
+            continue
         # When both launch acceptance and provision completion of the same instance sit in the
         # unread slice, emit one update at completion; if read mid-flight, launch emits on its own.
         if event.action == "instance.launch" and event.subject_id in provisioned_instances:
@@ -256,6 +292,7 @@ class DashboardService:
         audit: AuditStore,
         clock: Clock,
         ids: IdFactory,
+        virtualization: VirtualizationService | None = None,
         permissions: Permissions | None = None,
         config: DashboardConfig | None = None,
         known_tenants: Iterable[str] = (),
@@ -274,6 +311,7 @@ class DashboardService:
         self._audit = audit
         self._clock = clock
         self._ids = ids
+        self._virtualization = virtualization
         self._permissions: Permissions = permissions or CatalogConnectionPermissions()
         self._config = config or DashboardConfig()
         self._vpn_handshake_window = timedelta(seconds=vpn_handshake_interval_seconds)
@@ -282,11 +320,17 @@ class DashboardService:
         self._cache: OrderedDict[CacheKey, _CacheEntry] = OrderedDict()
         self._generation = 0
         self._audit_observed = False
+        self._fully_seeded_audit = False
         self._synced_audit_seq = 0
         self._dashboard_audit_count = 0
+        self._platform_relevant_audit_count = 0
         self._recent_platform_activity: deque[AuditRecord] = deque(
             maxlen=max(200, self._config.recent_activity_limit * 4)
         )
+        self._recent_tenant_activity: dict[str, deque[AuditRecord]] = {}
+        self._tenant_relevant_audit_count: dict[str, int] = {}
+        self._platform_visibility: dict[str, VirtualizationPlatform] = {}
+        self._unsubscribers: list[Any] = []
         self._known_tenants: set[str] = {t for t in known_tenants if t}
         for entry in policy.bundle.quotas.tenants:
             self._known_tenants.add(entry.tenant)
@@ -297,18 +341,51 @@ class DashboardService:
             self._audit_observed = True
         if isinstance(integrations.events, DashboardHealthSink):
             integrations.events.observe(self)
+        if virtualization is not None:
+            self.bind_virtualization(virtualization)
+
+    def bind_virtualization(self, virtualization: VirtualizationService) -> None:
+        """Attach :class:`VirtualizationService` and subscribe to poll and delete notifications."""
+        for unsub in self._unsubscribers:
+            unsub()
+        self._unsubscribers.clear()
+        self._virtualization = virtualization
+        self._unsubscribers.append(virtualization.subscribe_polls(self.on_poll_completed))
+        self._unsubscribers.append(virtualization.subscribe_delete(self.on_platform_deleted))
+        self.invalidate()
+
+    def close_subscriptions(self) -> None:
+        """Unsubscribe from virtualization notifications on shutdown."""
+        for unsub in self._unsubscribers:
+            unsub()
+        self._unsubscribers.clear()
+
+    def _record_tenant_activity(self, record: AuditRecord) -> None:
+        tenant = record.event.tenant
+        if not tenant:
+            return
+        buf = self._recent_tenant_activity.get(tenant)
+        if buf is None:
+            buf = deque(maxlen=max(200, self._config.recent_activity_limit * 4))
+            self._recent_tenant_activity[tenant] = buf
+        buf.append(record)
+        self._tenant_relevant_audit_count[tenant] = (
+            self._tenant_relevant_audit_count.get(tenant, 0) + 1
+        )
 
     def _seed_from_existing_audit(self, audit: AuditStore) -> None:
         """Seed known tenants, recent activity buffer, and reconcile state from a bounded tail of
         audit rows committed before wiring, without emitting startup rows onto the live stream."""
         total = audit.count()
         if total <= 0:
+            self._fully_seeded_audit = True
             return
         self._synced_audit_seq = total
         existing_reconciles = {
             s.scope_key for s in self._store.list_reconciliations(include_unscoped=True)
         }
         start = max(1, total - self._config.max_stream_events + 1)
+        self._fully_seeded_audit = start == 1
         for seq in range(start, total + 1):
             r = audit.get(seq)
             if r.event.tenant:
@@ -316,7 +393,9 @@ class DashboardService:
             if r.event.action.startswith("dashboard."):
                 self._dashboard_audit_count += 1
             else:
+                self._platform_relevant_audit_count += 1
                 self._recent_platform_activity.append(r)
+                self._record_tenant_activity(r)
             if (
                 r.event.action == "range.reconcile"
                 and f"range:{r.event.subject_id}" not in existing_reconciles
@@ -350,7 +429,9 @@ class DashboardService:
             if event.action.startswith("dashboard."):
                 self._dashboard_audit_count += 1
                 return
+            self._platform_relevant_audit_count += 1
             self._recent_platform_activity.append(record)
+            self._record_tenant_activity(record)
             self._generation += 1
             self._cache.clear()
 
@@ -399,6 +480,31 @@ class DashboardService:
         with self._lock:
             if change.tenant:
                 self._known_tenants.add(change.tenant)
+            self._generation += 1
+            self._cache.clear()
+
+    def on_poll_completed(self, event: PollCompletedEvent) -> None:
+        """Invalidate cached summaries and push one dashboard stream update on completed poll."""
+        with self._lock:
+            self._platform_visibility[event.platform.id] = event.platform
+            for shared_tenant in event.platform.shared_with:
+                self._known_tenants.add(shared_tenant)
+            self._generation += 1
+            self._cache.clear()
+            self._store.append_event(
+                at=event.polled_at,
+                kind="virtualization",
+                action="virtualization.poll",
+                subject_type="virtualization_platform",
+                subject_id=event.platform.id,
+                tenant=None,
+                actor="system.virtualization",
+            )
+
+    def on_platform_deleted(self, platform_id: str) -> None:
+        """Invalidate cached summaries when a monitor-only virtualization platform is deleted."""
+        with self._lock:
+            self._platform_visibility.pop(platform_id, None)
             self._generation += 1
             self._cache.clear()
 
@@ -628,7 +734,13 @@ class DashboardService:
 
     # ================================================================ summary
 
-    def summary(self, principal: Principal, *, tenant: str | None = None) -> DashboardSummary:
+    def summary(
+        self,
+        principal: Principal,
+        *,
+        tenant: str | None = None,
+        include_inactive_vms: bool = True,
+    ) -> DashboardSummary:
         """Compute (or serve from the brief event-invalidated cache) the dashboard summary."""
         is_admin, scope_tenant = self._resolve_scope(principal, tenant)
         self._sync_unobserved_audit()
@@ -640,6 +752,7 @@ class DashboardService:
             tuple(sorted(principal.roles)),
             tuple(sorted(principal.projects)),
             scope_tenant,
+            bool(include_inactive_vms),
         )
         with self._lock:
             gen = self._generation
@@ -649,7 +762,11 @@ class DashboardService:
                 return cached.summary
 
         computed, deadline = self._build_summary(
-            principal, is_admin=is_admin, scope_tenant=scope_tenant, now=now
+            principal,
+            is_admin=is_admin,
+            scope_tenant=scope_tenant,
+            include_inactive_vms=bool(include_inactive_vms),
+            now=now,
         )
         ttl_end = now + timedelta(seconds=self._config.cache_ttl_seconds)
         expires_at = min(ttl_end, deadline) if deadline is not None else ttl_end
@@ -671,6 +788,7 @@ class DashboardService:
         *,
         is_admin: bool,
         scope_tenant: str | None,
+        include_inactive_vms: bool,
         now: datetime,
     ) -> tuple[DashboardSummary, datetime | None]:
         deadlines: list[datetime] = []
@@ -691,14 +809,22 @@ class DashboardService:
             principal, is_admin=is_admin, scope_tenant=scope_tenant, now=now
         )
 
-        # 4. Active users (1 IdentityService call)
-        active_users, user_tenants, user_deadline = self._compute_active_users(
+        # 4. Active users (1 IdentityService call; also discovers all user tenants when unfiltered)
+        active_users, user_tenants, all_users_listed, user_deadline = self._compute_active_users(
             principal, is_admin=is_admin, scope_tenant=scope_tenant, now=now
         )
         if user_deadline is not None:
             deadlines.append(user_deadline)
 
-        # 5. Discover full tenant set ONLY for platform administrators
+        # 5. Virtualization capacity (platform admin only) & provisioned VMs (T77; A4.5)
+        virt_capacity, provisioned_vms, virt_tenants = self._compute_virtualization(
+            principal,
+            is_admin=is_admin,
+            scope_tenant=scope_tenant,
+            include_inactive_vms=include_inactive_vms,
+        )
+
+        # 6. Discover full tenant set ONLY for platform administrators
         if is_admin:
             all_tenants = self._discover_platform_tenants(
                 principal,
@@ -706,6 +832,8 @@ class DashboardService:
                 held_reservations=held_reservations,
                 audit_tenants=audit_tenants,
                 user_tenants=user_tenants,
+                virt_tenants=virt_tenants,
+                all_users_listed=all_users_listed,
             )
             effective_tenants = (scope_tenant,) if scope_tenant is not None else all_tenants
             scope = DashboardScope(
@@ -721,19 +849,19 @@ class DashboardService:
                 available_tenants=(principal.tenant,),
             )
 
-        # 6. Scenarios
+        # 7. Scenarios
         scenarios, scenario_deadline = self._compute_scenarios(
             principal, is_admin=is_admin, effective_tenants=effective_tenants, now=now
         )
         if scenario_deadline is not None:
             deadlines.append(scenario_deadline)
 
-        # 7. Instance figures
+        # 8. Instance figures
         instances_fig, instance_deadline = self._summarize_instances(visible_instances, now=now)
         if instance_deadline is not None:
             deadlines.append(instance_deadline)
 
-        # 8. VPN sessions
+        # 9. VPN sessions
         vpn_fig, vpn_deadline = self._compute_vpn(
             principal,
             is_admin=is_admin,
@@ -744,7 +872,7 @@ class DashboardService:
         if vpn_deadline is not None:
             deadlines.append(vpn_deadline)
 
-        # 9. Integration health roll-up
+        # 10. Integration health roll-up
         integrations_fig = self._compute_integrations(
             principal,
             is_admin=is_admin,
@@ -752,7 +880,7 @@ class DashboardService:
             effective_tenants=effective_tenants,
         )
 
-        # 10. Capacity & quota per tenant (+ site capacity for unfiltered platform view)
+        # 11. Capacity & quota per tenant (+ site capacity for unfiltered platform view)
         capacity_quota = self._compute_capacity_and_quota(
             is_admin=is_admin,
             scope_tenant=scope_tenant,
@@ -761,7 +889,7 @@ class DashboardService:
             now=now,
         )
 
-        # 11. Orphaned resources from last reconciliation
+        # 12. Orphaned resources from last reconciliation
         orphans_fig = self._compute_orphans(
             principal,
             is_admin=is_admin,
@@ -784,6 +912,8 @@ class DashboardService:
             capacity_and_quota=capacity_quota,
             recent_activity=recent_activity,
             orphaned_resources=orphans_fig,
+            virtualization_capacity=virt_capacity,
+            provisioned_vms=provisioned_vms,
         )
         return summary, earliest
 
@@ -795,6 +925,8 @@ class DashboardService:
         held_reservations: Sequence[ReservationRecord],
         audit_tenants: Iterable[str],
         user_tenants: Iterable[str],
+        virt_tenants: Iterable[str] = (),
+        all_users_listed: bool = False,
     ) -> tuple[str, ...]:
         with self._lock:
             tenants = set(self._known_tenants)
@@ -803,15 +935,19 @@ class DashboardService:
         tenants.update(r.tenant for r in held_reservations)
         tenants.update(audit_tenants)
         tenants.update(user_tenants)
+        tenants.update(virt_tenants)
         for subj in self._integrations.subjects():
             if subj.tenant:
                 tenants.add(subj.tenant)
             tenants.update(subj.shared_with)
-        try:
-            for user in self._identity.list_users(actor=principal.id, scope=None, limit=100_000):
-                tenants.update(user.tenants)
-        except CyberRangeError:
-            pass
+        if not all_users_listed:
+            try:
+                for user in self._identity.list_users(
+                    actor=principal.id, scope=None, limit=100_000
+                ):
+                    tenants.update(user.tenants)
+            except CyberRangeError:
+                pass
         return tuple(sorted(tenants))
 
     # --------------------------------------------------------------- scenarios
@@ -992,22 +1128,35 @@ class DashboardService:
         is_admin: bool,
         scope_tenant: str | None,
         now: datetime,
-    ) -> tuple[ActiveUsersFigures, set[str], datetime | None]:
+    ) -> tuple[ActiveUsersFigures, set[str], bool, datetime | None]:
         window_seconds = self._config.active_users_window_seconds
+        window_delta = timedelta(seconds=window_seconds)
         target_scope = scope_tenant if is_admin else principal.tenant
+        seen_tenants: set[str] = set()
+        all_users_listed = False
         raw_users: tuple[User, ...] = ()
         try:
-            raw_users = self._identity.active_users(
-                actor=principal.id, scope=target_scope, within_seconds=window_seconds
-            )
+            if is_admin and scope_tenant is None:
+                all_users = self._identity.list_users(actor=principal.id, scope=None, limit=100_000)
+                all_users_listed = True
+                for u in all_users:
+                    seen_tenants.update(u.tenants)
+                cutoff = now - window_delta
+                raw_users = tuple(
+                    u
+                    for u in all_users
+                    if u.last_activity_at is not None and u.last_activity_at >= cutoff
+                )
+            else:
+                raw_users = self._identity.active_users(
+                    actor=principal.id, scope=target_scope, within_seconds=window_seconds
+                )
         except PolicyDeniedError as exc:
             if exc.code not in ("scope_denied", "admin_required"):
                 raise
 
-        seen_tenants: set[str] = set()
         boundaries: list[datetime] = []
         items: list[ActiveUserItem] = []
-        window_delta = timedelta(seconds=window_seconds)
 
         for user in raw_users:
             if user.status is not UserStatus.ACTIVE or user.last_activity_at is None:
@@ -1042,6 +1191,7 @@ class DashboardService:
                 items=tuple(items[: self._config.active_users_limit]),
             ),
             seen_tenants,
+            all_users_listed,
             earliest,
         )
 
@@ -1061,7 +1211,9 @@ class DashboardService:
                 for row in self._integrations.list_for(principal):
                     by_id[row.subject.id] = row
                 for t in effective_tenants:
-                    scoped = principal if principal.tenant == t else principal.evolve(tenant=t)
+                    if t == principal.tenant:
+                        continue
+                    scoped = principal.evolve(tenant=t)
                     for row in self._integrations.list_for(scoped):
                         by_id[row.subject.id] = row
             else:
@@ -1224,19 +1376,23 @@ class DashboardService:
         seen_tenants: set[str] = set()
         limit = self._config.recent_activity_limit
         if is_admin and scope_tenant is None:
-            total_chain = self._audit.count()
             with self._lock:
                 buffered = list(self._recent_platform_activity)
                 dash_count = self._dashboard_audit_count
-            if self._audit_observed and (
-                len(buffered) >= limit or total_chain - dash_count <= len(buffered)
-            ):
+                plat_relevant_count = self._platform_relevant_audit_count
+                fully_seeded = self._fully_seeded_audit
+            if self._audit_observed and (fully_seeded or len(buffered) >= limit):
                 tail = buffered[-limit:][::-1]
                 for r in buffered:
                     if r.event.tenant:
                         seen_tenants.add(r.event.tenant)
-                total_relevant = max(len(tail), total_chain - dash_count)
+                total_relevant = (
+                    plat_relevant_count
+                    if fully_seeded
+                    else max(len(tail), self._audit.count() - dash_count)
+                )
             else:
+                total_chain = self._audit.count()
                 tail = []
                 skipped_dash = 0
                 max_scan = max(limit * 2 + 16, 64)
@@ -1253,10 +1409,22 @@ class DashboardService:
         else:
             target_tenant = scope_tenant if is_admin else principal.tenant
             assert target_tenant is not None
-            records = self._audit.query(tenant=target_tenant)
-            relevant = [r for r in records if not r.event.action.startswith("dashboard.")]
-            tail = relevant[-limit:][::-1]
-            total_relevant = len(relevant)
+            with self._lock:
+                t_buf = list(self._recent_tenant_activity.get(target_tenant, ()))
+                t_count = self._tenant_relevant_audit_count.get(target_tenant, 0)
+                fully_seeded = self._fully_seeded_audit
+            if (
+                self._audit_observed
+                and fully_seeded
+                and (len(t_buf) >= limit or t_count == len(t_buf))
+            ):
+                tail = t_buf[-limit:][::-1]
+                total_relevant = t_count
+            else:
+                records = self._audit.query(tenant=target_tenant)
+                relevant = [r for r in records if not r.event.action.startswith("dashboard.")]
+                tail = relevant[-limit:][::-1]
+                total_relevant = len(relevant)
 
         items = tuple(
             ActivityItem(
@@ -1334,6 +1502,327 @@ class DashboardService:
             items=tuple(ordered[: self._config.orphans_limit]),
         )
 
+    # --------------------------------------------------------- virtualization
+
+    @staticmethod
+    def _resolve_widget_status(
+        *,
+        has_platforms: bool,
+        has_data: bool,
+        monitoring_enabled: bool,
+        platforms: Sequence[VirtualizationPlatform],
+        any_partial_snapshot: bool = False,
+    ) -> VirtualizationWidgetStatus:
+        if not has_platforms:
+            return VirtualizationWidgetStatus.NO_PLATFORMS
+        if platforms and all(not p.enabled for p in platforms):
+            return VirtualizationWidgetStatus.MONITORING_OFF
+        enabled_platforms = [p for p in platforms if p.enabled]
+        has_degraded = any_partial_snapshot or any(
+            p.status in _DEGRADED_PLATFORM_STATUSES for p in enabled_platforms
+        )
+        if not has_data:
+            if has_degraded:
+                return VirtualizationWidgetStatus.STALE
+            if not monitoring_enabled:
+                return VirtualizationWidgetStatus.MONITORING_OFF
+            return VirtualizationWidgetStatus.NO_DATA
+        if has_degraded:
+            return VirtualizationWidgetStatus.STALE
+        return VirtualizationWidgetStatus.OK
+
+    def _compute_virtualization(
+        self,
+        principal: Principal,
+        *,
+        is_admin: bool,
+        scope_tenant: str | None,
+        include_inactive_vms: bool,
+    ) -> tuple[VirtualizationCapacityFigures | None, ProvisionedVmsFigures, set[str]]:
+        if self._virtualization is None:
+            empty_cap = (
+                VirtualizationCapacityFigures(
+                    status=VirtualizationWidgetStatus.NO_PLATFORMS,
+                    monitoring_enabled=False,
+                    has_platforms=False,
+                    has_data=False,
+                    platforms=(),
+                )
+                if is_admin
+                else None
+            )
+            empty_vms = ProvisionedVmsFigures(
+                may_view=True,
+                status=VirtualizationWidgetStatus.NO_PLATFORMS,
+                monitoring_enabled=False,
+                has_platforms=False,
+                has_data=False,
+            )
+            return empty_cap, empty_vms, set()
+
+        if not self._virtualization.can_view(principal):
+            return (
+                None,
+                ProvisionedVmsFigures(
+                    may_view=False,
+                    status=VirtualizationWidgetStatus.NO_DATA,
+                    monitoring_enabled=False,
+                    has_platforms=False,
+                    has_data=False,
+                ),
+                set(),
+            )
+
+        discovered_tenants: set[str] = set()
+        if is_admin:
+            overviews = self._virtualization.list_platform_overviews(principal, tenant=scope_tenant)
+            pv = self._virtualization.provisioned_vms_summary(principal, tenant=scope_tenant)
+            platforms = [ov.platform for ov in overviews]
+            with self._lock:
+                for p in platforms:
+                    self._platform_visibility[p.id] = p
+            for p in platforms:
+                discovered_tenants.update(p.shared_with)
+            for vm_item in pv.vms:
+                if vm_item.tenant:
+                    discovered_tenants.add(vm_item.tenant)
+            any_partial = any(
+                ov.snapshot_record is not None and ov.snapshot_record.partial for ov in overviews
+            )
+            cap_fig = self._build_capacity_figures(
+                overviews, monitoring_enabled=pv.monitoring_enabled
+            )
+            vms_fig = self._build_provisioned_vms_figures(
+                pv,
+                platforms=platforms,
+                any_partial=any_partial,
+                is_admin=True,
+                principal_tenant=principal.tenant,
+                include_inactive_vms=include_inactive_vms,
+            )
+            return cap_fig, vms_fig, discovered_tenants
+
+        pv = self._virtualization.provisioned_vms_summary(principal)
+        visible_platforms: list[VirtualizationPlatform] = []
+        if pv.has_platforms:
+            try:
+                all_platforms = self._virtualization.list_platforms(_SYSTEM_VIRT_READER)
+                visible_platforms = [
+                    p for p in all_platforms if p.shares_vms_with_tenant(principal.tenant)
+                ]
+            except CyberRangeError:
+                with self._lock:
+                    visible_platforms = [
+                        p
+                        for p in self._platform_visibility.values()
+                        if p.shares_vms_with_tenant(principal.tenant)
+                    ]
+        vms_fig = self._build_provisioned_vms_figures(
+            pv,
+            platforms=visible_platforms,
+            any_partial=False,
+            is_admin=False,
+            principal_tenant=principal.tenant,
+            include_inactive_vms=include_inactive_vms,
+        )
+        return None, vms_fig, set()
+
+    def _build_capacity_figures(
+        self,
+        overviews: Sequence[PlatformOverview],
+        *,
+        monitoring_enabled: bool,
+    ) -> VirtualizationCapacityFigures:
+        platforms = [ov.platform for ov in overviews]
+        has_platforms = len(overviews) > 0
+        has_data = any(ov.has_data for ov in overviews)
+        any_partial = any(
+            ov.snapshot_record is not None and ov.snapshot_record.partial for ov in overviews
+        )
+        status = self._resolve_widget_status(
+            has_platforms=has_platforms,
+            has_data=has_data,
+            monitoring_enabled=monitoring_enabled,
+            platforms=platforms,
+            any_partial_snapshot=any_partial,
+        )
+        entries: list[DashboardPlatformCapacityItem] = []
+        for ov in overviews:
+            p = ov.platform
+            if not ov.has_data or ov.snapshot_record is None:
+                entries.append(
+                    DashboardPlatformCapacityItem(
+                        platform_id=p.id,
+                        name=p.name,
+                        kind=p.kind.value,
+                        simulated=p.simulated,
+                        enabled=p.enabled,
+                        status=p.status.value,
+                        has_data=False,
+                        linked_site=p.linked_site,
+                        last_poll_at=p.last_poll_at,
+                        last_good_poll_at=p.last_good_poll_at,
+                        last_error_code=p.last_error_code,
+                    )
+                )
+                continue
+
+            host_rows = tuple(
+                DashboardHostCapacityItem(
+                    name=h.name,
+                    cluster=h.cluster,
+                    state=(
+                        "maintenance"
+                        if (h.maintenance_mode and h.connection_state.value == "connected")
+                        else h.connection_state.value
+                    ),
+                    connection_state=h.connection_state.value,
+                    power_state=h.power_state.value,
+                    maintenance_mode=h.maintenance_mode,
+                    physical_cores=h.physical_cores,
+                    cpu_usage_percent=h.cpu_usage_percent,
+                    memory_usage_percent=h.memory_usage_percent,
+                    memory_total_mb=h.memory_total_mb,
+                    memory_used_mb=h.memory_used_mb,
+                    running_vms=h.running_vms,
+                    total_vms=h.total_vms,
+                    uptime_seconds=h.uptime_seconds,
+                )
+                for h in ov.snapshot_record.snapshot.hosts
+            )
+            reserved_cpu_mhz = (
+                max(0, round((ov.reserved_vcpu * ov.cpu_capacity_mhz) / ov.physical_cores))
+                if (ov.physical_cores > 0 and ov.cpu_capacity_mhz > 0)
+                else 0
+            )
+            reserved_storage_bytes = ov.reserved_storage_gb * (1024**3)
+            entries.append(
+                DashboardPlatformCapacityItem(
+                    platform_id=p.id,
+                    name=p.name,
+                    kind=p.kind.value,
+                    simulated=p.simulated,
+                    enabled=p.enabled,
+                    status=p.status.value,
+                    has_data=True,
+                    linked_site=p.linked_site,
+                    last_poll_at=p.last_poll_at,
+                    last_good_poll_at=p.last_good_poll_at,
+                    last_error_code=p.last_error_code,
+                    hosts_connected=ov.connected_host_count,
+                    hosts_total=ov.host_count,
+                    physical_cores=ov.physical_cores,
+                    vms_running=ov.running_vms,
+                    vms_total=ov.total_vms,
+                    cpu_used_mhz=ov.cpu_used_mhz,
+                    cpu_capacity_mhz=ov.cpu_capacity_mhz,
+                    cpu_usage_percent=ov.cpu_usage_percent,
+                    memory_used_mb=ov.memory_used_mb,
+                    memory_capacity_mb=ov.memory_capacity_mb,
+                    memory_usage_percent=ov.memory_usage_percent,
+                    storage_used_bytes=ov.storage_used_bytes,
+                    storage_capacity_bytes=ov.storage_capacity_bytes,
+                    storage_free_bytes=ov.storage_free_bytes,
+                    storage_used_percent=ov.storage_used_percent,
+                    reserved_vcpu=ov.reserved_vcpu,
+                    reserved_cpu_mhz=reserved_cpu_mhz,
+                    reserved_memory_mb=ov.reserved_memory_mb,
+                    reserved_storage_gb=ov.reserved_storage_gb,
+                    reserved_storage_bytes=reserved_storage_bytes,
+                    hosts=host_rows,
+                )
+            )
+        return VirtualizationCapacityFigures(
+            status=status,
+            monitoring_enabled=monitoring_enabled,
+            has_platforms=has_platforms,
+            has_data=has_data,
+            platforms=tuple(entries),
+        )
+
+    def _build_provisioned_vms_figures(
+        self,
+        pv: ProvisionedVmsQueryResult,
+        *,
+        platforms: Sequence[VirtualizationPlatform],
+        any_partial: bool,
+        is_admin: bool,
+        principal_tenant: str,
+        include_inactive_vms: bool,
+    ) -> ProvisionedVmsFigures:
+        status = self._resolve_widget_status(
+            has_platforms=pv.has_platforms,
+            has_data=pv.has_data,
+            monitoring_enabled=pv.monitoring_enabled,
+            platforms=platforms,
+            any_partial_snapshot=any_partial,
+        )
+        if not pv.has_data:
+            return ProvisionedVmsFigures(
+                may_view=True,
+                status=status,
+                monitoring_enabled=pv.monitoring_enabled,
+                has_platforms=pv.has_platforms,
+                has_data=False,
+            )
+
+        by_power = dict(pv.counts_by_power_state)
+        running_cnt = by_power.get("powered_on", pv.running_count)
+        powered_off_cnt = by_power.get("powered_off", 0)
+        suspended_cnt = by_power.get("suspended", 0)
+        total_cnt = len(pv.vms)
+
+        source_vms = (
+            pv.vms
+            if include_inactive_vms
+            else tuple(v for v in pv.vms if v.vm.power_state.value == "powered_on")
+        )
+        limited = source_vms[: self._config.provisioned_vms_limit]
+        rows = tuple(
+            DashboardProvisionedVmItem(
+                moid=item.vm.moid,
+                name=item.vm.name,
+                power_state=item.vm.power_state.value,
+                instance_id=item.instance_id,  # type: ignore[arg-type]
+                instance_title=item.instance_title or str(item.instance_id),
+                tenant=(
+                    item.tenant
+                    if is_admin
+                    else (principal_tenant if item.tenant == principal_tenant else None)
+                ),
+                platform_id=item.platform_id,
+                platform_name=item.platform_name,
+                platform_kind=item.platform_kind.value,
+                simulated=item.platform_simulated,
+                folder_path=item.vm.folder_path,
+                vcpu=item.vm.vcpu,
+                memory_mb=item.vm.memory_mb,
+                storage_used_bytes=item.vm.storage_used_bytes,
+                storage_provisioned_bytes=item.vm.storage_provisioned_bytes,
+                running_seconds=item.vm.running_seconds,
+                powered_on_since=item.vm.powered_on_since,
+            )
+            for item in limited
+            if item.managed and item.instance_id is not None
+        )
+        return ProvisionedVmsFigures(
+            may_view=True,
+            status=status,
+            monitoring_enabled=pv.monitoring_enabled,
+            has_platforms=pv.has_platforms,
+            has_data=True,
+            running=running_cnt,
+            powered_off=powered_off_cnt,
+            suspended=suspended_cnt,
+            total=total_cnt,
+            counts_by_power_state=dict(sorted(by_power.items())),
+            running_vcpu=pv.running_vcpu,
+            running_memory_mb=pv.running_memory_mb,
+            running_storage_used_bytes=pv.running_storage_used_bytes,
+            running_storage_provisioned_bytes=pv.running_storage_provisioned_bytes,
+            items=rows,
+        )
+
     # ================================================================== stream
 
     def events(
@@ -1372,6 +1861,7 @@ class DashboardService:
         assert target_tenant is not None
 
         visible_integration_ids: set[str] | None = None
+        visible_platform_ids: set[str] | None = None
 
         def _integration_ids_for_target() -> set[str]:
             nonlocal visible_integration_ids
@@ -1397,6 +1887,26 @@ class DashboardService:
                     }
             return visible_integration_ids
 
+        def _virt_platform_ids_for_target() -> set[str]:
+            nonlocal visible_platform_ids
+            if visible_platform_ids is None:
+                if self._virtualization is None or not self._virtualization.can_view(principal):
+                    visible_platform_ids = set()
+                else:
+                    try:
+                        all_p = self._virtualization.list_platforms(_SYSTEM_VIRT_READER)
+                        visible_platform_ids = {
+                            p.id for p in all_p if p.shares_vms_with_tenant(target_tenant)
+                        }
+                    except CyberRangeError:
+                        with self._lock:
+                            visible_platform_ids = {
+                                p.id
+                                for p in self._platform_visibility.values()
+                                if p.shares_vms_with_tenant(target_tenant)
+                            }
+            return visible_platform_ids
+
         scoped = [
             e
             for e in events
@@ -1405,6 +1915,11 @@ class DashboardService:
                 e.kind == "integration"
                 and e.tenant is None
                 and e.subject_id in _integration_ids_for_target()
+            )
+            or (
+                e.kind == "virtualization"
+                and e.tenant is None
+                and (is_admin or e.subject_id in _virt_platform_ids_for_target())
             )
         ]
         if is_admin or not scoped:
