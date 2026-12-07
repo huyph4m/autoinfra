@@ -27,7 +27,10 @@ from cyberrange.dashboard import (
     DashboardEvent,
     DashboardService,
     DashboardSummary,
+    ProvisionedVmsFigures,
     QuotaDimensions,
+    VirtualizationCapacityFigures,
+    VirtualizationWidgetStatus,
 )
 from cyberrange.domain import DomainValidationError, HealthStatus
 from cyberrange.policy.catalog import DASHBOARD_VIEW
@@ -35,7 +38,7 @@ from cyberrange.rbac import requires_permission
 
 router = APIRouter(tags=["dashboard"])
 
-_SUMMARY_PARAMS = frozenset({"tenant"})
+_SUMMARY_PARAMS = frozenset({"tenant", "include_inactive_vms"})
 _STREAM_PARAMS = frozenset({"after", "tenant"})
 
 
@@ -241,6 +244,104 @@ class OrphanedResourcesSummaryView(m.View):
     items: list[OrphanedResourceView]
 
 
+class DashboardHostCapacityView(m.View):
+    name: str
+    cluster: str | None = None
+    state: str
+    connection_state: str
+    power_state: str
+    maintenance_mode: bool
+    physical_cores: int
+    cpu_usage_percent: float
+    memory_usage_percent: float
+    memory_total_mb: int
+    memory_used_mb: int
+    running_vms: int
+    total_vms: int
+    uptime_seconds: int | None = None
+
+
+class DashboardPlatformCapacityView(m.View):
+    platform_id: str
+    name: str
+    kind: str
+    simulated: bool
+    enabled: bool
+    status: str
+    has_data: bool
+    linked_site: str | None = None
+    last_poll_at: datetime | None = None
+    last_good_poll_at: datetime | None = None
+    last_error_code: str | None = None
+    hosts_connected: int | None = None
+    hosts_total: int | None = None
+    physical_cores: int | None = None
+    vms_running: int | None = None
+    vms_total: int | None = None
+    cpu_used_mhz: int | None = None
+    cpu_capacity_mhz: int | None = None
+    cpu_usage_percent: float | None = None
+    memory_used_mb: int | None = None
+    memory_capacity_mb: int | None = None
+    memory_usage_percent: float | None = None
+    storage_used_bytes: int | None = None
+    storage_capacity_bytes: int | None = None
+    storage_free_bytes: int | None = None
+    storage_used_percent: float | None = None
+    reserved_vcpu: int | None = None
+    reserved_cpu_mhz: int | None = None
+    reserved_memory_mb: int | None = None
+    reserved_storage_gb: int | None = None
+    reserved_storage_bytes: int | None = None
+    hosts: list[DashboardHostCapacityView]
+
+
+class VirtualizationCapacitySummaryView(m.View):
+    status: VirtualizationWidgetStatus
+    monitoring_enabled: bool
+    has_platforms: bool
+    has_data: bool
+    platforms: list[DashboardPlatformCapacityView]
+
+
+class DashboardProvisionedVmView(m.View):
+    moid: str
+    name: str
+    power_state: str
+    instance_id: str
+    instance_title: str
+    tenant: str | None = None
+    platform_id: str
+    platform_name: str
+    platform_kind: str
+    simulated: bool
+    folder_path: str
+    vcpu: int
+    memory_mb: int
+    storage_used_bytes: int
+    storage_provisioned_bytes: int
+    running_seconds: int | None = None
+    powered_on_since: datetime | None = None
+
+
+class ProvisionedVmsSummaryView(m.View):
+    may_view: bool
+    status: VirtualizationWidgetStatus
+    monitoring_enabled: bool
+    has_platforms: bool
+    has_data: bool
+    running: int | None = None
+    powered_off: int | None = None
+    suspended: int | None = None
+    total: int | None = None
+    counts_by_power_state: dict[str, int] | None = None
+    running_vcpu: int | None = None
+    running_memory_mb: int | None = None
+    running_storage_used_bytes: int | None = None
+    running_storage_provisioned_bytes: int | None = None
+    items: list[DashboardProvisionedVmView]
+
+
 class DashboardSummaryView(m.View):
     generated_at: datetime
     last_seq: int
@@ -253,6 +354,8 @@ class DashboardSummaryView(m.View):
     capacity_and_quota: CapacityQuotaSummaryView
     recent_activity: RecentActivitySummaryView
     orphaned_resources: OrphanedResourcesSummaryView
+    virtualization_capacity: VirtualizationCapacitySummaryView | None = None
+    provisioned_vms: ProvisionedVmsSummaryView
 
 
 class DashboardEventView(m.View):
@@ -277,6 +380,117 @@ def _dims_view(d: QuotaDimensions | None) -> QuotaDimensionsView | None:
         generator_ports=d.generator_ports,
         licenses=d.licenses,
         access_grants=d.access_grants,
+    )
+
+
+def _virt_capacity_view(
+    vc: VirtualizationCapacityFigures | None,
+) -> VirtualizationCapacitySummaryView | None:
+    if vc is None:
+        return None
+    return VirtualizationCapacitySummaryView(
+        status=vc.status,
+        monitoring_enabled=vc.monitoring_enabled,
+        has_platforms=vc.has_platforms,
+        has_data=vc.has_data,
+        platforms=[
+            DashboardPlatformCapacityView(
+                platform_id=p.platform_id,
+                name=p.name,
+                kind=p.kind,
+                simulated=p.simulated,
+                enabled=p.enabled,
+                status=p.status,
+                has_data=p.has_data,
+                linked_site=p.linked_site,
+                last_poll_at=p.last_poll_at,
+                last_good_poll_at=p.last_good_poll_at,
+                last_error_code=p.last_error_code,
+                hosts_connected=p.hosts_connected,
+                hosts_total=p.hosts_total,
+                physical_cores=p.physical_cores,
+                vms_running=p.vms_running,
+                vms_total=p.vms_total,
+                cpu_used_mhz=p.cpu_used_mhz,
+                cpu_capacity_mhz=p.cpu_capacity_mhz,
+                cpu_usage_percent=p.cpu_usage_percent,
+                memory_used_mb=p.memory_used_mb,
+                memory_capacity_mb=p.memory_capacity_mb,
+                memory_usage_percent=p.memory_usage_percent,
+                storage_used_bytes=p.storage_used_bytes,
+                storage_capacity_bytes=p.storage_capacity_bytes,
+                storage_free_bytes=p.storage_free_bytes,
+                storage_used_percent=p.storage_used_percent,
+                reserved_vcpu=p.reserved_vcpu,
+                reserved_cpu_mhz=p.reserved_cpu_mhz,
+                reserved_memory_mb=p.reserved_memory_mb,
+                reserved_storage_gb=p.reserved_storage_gb,
+                reserved_storage_bytes=p.reserved_storage_bytes,
+                hosts=[
+                    DashboardHostCapacityView(
+                        name=h.name,
+                        cluster=h.cluster,
+                        state=h.state,
+                        connection_state=h.connection_state,
+                        power_state=h.power_state,
+                        maintenance_mode=h.maintenance_mode,
+                        physical_cores=h.physical_cores,
+                        cpu_usage_percent=h.cpu_usage_percent,
+                        memory_usage_percent=h.memory_usage_percent,
+                        memory_total_mb=h.memory_total_mb,
+                        memory_used_mb=h.memory_used_mb,
+                        running_vms=h.running_vms,
+                        total_vms=h.total_vms,
+                        uptime_seconds=h.uptime_seconds,
+                    )
+                    for h in p.hosts
+                ],
+            )
+            for p in vc.platforms
+        ],
+    )
+
+
+def _provisioned_vms_view(pv: ProvisionedVmsFigures) -> ProvisionedVmsSummaryView:
+    return ProvisionedVmsSummaryView(
+        may_view=pv.may_view,
+        status=pv.status,
+        monitoring_enabled=pv.monitoring_enabled,
+        has_platforms=pv.has_platforms,
+        has_data=pv.has_data,
+        running=pv.running,
+        powered_off=pv.powered_off,
+        suspended=pv.suspended,
+        total=pv.total,
+        counts_by_power_state=(
+            dict(pv.counts_by_power_state) if pv.counts_by_power_state is not None else None
+        ),
+        running_vcpu=pv.running_vcpu,
+        running_memory_mb=pv.running_memory_mb,
+        running_storage_used_bytes=pv.running_storage_used_bytes,
+        running_storage_provisioned_bytes=pv.running_storage_provisioned_bytes,
+        items=[
+            DashboardProvisionedVmView(
+                moid=v.moid,
+                name=v.name,
+                power_state=v.power_state,
+                instance_id=v.instance_id,
+                instance_title=v.instance_title,
+                tenant=v.tenant,
+                platform_id=v.platform_id,
+                platform_name=v.platform_name,
+                platform_kind=v.platform_kind,
+                simulated=v.simulated,
+                folder_path=v.folder_path,
+                vcpu=v.vcpu,
+                memory_mb=v.memory_mb,
+                storage_used_bytes=v.storage_used_bytes,
+                storage_provisioned_bytes=v.storage_provisioned_bytes,
+                running_seconds=v.running_seconds,
+                powered_on_since=v.powered_on_since,
+            )
+            for v in pv.items
+        ],
     )
 
 
@@ -441,6 +655,8 @@ def _summary_view(s: DashboardSummary) -> DashboardSummaryView:
                 for o in s.orphaned_resources.items
             ],
         ),
+        virtualization_capacity=_virt_capacity_view(s.virtualization_capacity),
+        provisioned_vms=_provisioned_vms_view(s.provisioned_vms),
     )
 
 
@@ -477,9 +693,23 @@ def get_dashboard_summary(
             description="Platform administrators only: filter figures to a single tenant.",
         ),
     ] = None,
+    include_inactive_vms: Annotated[
+        bool,
+        Query(
+            description=(
+                "Include powered-off and suspended provisioned VMs alongside running VMs."
+            ),
+        ),
+    ] = True,
 ) -> DashboardSummaryView:
     _check_query_params(request, _SUMMARY_PARAMS)
-    return _summary_view(service.summary(g.principal, tenant=tenant))
+    return _summary_view(
+        service.summary(
+            g.principal,
+            tenant=tenant,
+            include_inactive_vms=include_inactive_vms,
+        )
+    )
 
 
 @router.get(

@@ -508,6 +508,37 @@
         "title": "AddressView",
         "type": "object"
       },
+      "AlarmCountersView": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "default": 0,
+            "title": "Error",
+            "type": "integer"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "warning": {
+            "default": 0,
+            "title": "Warning",
+            "type": "integer"
+          }
+        },
+        "title": "AlarmCountersView",
+        "type": "object"
+      },
+      "AlarmSeverity": {
+        "description": "Severity of a triggered vCenter alarm.",
+        "enum": [
+          "error",
+          "warning"
+        ],
+        "title": "AlarmSeverity",
+        "type": "string"
+      },
       "AreaView": {
         "additionalProperties": false,
         "properties": {
@@ -529,6 +560,294 @@
         ],
         "title": "AreaView",
         "type": "object"
+      },
+      "AssetSummaryRollupView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_count": {
+            "default": 0,
+            "title": "Cluster Count",
+            "type": "integer"
+          },
+          "clustered_host_count": {
+            "default": 0,
+            "title": "Clustered Host Count",
+            "type": "integer"
+          },
+          "connected_host_count": {
+            "default": 0,
+            "title": "Connected Host Count",
+            "type": "integer"
+          },
+          "cpu_capacity_mhz": {
+            "default": 0,
+            "title": "Cpu Capacity Mhz",
+            "type": "integer"
+          },
+          "cpu_usage_percent": {
+            "default": 0.0,
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "cpu_used_mhz": {
+            "default": 0,
+            "title": "Cpu Used Mhz",
+            "type": "integer"
+          },
+          "datacenter_count": {
+            "default": 0,
+            "title": "Datacenter Count",
+            "type": "integer"
+          },
+          "datastore_count": {
+            "default": 0,
+            "title": "Datastore Count",
+            "type": "integer"
+          },
+          "host_count": {
+            "default": 0,
+            "title": "Host Count",
+            "type": "integer"
+          },
+          "last_good_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Good Poll At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "memory_capacity_mb": {
+            "default": 0,
+            "title": "Memory Capacity Mb",
+            "type": "integer"
+          },
+          "memory_usage_percent": {
+            "default": 0.0,
+            "title": "Memory Usage Percent",
+            "type": "number"
+          },
+          "memory_used_mb": {
+            "default": 0,
+            "title": "Memory Used Mb",
+            "type": "integer"
+          },
+          "physical_cores": {
+            "default": 0,
+            "title": "Physical Cores",
+            "type": "integer"
+          },
+          "platform_count": {
+            "default": 0,
+            "title": "Platform Count",
+            "type": "integer"
+          },
+          "resource_pool_count": {
+            "default": 0,
+            "title": "Resource Pool Count",
+            "type": "integer"
+          },
+          "running_vm_count": {
+            "default": 0,
+            "title": "Running Vm Count",
+            "type": "integer"
+          },
+          "simulated_count": {
+            "default": 0,
+            "title": "Simulated Count",
+            "type": "integer"
+          },
+          "standalone_host_count": {
+            "default": 0,
+            "title": "Standalone Host Count",
+            "type": "integer"
+          },
+          "storage_capacity_bytes": {
+            "default": 0,
+            "title": "Storage Capacity Bytes",
+            "type": "integer"
+          },
+          "storage_free_bytes": {
+            "default": 0,
+            "title": "Storage Free Bytes",
+            "type": "integer"
+          },
+          "storage_used_bytes": {
+            "default": 0,
+            "title": "Storage Used Bytes",
+            "type": "integer"
+          },
+          "storage_used_percent": {
+            "default": 0.0,
+            "title": "Storage Used Percent",
+            "type": "number"
+          },
+          "vcenter_count": {
+            "default": 0,
+            "title": "Vcenter Count",
+            "type": "integer"
+          },
+          "vm_count": {
+            "default": 0,
+            "title": "Vm Count",
+            "type": "integer"
+          }
+        },
+        "title": "AssetSummaryRollupView",
+        "type": "object"
+      },
+      "AssetTreeNodeType": {
+        "description": "Hierarchy level of an Assets tree node (amendment A4.4).",
+        "enum": [
+          "platform_type",
+          "platform",
+          "datacenter",
+          "cluster",
+          "host"
+        ],
+        "title": "AssetTreeNodeType",
+        "type": "string"
+      },
+      "AssetTreeNodeView": {
+        "additionalProperties": false,
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTreeNodeView"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "datacenter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datacenter"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "host_count": {
+            "default": 0,
+            "title": "Host Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatformKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "node_type": {
+            "$ref": "#/components/schemas/AssetTreeNodeType"
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "running_vm_count": {
+            "default": 0,
+            "title": "Running Vm Count",
+            "type": "integer"
+          },
+          "simulated": {
+            "default": false,
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssetTreeStatusDot"
+          },
+          "status_label": {
+            "title": "Status Label",
+            "type": "string"
+          },
+          "vm_count": {
+            "default": 0,
+            "title": "Vm Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "node_type",
+          "status",
+          "status_label"
+        ],
+        "title": "AssetTreeNodeView",
+        "type": "object"
+      },
+      "AssetTreeStatusDot": {
+        "description": "Status dot token matching the T69 ``TreeView`` status palette.",
+        "enum": [
+          "ok",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
+        ],
+        "title": "AssetTreeStatusDot",
+        "type": "string"
       },
       "AssetView": {
         "additionalProperties": false,
@@ -1915,6 +2234,65 @@
         "title": "CloseoutView",
         "type": "object"
       },
+      "ClusterView": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_capacity_mhz": {
+            "title": "Cpu Capacity Mhz",
+            "type": "integer"
+          },
+          "cpu_usage_percent": {
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "cpu_used_mhz": {
+            "title": "Cpu Used Mhz",
+            "type": "integer"
+          },
+          "datacenter": {
+            "title": "Datacenter",
+            "type": "string"
+          },
+          "host_count": {
+            "title": "Host Count",
+            "type": "integer"
+          },
+          "memory_capacity_mb": {
+            "title": "Memory Capacity Mb",
+            "type": "integer"
+          },
+          "memory_usage_percent": {
+            "title": "Memory Usage Percent",
+            "type": "number"
+          },
+          "memory_used_mb": {
+            "title": "Memory Used Mb",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_cores": {
+            "title": "Physical Cores",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "datacenter",
+          "host_count",
+          "physical_cores",
+          "cpu_capacity_mhz",
+          "cpu_used_mhz",
+          "cpu_usage_percent",
+          "memory_capacity_mb",
+          "memory_used_mb",
+          "memory_usage_percent"
+        ],
+        "title": "ClusterView",
+        "type": "object"
+      },
       "ConnectionList": {
         "additionalProperties": false,
         "properties": {
@@ -2626,6 +3004,97 @@
         "title": "CreateScenarioRequest",
         "type": "object"
       },
+      "DashboardHostCapacityView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "connection_state": {
+            "title": "Connection State",
+            "type": "string"
+          },
+          "cpu_usage_percent": {
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "maintenance_mode": {
+            "title": "Maintenance Mode",
+            "type": "boolean"
+          },
+          "memory_total_mb": {
+            "title": "Memory Total Mb",
+            "type": "integer"
+          },
+          "memory_usage_percent": {
+            "title": "Memory Usage Percent",
+            "type": "number"
+          },
+          "memory_used_mb": {
+            "title": "Memory Used Mb",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_cores": {
+            "title": "Physical Cores",
+            "type": "integer"
+          },
+          "power_state": {
+            "title": "Power State",
+            "type": "string"
+          },
+          "running_vms": {
+            "title": "Running Vms",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "total_vms": {
+            "title": "Total Vms",
+            "type": "integer"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "connection_state",
+          "power_state",
+          "maintenance_mode",
+          "physical_cores",
+          "cpu_usage_percent",
+          "memory_usage_percent",
+          "memory_total_mb",
+          "memory_used_mb",
+          "running_vms",
+          "total_vms"
+        ],
+        "title": "DashboardHostCapacityView",
+        "type": "object"
+      },
       "DashboardIntegrationView": {
         "additionalProperties": false,
         "properties": {
@@ -2723,6 +3192,437 @@
         "title": "DashboardIntegrationView",
         "type": "object"
       },
+      "DashboardPlatformCapacityView": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_capacity_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Capacity Mhz"
+          },
+          "cpu_usage_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Usage Percent"
+          },
+          "cpu_used_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Used Mhz"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardHostCapacityView"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "hosts_connected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosts Connected"
+          },
+          "hosts_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hosts Total"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_good_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Good Poll At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "linked_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Site"
+          },
+          "memory_capacity_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Capacity Mb"
+          },
+          "memory_usage_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Usage Percent"
+          },
+          "memory_used_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Used Mb"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_cores": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Physical Cores"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "reserved_cpu_mhz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Cpu Mhz"
+          },
+          "reserved_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Memory Mb"
+          },
+          "reserved_storage_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Storage Bytes"
+          },
+          "reserved_storage_gb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Storage Gb"
+          },
+          "reserved_vcpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved Vcpu"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "storage_capacity_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Capacity Bytes"
+          },
+          "storage_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Free Bytes"
+          },
+          "storage_used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Used Bytes"
+          },
+          "storage_used_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Used Percent"
+          },
+          "vms_running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vms Running"
+          },
+          "vms_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vms Total"
+          }
+        },
+        "required": [
+          "platform_id",
+          "name",
+          "kind",
+          "simulated",
+          "enabled",
+          "status",
+          "has_data",
+          "hosts"
+        ],
+        "title": "DashboardPlatformCapacityView",
+        "type": "object"
+      },
+      "DashboardProvisionedVmView": {
+        "additionalProperties": false,
+        "properties": {
+          "folder_path": {
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "instance_title": {
+            "title": "Instance Title",
+            "type": "string"
+          },
+          "memory_mb": {
+            "title": "Memory Mb",
+            "type": "integer"
+          },
+          "moid": {
+            "title": "Moid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "title": "Platform Kind",
+            "type": "string"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "power_state": {
+            "title": "Power State",
+            "type": "string"
+          },
+          "powered_on_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Powered On Since"
+          },
+          "running_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Seconds"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "storage_provisioned_bytes": {
+            "title": "Storage Provisioned Bytes",
+            "type": "integer"
+          },
+          "storage_used_bytes": {
+            "title": "Storage Used Bytes",
+            "type": "integer"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "vcpu": {
+            "title": "Vcpu",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "moid",
+          "name",
+          "power_state",
+          "instance_id",
+          "instance_title",
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "folder_path",
+          "vcpu",
+          "memory_mb",
+          "storage_used_bytes",
+          "storage_provisioned_bytes"
+        ],
+        "title": "DashboardProvisionedVmView",
+        "type": "object"
+      },
       "DashboardSummaryView": {
         "additionalProperties": false,
         "properties": {
@@ -2750,6 +3650,9 @@
           "orphaned_resources": {
             "$ref": "#/components/schemas/OrphanedResourcesSummaryView"
           },
+          "provisioned_vms": {
+            "$ref": "#/components/schemas/ProvisionedVmsSummaryView"
+          },
           "recent_activity": {
             "$ref": "#/components/schemas/RecentActivitySummaryView"
           },
@@ -2758,6 +3661,16 @@
           },
           "scope": {
             "$ref": "#/components/schemas/ScopeView"
+          },
+          "virtualization_capacity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VirtualizationCapacitySummaryView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "vpn": {
             "$ref": "#/components/schemas/VpnSummaryView"
@@ -2774,7 +3687,8 @@
           "integrations",
           "capacity_and_quota",
           "recent_activity",
-          "orphaned_resources"
+          "orphaned_resources",
+          "provisioned_vms"
         ],
         "title": "DashboardSummaryView",
         "type": "object"
@@ -2848,6 +3762,134 @@
           "expires_at"
         ],
         "title": "DashboardVpnSessionView",
+        "type": "object"
+      },
+      "DatastoreList": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Items on this page.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatastoreView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Offset of the next page; null on the last.",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Items matching the filters and visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total",
+          "limit",
+          "offset",
+          "next_offset",
+          "items"
+        ],
+        "title": "DatastoreList",
+        "type": "object"
+      },
+      "DatastoreView": {
+        "additionalProperties": false,
+        "properties": {
+          "accessible": {
+            "title": "Accessible",
+            "type": "boolean"
+          },
+          "capacity_bytes": {
+            "title": "Capacity Bytes",
+            "type": "integer"
+          },
+          "clusters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clusters",
+            "type": "array"
+          },
+          "datacenter": {
+            "title": "Datacenter",
+            "type": "string"
+          },
+          "datastore_type": {
+            "title": "Datastore Type",
+            "type": "string"
+          },
+          "free_bytes": {
+            "title": "Free Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "used_bytes": {
+            "title": "Used Bytes",
+            "type": "integer"
+          },
+          "used_percent": {
+            "title": "Used Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "name",
+          "datacenter",
+          "datastore_type",
+          "capacity_bytes",
+          "free_bytes",
+          "used_bytes",
+          "used_percent",
+          "accessible",
+          "clusters"
+        ],
+        "title": "DatastoreView",
         "type": "object"
       },
       "DecisionRequest": {
@@ -3886,33 +4928,42 @@
         "title": "EntryView",
         "type": "object"
       },
-      "EventList": {
+      "EventCountersView": {
         "additionalProperties": false,
         "properties": {
-          "count": {
-            "title": "Count",
+          "error": {
+            "default": 0,
+            "title": "Error",
             "type": "integer"
           },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/EventView"
-            },
-            "title": "Items",
-            "type": "array"
+          "info": {
+            "default": 0,
+            "title": "Info",
+            "type": "integer"
           },
-          "last_seq": {
-            "description": "Pass as `after` (or Last-Event-ID) to resume.",
-            "title": "Last Seq",
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "warning": {
+            "default": 0,
+            "title": "Warning",
             "type": "integer"
           }
         },
-        "required": [
-          "items",
-          "count",
-          "last_seq"
-        ],
-        "title": "EventList",
+        "title": "EventCountersView",
         "type": "object"
+      },
+      "EventLevel": {
+        "description": "Severity level of a vCenter event.",
+        "enum": [
+          "error",
+          "warning",
+          "info"
+        ],
+        "title": "EventLevel",
+        "type": "string"
       },
       "EventView": {
         "additionalProperties": false,
@@ -4387,6 +5438,222 @@
           "count"
         ],
         "title": "HistoryView",
+        "type": "object"
+      },
+      "HostConnectionState": {
+        "description": "Connection state of an ESXi host in vCenter.",
+        "enum": [
+          "connected",
+          "disconnected",
+          "not_responding"
+        ],
+        "title": "HostConnectionState",
+        "type": "string"
+      },
+      "HostList": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Items on this page.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HostView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Offset of the next page; null on the last.",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Items matching the filters and visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total",
+          "limit",
+          "offset",
+          "next_offset",
+          "items"
+        ],
+        "title": "HostList",
+        "type": "object"
+      },
+      "HostPowerState": {
+        "description": "Power state of an ESXi host in vCenter.",
+        "enum": [
+          "powered_on",
+          "powered_off",
+          "stand_by",
+          "unknown"
+        ],
+        "title": "HostPowerState",
+        "type": "string"
+      },
+      "HostView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "connection_state": {
+            "$ref": "#/components/schemas/HostConnectionState"
+          },
+          "cpu_capacity_mhz": {
+            "title": "Cpu Capacity Mhz",
+            "type": "integer"
+          },
+          "cpu_model": {
+            "title": "Cpu Model",
+            "type": "string"
+          },
+          "cpu_sockets": {
+            "title": "Cpu Sockets",
+            "type": "integer"
+          },
+          "cpu_usage_percent": {
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "cpu_used_mhz": {
+            "title": "Cpu Used Mhz",
+            "type": "integer"
+          },
+          "datacenter": {
+            "title": "Datacenter",
+            "type": "string"
+          },
+          "esxi_version": {
+            "title": "Esxi Version",
+            "type": "string"
+          },
+          "logical_threads": {
+            "title": "Logical Threads",
+            "type": "integer"
+          },
+          "maintenance_mode": {
+            "title": "Maintenance Mode",
+            "type": "boolean"
+          },
+          "memory_total_mb": {
+            "title": "Memory Total Mb",
+            "type": "integer"
+          },
+          "memory_usage_percent": {
+            "title": "Memory Usage Percent",
+            "type": "number"
+          },
+          "memory_used_mb": {
+            "title": "Memory Used Mb",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "physical_cores": {
+            "title": "Physical Cores",
+            "type": "integer"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "power_state": {
+            "$ref": "#/components/schemas/HostPowerState"
+          },
+          "running_vms": {
+            "title": "Running Vms",
+            "type": "integer"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "standalone": {
+            "title": "Standalone",
+            "type": "boolean"
+          },
+          "total_vms": {
+            "title": "Total Vms",
+            "type": "integer"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          }
+        },
+        "required": [
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "name",
+          "datacenter",
+          "standalone",
+          "connection_state",
+          "power_state",
+          "maintenance_mode",
+          "esxi_version",
+          "cpu_model",
+          "cpu_sockets",
+          "physical_cores",
+          "logical_threads",
+          "cpu_capacity_mhz",
+          "cpu_used_mhz",
+          "cpu_usage_percent",
+          "memory_total_mb",
+          "memory_used_mb",
+          "memory_usage_percent",
+          "running_vms",
+          "total_vms"
+        ],
+        "title": "HostView",
         "type": "object"
       },
       "ImportScenarioRequest": {
@@ -5128,6 +6395,97 @@
         "title": "InvitedView",
         "type": "object"
       },
+      "IssueCode": {
+        "description": "Stable machine-readable codes for the 10 read-only issue rules of amendment A4.4.",
+        "enum": [
+          "platform_unreachable",
+          "platform_stale",
+          "host_disconnected",
+          "host_in_maintenance",
+          "host_cpu_high",
+          "host_memory_high",
+          "datastore_space_low",
+          "vm_powered_off_in_active_instance",
+          "vm_tools_not_running",
+          "unmanaged_vm_in_range_folder"
+        ],
+        "title": "IssueCode",
+        "type": "string"
+      },
+      "IssueRuleSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/IssueCode"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VirtualizationIssueView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/IssueSeverity"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "title",
+          "description",
+          "count",
+          "items"
+        ],
+        "title": "IssueRuleSummaryView",
+        "type": "object"
+      },
+      "IssueSeverity": {
+        "description": "Severity of a read-only virtualization monitoring issue (amendment A4.4).",
+        "enum": [
+          "error",
+          "warning",
+          "info"
+        ],
+        "title": "IssueSeverity",
+        "type": "string"
+      },
+      "IssueThresholdsView": {
+        "additionalProperties": false,
+        "properties": {
+          "datastore_used_percent": {
+            "title": "Datastore Used Percent",
+            "type": "integer"
+          },
+          "host_cpu_percent": {
+            "title": "Host Cpu Percent",
+            "type": "integer"
+          },
+          "host_memory_percent": {
+            "title": "Host Memory Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host_cpu_percent",
+          "host_memory_percent",
+          "datastore_used_percent"
+        ],
+        "title": "IssueThresholdsView",
+        "type": "object"
+      },
       "IssuedTokenView": {
         "additionalProperties": false,
         "properties": {
@@ -5164,6 +6522,48 @@
           "token"
         ],
         "title": "IssuedTokenView",
+        "type": "object"
+      },
+      "IssuesSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "counts_by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts By Severity",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VirtualizationIssueView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/IssueRuleSummaryView"
+            },
+            "title": "Rules",
+            "type": "array"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/IssueThresholdsView"
+          },
+          "total_issues": {
+            "title": "Total Issues",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "thresholds",
+          "total_issues",
+          "counts_by_severity",
+          "rules",
+          "items"
+        ],
+        "title": "IssuesSummaryView",
         "type": "object"
       },
       "ItemList": {
@@ -6263,6 +7663,251 @@
         "title": "PlanSummary",
         "type": "object"
       },
+      "PlatformAssetSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "reserved_memory_mb": {
+            "default": 0,
+            "title": "Reserved Memory Mb",
+            "type": "integer"
+          },
+          "reserved_storage_gb": {
+            "default": 0,
+            "title": "Reserved Storage Gb",
+            "type": "integer"
+          },
+          "reserved_vcpu": {
+            "default": 0,
+            "title": "Reserved Vcpu",
+            "type": "integer"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlatformStatus"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AssetSummaryRollupView"
+          }
+        },
+        "required": [
+          "platform_id",
+          "name",
+          "kind",
+          "simulated",
+          "status",
+          "has_data",
+          "summary"
+        ],
+        "title": "PlatformAssetSummaryView",
+        "type": "object"
+      },
+      "PlatformDetailView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_count": {
+            "title": "Cluster Count",
+            "type": "integer"
+          },
+          "clustered_host_count": {
+            "title": "Clustered Host Count",
+            "type": "integer"
+          },
+          "clusters": {
+            "items": {
+              "$ref": "#/components/schemas/ClusterView"
+            },
+            "title": "Clusters",
+            "type": "array"
+          },
+          "connected_host_count": {
+            "title": "Connected Host Count",
+            "type": "integer"
+          },
+          "cpu_capacity_mhz": {
+            "title": "Cpu Capacity Mhz",
+            "type": "integer"
+          },
+          "cpu_usage_percent": {
+            "title": "Cpu Usage Percent",
+            "type": "number"
+          },
+          "cpu_used_mhz": {
+            "title": "Cpu Used Mhz",
+            "type": "integer"
+          },
+          "datacenters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Datacenters",
+            "type": "array"
+          },
+          "datastore_count": {
+            "title": "Datastore Count",
+            "type": "integer"
+          },
+          "datastores": {
+            "items": {
+              "$ref": "#/components/schemas/DatastoreView"
+            },
+            "title": "Datastores",
+            "type": "array"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "host_count": {
+            "title": "Host Count",
+            "type": "integer"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/HostView"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "issue_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Issue Counts",
+            "type": "object"
+          },
+          "memory_capacity_mb": {
+            "title": "Memory Capacity Mb",
+            "type": "integer"
+          },
+          "memory_usage_percent": {
+            "title": "Memory Usage Percent",
+            "type": "number"
+          },
+          "memory_used_mb": {
+            "title": "Memory Used Mb",
+            "type": "integer"
+          },
+          "partial": {
+            "default": false,
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "physical_cores": {
+            "title": "Physical Cores",
+            "type": "integer"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/PlatformView"
+          },
+          "range_folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Folder"
+          },
+          "reserved_memory_mb": {
+            "title": "Reserved Memory Mb",
+            "type": "integer"
+          },
+          "reserved_storage_gb": {
+            "title": "Reserved Storage Gb",
+            "type": "integer"
+          },
+          "reserved_vcpu": {
+            "title": "Reserved Vcpu",
+            "type": "integer"
+          },
+          "resource_pool_count": {
+            "title": "Resource Pool Count",
+            "type": "integer"
+          },
+          "running_vm_count": {
+            "title": "Running Vm Count",
+            "type": "integer"
+          },
+          "standalone_host_count": {
+            "title": "Standalone Host Count",
+            "type": "integer"
+          },
+          "storage_capacity_bytes": {
+            "title": "Storage Capacity Bytes",
+            "type": "integer"
+          },
+          "storage_free_bytes": {
+            "title": "Storage Free Bytes",
+            "type": "integer"
+          },
+          "storage_used_bytes": {
+            "title": "Storage Used Bytes",
+            "type": "integer"
+          },
+          "storage_used_percent": {
+            "title": "Storage Used Percent",
+            "type": "number"
+          },
+          "vm_count": {
+            "title": "Vm Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "platform",
+          "has_data",
+          "datacenters",
+          "resource_pool_count",
+          "cluster_count",
+          "host_count",
+          "clustered_host_count",
+          "standalone_host_count",
+          "connected_host_count",
+          "datastore_count",
+          "vm_count",
+          "running_vm_count",
+          "physical_cores",
+          "cpu_capacity_mhz",
+          "cpu_used_mhz",
+          "cpu_usage_percent",
+          "memory_capacity_mb",
+          "memory_used_mb",
+          "memory_usage_percent",
+          "storage_capacity_bytes",
+          "storage_used_bytes",
+          "storage_free_bytes",
+          "storage_used_percent",
+          "reserved_vcpu",
+          "reserved_memory_mb",
+          "reserved_storage_gb",
+          "clusters",
+          "hosts",
+          "datastores",
+          "issue_counts"
+        ],
+        "title": "PlatformDetailView",
+        "type": "object"
+      },
       "PlatformKind": {
         "description": "Hypervisor / provider kind of a virtualization platform (decision D22, amendment A4.4).",
         "enum": [
@@ -6512,6 +8157,33 @@
           "types"
         ],
         "title": "PlatformTypeList",
+        "type": "object"
+      },
+      "PlatformTypeSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/AssetSummaryRollupView"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "simulated",
+          "summary"
+        ],
+        "title": "PlatformTypeSummaryView",
         "type": "object"
       },
       "PlatformTypeView": {
@@ -7403,6 +9075,196 @@
           "reservation_id"
         ],
         "title": "ProvisionRequest",
+        "type": "object"
+      },
+      "ProvisionedVmsRollupView": {
+        "additionalProperties": false,
+        "properties": {
+          "powered_off_vm_count": {
+            "default": 0,
+            "title": "Powered Off Vm Count",
+            "type": "integer"
+          },
+          "running_memory_mb": {
+            "default": 0,
+            "title": "Running Memory Mb",
+            "type": "integer"
+          },
+          "running_storage_provisioned_bytes": {
+            "default": 0,
+            "title": "Running Storage Provisioned Bytes",
+            "type": "integer"
+          },
+          "running_storage_used_bytes": {
+            "default": 0,
+            "title": "Running Storage Used Bytes",
+            "type": "integer"
+          },
+          "running_vcpu": {
+            "default": 0,
+            "title": "Running Vcpu",
+            "type": "integer"
+          },
+          "running_vm_count": {
+            "default": 0,
+            "title": "Running Vm Count",
+            "type": "integer"
+          },
+          "suspended_vm_count": {
+            "default": 0,
+            "title": "Suspended Vm Count",
+            "type": "integer"
+          },
+          "vm_count": {
+            "default": 0,
+            "title": "Vm Count",
+            "type": "integer"
+          }
+        },
+        "title": "ProvisionedVmsRollupView",
+        "type": "object"
+      },
+      "ProvisionedVmsSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "counts_by_power_state": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts By Power State"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "has_platforms": {
+            "title": "Has Platforms",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardProvisionedVmView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "may_view": {
+            "title": "May View",
+            "type": "boolean"
+          },
+          "monitoring_enabled": {
+            "title": "Monitoring Enabled",
+            "type": "boolean"
+          },
+          "powered_off": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Powered Off"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running"
+          },
+          "running_memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Memory Mb"
+          },
+          "running_storage_provisioned_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Storage Provisioned Bytes"
+          },
+          "running_storage_used_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Storage Used Bytes"
+          },
+          "running_vcpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Vcpu"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VirtualizationWidgetStatus"
+          },
+          "suspended": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "may_view",
+          "status",
+          "monitoring_enabled",
+          "has_platforms",
+          "has_data",
+          "items"
+        ],
+        "title": "ProvisionedVmsSummaryView",
         "type": "object"
       },
       "PublishDraftRequest": {
@@ -12688,6 +14550,232 @@
         "title": "UserView",
         "type": "object"
       },
+      "UtilizationGranularity": {
+        "description": "Sample resolution backing a utilization chart query.",
+        "enum": [
+          "raw",
+          "hourly"
+        ],
+        "title": "UtilizationGranularity",
+        "type": "string"
+      },
+      "UtilizationLevel": {
+        "description": "Requested aggregation level for CPU / memory utilization series.",
+        "enum": [
+          "auto",
+          "cluster",
+          "host",
+          "platform"
+        ],
+        "title": "UtilizationLevel",
+        "type": "string"
+      },
+      "UtilizationPointView": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value"
+        ],
+        "title": "UtilizationPointView",
+        "type": "object"
+      },
+      "UtilizationRange": {
+        "description": "Supported utilization chart time windows (amendment A4.4).",
+        "enum": [
+          "1h",
+          "24h",
+          "7d",
+          "30d"
+        ],
+        "title": "UtilizationRange",
+        "type": "string"
+      },
+      "UtilizationSeriesView": {
+        "additionalProperties": false,
+        "properties": {
+          "average_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Value"
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "datacenter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datacenter"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "peak_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Value"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/UtilizationPointView"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "subject_kind": {
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "subject_name": {
+            "title": "Subject Name",
+            "type": "string"
+          },
+          "unit": {
+            "default": "%",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "platform_id",
+          "platform_name",
+          "simulated",
+          "subject_kind",
+          "subject_name",
+          "points"
+        ],
+        "title": "UtilizationSeriesView",
+        "type": "object"
+      },
+      "UtilizationView": {
+        "additionalProperties": false,
+        "properties": {
+          "cpu_series": {
+            "items": {
+              "$ref": "#/components/schemas/UtilizationSeriesView"
+            },
+            "title": "Cpu Series",
+            "type": "array"
+          },
+          "datastore_series": {
+            "items": {
+              "$ref": "#/components/schemas/UtilizationSeriesView"
+            },
+            "title": "Datastore Series",
+            "type": "array"
+          },
+          "granularity": {
+            "$ref": "#/components/schemas/UtilizationGranularity"
+          },
+          "history_days": {
+            "title": "History Days",
+            "type": "integer"
+          },
+          "memory_series": {
+            "items": {
+              "$ref": "#/components/schemas/UtilizationSeriesView"
+            },
+            "title": "Memory Series",
+            "type": "array"
+          },
+          "range": {
+            "$ref": "#/components/schemas/UtilizationRange"
+          },
+          "subject_kind": {
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "window_end": {
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "range",
+          "granularity",
+          "history_days",
+          "window_start",
+          "window_end",
+          "subject_kind",
+          "cpu_series",
+          "memory_series",
+          "datastore_series"
+        ],
+        "title": "UtilizationView",
+        "type": "object"
+      },
       "VendorAccessRequestBody": {
         "additionalProperties": false,
         "properties": {
@@ -13362,6 +15450,459 @@
         "title": "VideoView",
         "type": "object"
       },
+      "VirtualizationAlarmView": {
+        "additionalProperties": false,
+        "properties": {
+          "alarm_key": {
+            "title": "Alarm Key",
+            "type": "string"
+          },
+          "entity_kind": {
+            "title": "Entity Kind",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AlarmSeverity"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "triggered_at": {
+            "format": "date-time",
+            "title": "Triggered At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "alarm_key",
+          "entity_kind",
+          "entity_name",
+          "name",
+          "severity",
+          "triggered_at"
+        ],
+        "title": "VirtualizationAlarmView",
+        "type": "object"
+      },
+      "VirtualizationCapacitySummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "has_platforms": {
+            "title": "Has Platforms",
+            "type": "boolean"
+          },
+          "monitoring_enabled": {
+            "title": "Monitoring Enabled",
+            "type": "boolean"
+          },
+          "platforms": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardPlatformCapacityView"
+            },
+            "title": "Platforms",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VirtualizationWidgetStatus"
+          }
+        },
+        "required": [
+          "status",
+          "monitoring_enabled",
+          "has_platforms",
+          "has_data",
+          "platforms"
+        ],
+        "title": "VirtualizationCapacitySummaryView",
+        "type": "object"
+      },
+      "VirtualizationDataStatus": {
+        "description": "Explicit readiness / freshness state for virtualization summary panels (A4.4, A4.5).",
+        "enum": [
+          "ok",
+          "stale",
+          "unreachable",
+          "no_platforms",
+          "monitoring_off",
+          "no_data"
+        ],
+        "title": "VirtualizationDataStatus",
+        "type": "string"
+      },
+      "VirtualizationEventView": {
+        "additionalProperties": false,
+        "properties": {
+          "entity_kind": {
+            "title": "Entity Kind",
+            "type": "string"
+          },
+          "entity_name": {
+            "title": "Entity Name",
+            "type": "string"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/EventLevel"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "event_id",
+          "occurred_at",
+          "level",
+          "entity_kind",
+          "entity_name",
+          "message"
+        ],
+        "title": "VirtualizationEventView",
+        "type": "object"
+      },
+      "VirtualizationIssueView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "code": {
+            "$ref": "#/components/schemas/IssueCode"
+          },
+          "datacenter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datacenter"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "folder_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Path"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Id"
+          },
+          "instance_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Title"
+          },
+          "observed_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Value"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/IssueSeverity"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "subject_name": {
+            "title": "Subject Name",
+            "type": "string"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "threshold_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Value"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated",
+          "subject_kind",
+          "subject_id",
+          "subject_name",
+          "detail"
+        ],
+        "title": "VirtualizationIssueView",
+        "type": "object"
+      },
+      "VirtualizationSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "by_platform": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAssetSummaryView"
+            },
+            "title": "By Platform",
+            "type": "array"
+          },
+          "by_platform_type": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformTypeSummaryView"
+            },
+            "title": "By Platform Type",
+            "type": "array"
+          },
+          "has_data": {
+            "title": "Has Data",
+            "type": "boolean"
+          },
+          "has_platforms": {
+            "title": "Has Platforms",
+            "type": "boolean"
+          },
+          "last_seq": {
+            "default": 0,
+            "title": "Last Seq",
+            "type": "integer"
+          },
+          "monitoring_enabled": {
+            "title": "Monitoring Enabled",
+            "type": "boolean"
+          },
+          "overall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSummaryRollupView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provisioned_vms": {
+            "$ref": "#/components/schemas/ProvisionedVmsRollupView"
+          },
+          "scope": {
+            "enum": [
+              "platform",
+              "tenant"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VirtualizationDataStatus"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "scope",
+          "monitoring_enabled",
+          "has_platforms",
+          "has_data",
+          "simulated",
+          "status",
+          "provisioned_vms"
+        ],
+        "title": "VirtualizationSummaryView",
+        "type": "object"
+      },
+      "VirtualizationTreeView": {
+        "additionalProperties": false,
+        "properties": {
+          "has_platforms": {
+            "title": "Has Platforms",
+            "type": "boolean"
+          },
+          "monitoring_enabled": {
+            "title": "Monitoring Enabled",
+            "type": "boolean"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/AssetTreeNodeView"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "monitoring_enabled",
+          "has_platforms"
+        ],
+        "title": "VirtualizationTreeView",
+        "type": "object"
+      },
+      "VirtualizationWidgetStatus": {
+        "description": "Explicit readiness/data status for dashboard virtualization widgets (amendment A4.5, T77).",
+        "enum": [
+          "ok",
+          "stale",
+          "no_platforms",
+          "monitoring_off",
+          "no_data"
+        ],
+        "title": "VirtualizationWidgetStatus",
+        "type": "string"
+      },
       "Visibility": {
         "description": "Who can see a scenario, definition, library entry or connection (T39, D7/D9).",
         "enum": [
@@ -13372,6 +15913,304 @@
         ],
         "title": "Visibility",
         "type": "string"
+      },
+      "VmList": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "Items on this page.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VmView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Offset of the next page; null on the last.",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Items matching the filters and visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total",
+          "limit",
+          "offset",
+          "next_offset",
+          "items"
+        ],
+        "title": "VmList",
+        "type": "object"
+      },
+      "VmPowerState": {
+        "description": "Power state of a virtual machine in vCenter.",
+        "enum": [
+          "powered_on",
+          "powered_off",
+          "suspended"
+        ],
+        "title": "VmPowerState",
+        "type": "string"
+      },
+      "VmToolsStatus": {
+        "description": "Guest tools running/installation status of a virtual machine.",
+        "enum": [
+          "running",
+          "not_running",
+          "not_installed",
+          "unknown"
+        ],
+        "title": "VmToolsStatus",
+        "type": "string"
+      },
+      "VmView": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cluster"
+          },
+          "datacenter": {
+            "title": "Datacenter",
+            "type": "string"
+          },
+          "folder_path": {
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "guest_os_family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Os Family"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Id"
+          },
+          "instance_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance State"
+          },
+          "instance_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Title"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "memory_mb": {
+            "title": "Memory Mb",
+            "type": "integer"
+          },
+          "moid": {
+            "title": "Moid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_kind": {
+            "$ref": "#/components/schemas/PlatformKind"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "power_state": {
+            "$ref": "#/components/schemas/VmPowerState"
+          },
+          "powered_on_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Powered On Since"
+          },
+          "resource_pool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Pool"
+          },
+          "running_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running Seconds"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Id"
+          },
+          "scenario_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scenario Title"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "storage_provisioned_bytes": {
+            "title": "Storage Provisioned Bytes",
+            "type": "integer"
+          },
+          "storage_used_bytes": {
+            "title": "Storage Used Bytes",
+            "type": "integer"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "tools_status": {
+            "$ref": "#/components/schemas/VmToolsStatus"
+          },
+          "vcpu": {
+            "title": "Vcpu",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "moid",
+          "name",
+          "power_state",
+          "folder_path",
+          "datacenter",
+          "vcpu",
+          "memory_mb",
+          "storage_provisioned_bytes",
+          "storage_used_bytes",
+          "tools_status",
+          "managed",
+          "platform_id",
+          "platform_name",
+          "platform_kind",
+          "simulated"
+        ],
+        "title": "VmView",
+        "type": "object"
       },
       "VpnProtocol": {
         "enum": [
@@ -13607,6 +16446,34 @@
           "status"
         ],
         "title": "WorkflowView",
+        "type": "object"
+      },
+      "cyberrange__api__routers__instances__EventList": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EventView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "last_seq": {
+            "description": "Pass as `after` (or Last-Event-ID) to resume.",
+            "title": "Last Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "count",
+          "last_seq"
+        ],
+        "title": "EventList",
         "type": "object"
       },
       "cyberrange__api__routers__instances__GrantView": {
@@ -14017,6 +16884,74 @@
           "users"
         ],
         "title": "SharingView",
+        "type": "object"
+      },
+      "cyberrange__api__routers__virtualization__EventList": {
+        "additionalProperties": false,
+        "properties": {
+          "alarm_counters": {
+            "$ref": "#/components/schemas/AlarmCountersView"
+          },
+          "alarms": {
+            "items": {
+              "$ref": "#/components/schemas/VirtualizationAlarmView"
+            },
+            "title": "Alarms",
+            "type": "array"
+          },
+          "count": {
+            "description": "Items on this page.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/EventCountersView"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VirtualizationEventView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Offset of the next page; null on the last.",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Items matching the filters and visible to the caller.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total",
+          "limit",
+          "offset",
+          "next_offset",
+          "items",
+          "counters",
+          "alarms",
+          "alarm_counters"
+        ],
+        "title": "EventList",
         "type": "object"
       }
     },
@@ -16981,6 +19916,18 @@
               "description": "Platform administrators only: filter figures to a single tenant.",
               "title": "Tenant"
             }
+          },
+          {
+            "description": "Include powered-off and suspended provisioned VMs alongside running VMs.",
+            "in": "query",
+            "name": "include_inactive_vms",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include powered-off and suspended provisioned VMs alongside running VMs.",
+              "title": "Include Inactive Vms",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -19055,7 +22002,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EventList"
+                  "$ref": "#/components/schemas/cyberrange__api__routers__instances__EventList"
                 }
               }
             },
@@ -40026,6 +42973,1042 @@
         ]
       }
     },
+    "/api/v1/virtualization/datastores": {
+      "get": {
+        "operationId": "list_virtualization_datastores_api_v1_virtualization_datastores_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datastore_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datastore Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "accessible",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accessible"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Simulated"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatastoreList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Paginated datastores across monitored platforms (platform administrators only)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/events": {
+      "get": {
+        "operationId": "list_virtualization_events_api_v1_virtualization_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/EventLevel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "entity_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Simulated"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cyberrange__api__routers__virtualization__EventList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Bounded triggered alarms and time-ordered, paged, text-screened events (T76 c7)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/hosts": {
+      "get": {
+        "operationId": "list_virtualization_hosts_api_v1_virtualization_hosts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "standalone",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Standalone"
+            }
+          },
+          {
+            "in": "query",
+            "name": "connection_state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HostConnectionState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Connection State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "power_state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HostPowerState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Power State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "maintenance_mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Maintenance Mode"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Simulated"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Paginated ESXi hosts across monitored platforms (platform administrators only)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/issues": {
+      "get": {
+        "operationId": "get_virtualization_issues_api_v1_virtualization_issues_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/IssueCode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/IssueSeverity"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuesSummaryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Read-only rule-based potential issues with live Settings thresholds (T76 c3)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
     "/api/v1/virtualization/platform-types": {
       "get": {
         "operationId": "list_platform_types_api_v1_virtualization_platform_types_get",
@@ -40523,6 +44506,96 @@
           }
         },
         "summary": "Delete a monitor-only platform's own records and snapshots (vCenter is untouched)",
+        "tags": [
+          "virtualization"
+        ]
+      },
+      "get": {
+        "operationId": "get_platform_detail_api_v1_virtualization_platforms__platform_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "platform_id",
+            "required": true,
+            "schema": {
+              "title": "Platform Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformDetailView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Detailed read-only capacity, clusters, hosts, datastores, and issue counts",
         "tags": [
           "virtualization"
         ]
@@ -41150,6 +45223,970 @@
           }
         },
         "summary": "Stateless read-only probe for a candidate virtualization platform connection",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/stream": {
+      "get": {
+        "description": "Deliver one SSE event per completed poll visible to the caller, then close cleanly.",
+        "operationId": "stream_virtualization_api_v1_virtualization_stream_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "description": "Platform administrators only: stream updates for a single tenant.",
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Platform administrators only: stream updates for a single tenant.",
+              "title": "Tenant"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Virtualization poll stream as server-sent events (Last-Event-ID or `after`)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/summary": {
+      "get": {
+        "operationId": "get_virtualization_summary_api_v1_virtualization_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualizationSummaryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Asset summary overall, per platform type, and per platform (A4.4, T76 c1)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/tree": {
+      "get": {
+        "operationId": "get_virtualization_tree_api_v1_virtualization_tree_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualizationTreeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Hierarchical Assets tree (platform type -> platform -> datacenter -> cluster -> host)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/utilization": {
+      "get": {
+        "operationId": "get_virtualization_utilization_api_v1_virtualization_utilization_get",
+        "parameters": [
+          {
+            "description": "Time range: 1h, 24h, 7d, or 30d.",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UtilizationRange",
+              "default": "24h",
+              "description": "Time range: 1h, 24h, 7d, or 30d."
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
+            }
+          },
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/UtilizationLevel",
+              "default": "auto"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UtilizationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Top-5 busiest CPU %, memory %, and datastore used % history series (T76 c2)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/vms": {
+      "get": {
+        "operationId": "list_virtualization_vms_api_v1_virtualization_vms_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PlatformKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "datacenter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Datacenter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cluster",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cluster"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
+            }
+          },
+          {
+            "in": "query",
+            "name": "power_state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VmPowerState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Power State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 63,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant"
+            }
+          },
+          {
+            "in": "query",
+            "name": "instance_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Instance Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "managed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Managed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulated",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Simulated"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Paginated VMs with instance/tenant ownership and O(1) store-call budget (T76 c4, c5)",
         "tags": [
           "virtualization"
         ]

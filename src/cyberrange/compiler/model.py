@@ -38,7 +38,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from cyberrange.adapters import AdapterRequest, Effect, LifecyclePhase, is_operation
+from cyberrange.adapters import AdapterRequest, ConnectionRef, Effect, LifecyclePhase, is_operation
 from cyberrange.domain import (
     AdapterPin,
     CorrelationId,
@@ -169,6 +169,8 @@ class PlanStep(DomainModel):
     summary: Reason = ""
     realisation: DefinitionBinding | None = None
     """Set for the step that creates (or, in teardown, removes) a definition-backed node."""
+    connections: FrozenMap[Name, ConnectionRef] = Field(default_factory=dict)
+    """Connection references carried by this step into ``WorkloadContext.connections``."""
 
     @model_validator(mode="after")
     def _check(self) -> PlanStep:
@@ -404,6 +406,8 @@ class ExecutionPlan(DomainModel):
     compiled_at: UtcDatetime
     expected_results: tuple[ExpectedNodeResult, ...] = ()
     """Declared outputs of every definition-backed node, sorted by node (T44)."""
+    connections: FrozenMap[Name, ConnectionRef] = Field(default_factory=dict)
+    """Scenario/instance connection references carried into ``WorkloadContext.connections``."""
 
     @model_validator(mode="after")
     def _check(self) -> ExecutionPlan:

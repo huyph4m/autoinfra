@@ -51,12 +51,13 @@ Notes for consumers (T13, T16):
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from cyberrange.access import AccessPolicy, RouteMatrix
-from cyberrange.adapters import AdapterRegistry, RegisteredAdapter
+from cyberrange.adapters import AdapterRegistry, ConnectionRef, RegisteredAdapter
 from cyberrange.compiler import placement as placement_mod
 from cyberrange.compiler import planner
 from cyberrange.compiler.access_wiring import (
@@ -162,10 +163,12 @@ class TopologyCompiler:
         definitions: DefinitionSource | None = None,
         default_expiry: ExpiryPolicy = DEFAULT_EXPIRY_POLICY,
         site_expiry: Mapping[str, ExpiryPolicy] | None = None,
+        connection_resolver: Callable[[str, str], ConnectionRef] | None = None,
     ) -> None:
         self._definitions = definitions
         self._default_expiry = default_expiry
         self._site_expiry = dict(site_expiry or {})
+        self._connection_resolver = connection_resolver
         self._route_matrices: RouteMatrixSource = (
             route_matrices if route_matrices is not None else MissingRouteMatrixSource()
         )
@@ -192,7 +195,9 @@ class TopologyCompiler:
         idempotency_key: str | None = None,
         access_grants: Sequence[AccessGrantSpec] = (),
         expiry: ExpiryPolicy | None = None,
-        connection: str | None = None,
+        connection: str | ConnectionRef | None = None,
+        vpn_gateway: ConnectionRef | None = None,
+        connections: Mapping[str, ConnectionRef] | None = None,
     ) -> CompileResult:
         """Compile ``revision`` into an execution plan, reserving and allocating resources.
 
@@ -230,9 +235,18 @@ class TopologyCompiler:
             raise
         try:
             grants = self._require_valid_grants(revision, access_grants)
-        except CompilationError as exc:
+            plan_connections, connection_id = self._resolve_connections(
+                revision,
+                topology.tenant,
+                connection=connection,
+                vpn_gateway=vpn_gateway,
+                connections=connections,
+            )
+        except CyberRangeError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise
+        gateway_ref = plan_connections.get("vpn_gateway")
+        emit_grants = bool(grants and gateway_ref is not None)
 
         # Idempotency is caller-opt-in: with an idempotency key a repeated compile replays
         # the same held reservation and never allocates twice (safety invariant 4). We find
@@ -262,6 +276,7 @@ class TopologyCompiler:
                     for s in self._inventory.sites
                     if self._registry.find(family=AdapterFamily.ACCESS, site=s.name)
                 ),
+                needs_access=emit_grants,
             )
         except CompilationError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
@@ -269,8 +284,16 @@ class TopologyCompiler:
         site = self._inventory.site(site_placement.site)
 
         try:
-            bound = self._bind_adapters(topology, site)
-            self._require_supported_operations(revision, topology, site, site_placement, bound)
+            bound = self._bind_adapters(topology, site, needs_access=emit_grants)
+            self._require_supported_operations(
+                revision,
+                topology,
+                site,
+                site_placement,
+                bound,
+                grant_specs=grants if emit_grants else (),
+                vpn_gateway=gateway_ref if emit_grants else None,
+            )
         except CyberRangeError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise
@@ -314,6 +337,11 @@ class TopologyCompiler:
             )
             live_allocations = self._allocations.list(reservation_id=reservation_id)
             matrices = self._resolve_matrices(revision, topology, site, reservation, window)
+            resolved_grants = (
+                self._resolve_grants(revision, topology, reservation, window, grants)
+                if emit_grants
+                else ()
+            )
             steps, teardown, connectivity, adapters = planner.build_program(
                 topology,
                 site,
@@ -324,7 +352,9 @@ class TopologyCompiler:
                 reservation_id=reservation_id,
                 matrices=matrices,
                 definitions=resolved,
-                connection=connection,
+                connection=connection_id,
+                grants=resolved_grants,
+                vpn_gateway=gateway_ref,
             )
             plan = ExecutionPlan(
                 id=self._ids.new_id(IdPrefix.EXECUTION_PLAN),
@@ -341,6 +371,7 @@ class TopologyCompiler:
                 connectivity=connectivity,
                 compiled_at=self._clock.now(),
                 expected_results=_expected_results(resolved),
+                connections=plan_connections,
             )
         except Exception as exc:
             # Anything after the reservation is made - a domain error, a planner bug, or a
@@ -440,9 +471,12 @@ class TopologyCompiler:
 
     # -- adapter binding ------------------------------------------------------------
 
-    def _bind_adapters(self, topology: Any, site: Any) -> dict[AdapterFamily, RegisteredAdapter]:
+    def _bind_adapters(
+        self, topology: Any, site: Any, *, needs_access: bool = False
+    ) -> dict[AdapterFamily, RegisteredAdapter]:
         bound: dict[AdapterFamily, RegisteredAdapter] = {}
-        for family in sorted(placement_mod.required_families(topology), key=lambda f: f.value):
+        families = placement_mod.required_families(topology, needs_access=needs_access)
+        for family in sorted(families, key=lambda f: f.value):
             if family in _COMPUTE_NETWORK:
                 bound[family] = self._registry.for_provider(
                     family, site.provider.value, site=site.name
@@ -527,6 +561,103 @@ class TopologyCompiler:
             )
         return matrices
 
+    def _resolve_connections(
+        self,
+        revision: TopologyRevision,
+        tenant: str,
+        *,
+        connection: str | ConnectionRef | None,
+        vpn_gateway: ConnectionRef | None,
+        connections: Mapping[str, ConnectionRef] | None,
+    ) -> tuple[dict[str, ConnectionRef], str | None]:
+        out: dict[str, ConnectionRef] = {}
+        if connections is not None:
+            for key, ref in sorted(connections.items()):
+                if key != ref.connection_type:
+                    raise CompilationError(
+                        f"connection key {key!r} does not match reference type "
+                        f"{ref.connection_type!r}",
+                        code="connection_type_mismatch",
+                        source_revision_id=revision.id,
+                        details={"expected": key, "actual": ref.connection_type},
+                    )
+                out[key] = ref
+
+        def _put(ref: ConnectionRef) -> None:
+            existing = out.get(ref.connection_type)
+            if existing is not None and existing != ref:
+                raise CompilationError(
+                    f"conflicting {ref.connection_type!r} connections supplied to compile",
+                    code="connection_conflict",
+                    source_revision_id=revision.id,
+                    details={"connection_type": ref.connection_type},
+                )
+            out[ref.connection_type] = ref
+
+        if vpn_gateway is not None:
+            if vpn_gateway.connection_type != "vpn_gateway":
+                raise CompilationError(
+                    "vpn_gateway connection reference must have connection_type 'vpn_gateway'",
+                    code="connection_type_mismatch",
+                    source_revision_id=revision.id,
+                    details={"expected": "vpn_gateway", "actual": vpn_gateway.connection_type},
+                )
+            _put(vpn_gateway)
+
+        connection_id: str | None = None
+        if isinstance(connection, ConnectionRef):
+            connection_id = connection.connection_id
+            _put(connection)
+        elif isinstance(connection, str):
+            connection_id = connection
+            if self._connection_resolver is not None:
+                _put(self._connection_resolver(tenant, connection))
+        return out, connection_id
+
+    def _resolve_grants(
+        self,
+        revision: TopologyRevision,
+        topology: Any,
+        reservation: ReservationRecord,
+        window: TimeWindow,
+        grants: tuple[AccessGrantSpec, ...],
+    ) -> tuple[planner.ResolvedGrant, ...]:
+        scope = self._address_space.scope(reservation.id, topology, client_pool="10.99.0.0/24")
+        now = self._clock.now()
+        max_end = now + timedelta(seconds=self._access_policy.max_ttl_seconds)
+        expires_at = min(window.end, max_end)
+        if expires_at <= now:
+            raise CompilationError(
+                "reservation window ends in the past; access grants cannot be issued",
+                code="access_grant_invalid",
+                source_revision_id=revision.id,
+            )
+        resolved: list[planner.ResolvedGrant] = []
+        for spec in grants:
+            prefixes: list[str] = []
+            unassignable: list[str] = []
+            for target_node in spec.targets:
+                target_routes = scope.targets.get(target_node, ())
+                if not target_routes:
+                    unassignable.append(target_node)
+                else:
+                    prefixes.extend(r.prefix for r in target_routes)
+            if unassignable or not prefixes:
+                raise CompilationError(
+                    f"access grant for {spec.principal} names nodes with no assignable VPN route",
+                    code="access_grant_invalid",
+                    source_revision_id=revision.id,
+                    details={"principal": spec.principal, "unassignable_targets": unassignable},
+                )
+            resolved.append(
+                planner.ResolvedGrant(
+                    spec=spec,
+                    routes=tuple(sorted(set(prefixes))),
+                    expires_at=expires_at,
+                )
+            )
+        return tuple(resolved)
+
     # -- operation support ----------------------------------------------------------
 
     def _require_supported_operations(
@@ -536,6 +667,9 @@ class TopologyCompiler:
         site: Any,
         placement: Any,
         bound: dict[AdapterFamily, RegisteredAdapter],
+        *,
+        grant_specs: Sequence[AccessGrantSpec] = (),
+        vpn_gateway: ConnectionRef | None = None,
     ) -> None:
         """Reject, before any reservation or allocation, a plan that would ask a bound
         adapter for an operation its manifest does not declare (plan §3 "reject invalid
@@ -544,7 +678,14 @@ class TopologyCompiler:
         reserve resources and run earlier steps, then fail at execution with
         ``unsupported_operation`` after side effects. Every provisioning step, compensation
         and teardown step is covered."""
-        offenders = planner.unsupported_operations(topology, site, placement, bound)
+        offenders = planner.unsupported_operations(
+            topology,
+            site,
+            placement,
+            bound,
+            grant_specs=grant_specs,
+            vpn_gateway=vpn_gateway,
+        )
         if not offenders:
             return
         raise CompilationError(

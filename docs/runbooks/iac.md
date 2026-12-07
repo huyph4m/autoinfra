@@ -20,7 +20,13 @@ socket is opened. Default gates never touch a live engine.
 5. A capacity slot is taken; a private 0700 work directory is created and the files are
    re-hashed from disk before the engine starts.
 6. Plan, then apply (or destroy from stored state). State and receipt are saved, an audit
-   event is emitted, the work directory is removed.
+   event is emitted, the work directory is removed. For OpenTofu, `tofu show -json` is parsed
+   immediately after `tofu plan` and fails closed with `plan_unreadable` before `apply` if the
+   plan summary cannot be read or is malformed JSON. The plan summary extracts VLANs, planes,
+   NIC-to-port-group attachments (`network_interface` / `network_id`), and guest routes
+   (`ipv4_gateway`, `ipv6_gateway`, `routes`) so unapproved uplink bindings
+   (`uplink_not_approved`) and unapproved egress routes (`route_not_approved`) are rejected at
+   plan time before any provider mutation (T57 Finding 3).
 7. A time-out or cancellation of an apply is compensated by a destroy from the partial state.
 
 ## Engine rule set (`EngineRules`, package rule `iac-engine-rules`)

@@ -425,13 +425,23 @@ class OpenTofuEngine(_ProcessEngine):
             extra_env=env,
             capture=True,
         )
+        self._judge(shown, "plan", self._read_state(job, module))
         try:
-            return self._changes(_loads(shown.output))
-        except (DomainValidationError, ValueError, KeyError, TypeError):
-            return ()  # a plan we cannot summarise is still applied from the saved plan file
+            doc = _loads(shown.output)
+            if not isinstance(doc, Mapping):
+                raise TypeError("plan document must be a mapping")
+            return self._changes(doc)
+        except (DomainValidationError, ValueError, KeyError, TypeError) as exc:
+            raise EngineFailure(
+                "plan summary is not valid OpenTofu plan JSON",
+                code="plan_unreadable",
+                partial=self._read_state(job, module),
+                retryable=False,
+            ) from exc
 
     @staticmethod
     def _changes(plan_doc: Mapping[str, Any]) -> tuple[PlannedChange, ...]:
+        network_meta = _plan_network_metadata(plan_doc)
         changes: list[PlannedChange] = []
         for change in plan_doc.get("resource_changes", []):
             if change.get("mode", "managed") != "managed":
@@ -446,14 +456,20 @@ class OpenTofuEngine(_ProcessEngine):
                 if "update" in actions or "create" in actions
                 else "keep"
             )
+            after = change["change"].get("after")
+            address = change["address"]
             changes.append(
                 PlannedChange(
                     action,
                     _kind(change["type"]),
-                    change["address"],
-                    _plan_attributes(change["change"].get("after")),
+                    address,
+                    _plan_attributes(after, network_meta=network_meta),
                 )
             )
+            if action != "delete":
+                changes.extend(
+                    _nested_nic_and_route_changes(action, address, after, network_meta=network_meta)
+                )
         return tuple(sorted(changes, key=lambda c: (c.name, c.action)))
 
     def apply(self, job: EngineJob) -> EngineOutcome:
@@ -531,9 +547,160 @@ _PLAN_ATTRIBUTES = {
     "destination": "destination",
     "plane": "plane",
     "network_adapter_uplink": "uplink",
+    "network_id": "network_id",
+    "portgroup": "portgroup",
+    "port_group": "portgroup",
 }
 """Planned-resource attributes surfaced to a provider adapter's plan-time checks (scalars
 only; everything else in a plan, including anything sensitive, stays in the plan file)."""
+
+_UPLINK_NAME_RE = re.compile(r"(?:^|[-_.:/])(?:dvuplinks?|uplink)(?:$|[-_.:/0-9])", re.IGNORECASE)
+
+
+def _scalar_str(value: Any) -> str | None:
+    if isinstance(value, str) and 0 < len(value) <= 200:
+        return value
+    return None
+
+
+def _looks_like_uplink_network(name_or_id: str) -> bool:
+    return bool(_UPLINK_NAME_RE.search(name_or_id))
+
+
+def _plan_network_metadata(plan_doc: Mapping[str, Any]) -> dict[str, tuple[str, bool]]:
+    """Map planned or read network/port-group IDs and names in ``plan_doc`` to
+    ``(display_name, is_uplink)`` so NIC-to-port-group attachments inside VM resources can
+    be checked against uplink rules at plan time (task T66, carried from T57 Finding 3)."""
+    meta: dict[str, tuple[str, bool]] = {}
+    network_types = {
+        "vsphere_network",
+        "vsphere_distributed_port_group",
+        "vsphere_host_port_group",
+    }
+    for change in plan_doc.get("resource_changes", []):
+        if not isinstance(change, Mapping) or change.get("type") not in network_types:
+            continue
+        after = change.get("change", {}).get("after")
+        if not isinstance(after, Mapping):
+            continue
+        net_id = _scalar_str(after.get("id"))
+        net_name = _scalar_str(after.get("name")) or net_id or ""
+        explicit_uplink = after.get("uplink") not in (None, False) or (
+            after.get("network_adapter_uplink") not in (None, False)
+        )
+        is_uplink = bool(
+            explicit_uplink
+            or _looks_like_uplink_network(net_name)
+            or (net_id is not None and _looks_like_uplink_network(net_id))
+        )
+        if net_id:
+            meta[net_id] = (net_name or net_id, is_uplink)
+        if net_name:
+            meta[net_name] = (net_name, is_uplink)
+    return meta
+
+
+def _extract_nics(
+    after: Mapping[str, Any], network_meta: Mapping[str, tuple[str, bool]] | None = None
+) -> list[dict[str, Any]]:
+    meta = network_meta or {}
+    raw_nics = after.get("network_interface")
+    if raw_nics is None:
+        raw_nics = after.get("network_interfaces")
+    blocks: Sequence[Any]
+    if isinstance(raw_nics, Mapping):
+        blocks = (raw_nics,)
+    elif isinstance(raw_nics, Sequence) and not isinstance(raw_nics, str | bytes):
+        blocks = raw_nics
+    else:
+        return []
+    nics: list[dict[str, Any]] = []
+    for block in blocks:
+        if not isinstance(block, Mapping):
+            continue
+        target = (
+            _scalar_str(block.get("network_id"))
+            or _scalar_str(block.get("portgroup"))
+            or _scalar_str(block.get("port_group"))
+        )
+        nic: dict[str, Any] = {}
+        if target is not None:
+            nic["network_id"] = target
+            resolved_name, is_uplink = meta.get(
+                target, (target, _looks_like_uplink_network(target))
+            )
+            nic["portgroup"] = resolved_name
+            if is_uplink:
+                nic["uplink"] = resolved_name
+        explicit_uplink = block.get("uplink")
+        if explicit_uplink is None:
+            explicit_uplink = block.get("network_adapter_uplink")
+        if (
+            isinstance(explicit_uplink, bool | str)
+            and explicit_uplink not in (False, "")
+            and not (isinstance(explicit_uplink, str) and len(explicit_uplink) > 200)
+        ):
+            nic["uplink"] = explicit_uplink
+        if nic:
+            nics.append(nic)
+    return nics
+
+
+def _extract_routes(after: Mapping[str, Any]) -> list[str]:
+    destinations: list[str] = []
+    for key in ("route", "routes"):
+        raw = after.get(key)
+        blocks = (
+            (raw,)
+            if isinstance(raw, Mapping)
+            else raw
+            if isinstance(raw, Sequence) and not isinstance(raw, str | bytes)
+            else ()
+        )
+        for block in blocks:
+            if isinstance(block, Mapping):
+                dest = _scalar_str(block.get("destination"))
+                if dest is not None:
+                    destinations.append(dest)
+            elif isinstance(block, str):
+                dest = _scalar_str(block)
+                if dest is not None:
+                    destinations.append(dest)
+    clone_blocks = after.get("clone")
+    if isinstance(clone_blocks, Sequence) and not isinstance(clone_blocks, str | bytes):
+        for clone in clone_blocks:
+            if not isinstance(clone, Mapping):
+                continue
+            cust_blocks = clone.get("customize")
+            if not isinstance(cust_blocks, Sequence) or isinstance(cust_blocks, str | bytes):
+                continue
+            for cust in cust_blocks:
+                if not isinstance(cust, Mapping):
+                    continue
+                if _scalar_str(cust.get("ipv4_gateway")):
+                    destinations.append("0.0.0.0/0")
+                if _scalar_str(cust.get("ipv6_gateway")):
+                    destinations.append("::/0")
+    return destinations
+
+
+def _nested_nic_and_route_changes(
+    action: str,
+    address: str,
+    after: Any,
+    *,
+    network_meta: Mapping[str, tuple[str, bool]] | None = None,
+) -> list[PlannedChange]:
+    if not isinstance(after, Mapping):
+        return []
+    extra: list[PlannedChange] = []
+    for idx, nic in enumerate(_extract_nics(after, network_meta)):
+        extra.append(PlannedChange(action, "port_binding", f"{address}:nic[{idx}]", nic))
+    for idx, dest in enumerate(_extract_routes(after)):
+        extra.append(
+            PlannedChange(action, "route", f"{address}:route[{idx}]", {"destination": dest})
+        )
+    return extra
 
 
 def _description_plane(description: Any) -> str | None:
@@ -548,7 +715,9 @@ def _description_plane(description: Any) -> str | None:
     return planes[0]
 
 
-def _plan_attributes(after: Any) -> dict[str, Any]:
+def _plan_attributes(
+    after: Any, *, network_meta: Mapping[str, tuple[str, bool]] | None = None
+) -> dict[str, Any]:
     if not isinstance(after, dict):
         return {}
     found: dict[str, Any] = {}
@@ -558,6 +727,26 @@ def _plan_attributes(after: Any) -> dict[str, Any]:
             isinstance(value, str) and len(value) > 200
         ):
             found[target] = value
+    nics = _extract_nics(after, network_meta)
+    if nics:
+        portgroups = tuple(nic["portgroup"] for nic in nics if "portgroup" in nic)
+        if portgroups:
+            found["network_interfaces"] = portgroups
+            found.setdefault("portgroup", portgroups[0])
+        for nic in nics:
+            if "uplink" in nic and "uplink" not in found:
+                found["uplink"] = nic["uplink"]
+    if "portgroup" in found and "uplink" not in found:
+        pg_val = found["portgroup"]
+        if isinstance(pg_val, str):
+            resolved_name, is_uplink = (network_meta or {}).get(
+                pg_val, (pg_val, _looks_like_uplink_network(pg_val))
+            )
+            if is_uplink:
+                found["uplink"] = resolved_name
+    routes = _extract_routes(after)
+    if routes and "destination" not in found:
+        found["destination"] = routes[0]
     description = after.get("description")
     derived = _description_plane(description)
     if "plane" not in found:

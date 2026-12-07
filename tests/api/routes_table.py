@@ -457,9 +457,20 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/settings/{setting_key}", resource=False),
     Route("PUT", "/settings/{setting_key}", lambda w: {"value": 4}, resource=False),
     Route("DELETE", "/settings/{setting_key}", resource=False),
-    # virtualization platforms (T75): virtualization.view reads, virtualization.manage writes
+    # virtualization platforms & monitoring (T75, T76): virtualization.view reads,
+    # virtualization.manage writes
     Route("GET", "/virtualization/platform-types", resource=False),
     Route("GET", "/virtualization/platforms", resource=False),
+    Route("GET", "/virtualization/platforms/{virtualization_platform}"),
+    Route("GET", "/virtualization/summary", resource=False),
+    Route("GET", "/virtualization/tree", resource=False),
+    Route("GET", "/virtualization/hosts", resource=False),
+    Route("GET", "/virtualization/datastores", resource=False),
+    Route("GET", "/virtualization/vms", resource=False),
+    Route("GET", "/virtualization/utilization", resource=False),
+    Route("GET", "/virtualization/issues", resource=False),
+    Route("GET", "/virtualization/events", resource=False),
+    Route("GET", "/virtualization/stream", resource=False),
     Route(
         "POST",
         "/virtualization/probe",
