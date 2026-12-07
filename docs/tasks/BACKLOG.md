@@ -2116,10 +2116,10 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T73 | Settings screens | A4.1, A4.2 | M6 | T63 T69 T70 | TR-12 TR-13 | `worker_standard` | merged |
 | T74 | vCenter monitoring reader (read-only) | A4.4 | M7 | T57 T68 | TR-14 | `worker_complex` | merged |
 | T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | merged |
-| T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | in_progress |
+| T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | merged |
 | T77 | Dashboard read models: virtualization capacity and provisioned VMs | A4.5 | M7 | T59 T75 | TR-14 | `worker_complex` | merged |
 | T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | pending |
-| T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | pending |
+| T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | in_progress |
 | T80 | Operations Dashboard widgets | A4.5 | M7 | T64 T69 T77 | TR-14 | `worker_standard` | pending |
 | T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | merged |
 | T82 | Office document uploads and the presentation kind | A4.6; D24 | M8 | T71 T81 | TR-15 | `worker_complex` | merged |
