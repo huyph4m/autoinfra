@@ -54,6 +54,14 @@ const PATHS: Record<string, string> = {
   key: 'M15 7a4 4 0 10-3.8 5.2L5 18.4V21h3v-2h2v-2l2.2-2.2A4 4 0 0015 7z',
   refresh: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
   trash: 'M4 7h16m-10 4v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  settings: 'M4 6h10m4 0h2M4 12h4m4 0h8M4 18h10m4 0h2M16 4v4M10 10v4M16 16v4',
+  virtualization: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zm0 9l8-4.5M12 12L4 7.5M12 12v9',
+  host: 'M4 4h16v6H4V4zm0 10h16v6H4v-6zM7 7h.01M7 17h.01M11 7h6m-6 10h6',
+  datastore: 'M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zm0 0v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3',
+  vm: 'M3 5h18v11H3V5zm6 15h6m-3-4v4M8 9l2 2-2 2m4 0h3',
+  blog: 'M5 3h10l4 4v14H5V3zm9 1v4h4M8 12h8M8 16h8M8 8h3',
+  presentation: 'M3 4h18M5 4v11h14V4M12 15v5m-4 0h8M9 11l2-3 2 2 2-3',
+  video: 'M3 6h12v12H3V6zm12 4l6-3v10l-6-3',
   tenant: 'M4 21V5a2 2 0 012-2h8a2 2 0 012 2v16M16 10h3a1 1 0 011 1v10M8 7h4m-4 4h4m-4 4h4',
 }
 

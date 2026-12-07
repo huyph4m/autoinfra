@@ -154,3 +154,59 @@ export { default as ShellLayout } from './components/ShellLayout.vue'
 export { default as SlideDrawer } from './components/SlideDrawer.vue'
 export { default as StatusBadge } from './components/StatusBadge.vue'
 export { default as ToastHost } from './components/ToastHost.vue'
+
+export {
+  type ChartPoint,
+  type ChartSeries,
+  type ChartScale,
+  type DropzoneRejection,
+  type DropzoneResult,
+  type FileLike,
+  type FlatTreeRow,
+  type MeterLevel,
+  type MeterModel,
+  type NavKey,
+  type SettingsLink,
+  type SplitAction,
+  type TabItem,
+  type TreeKeyResult,
+  type TreeNodeData,
+  type WizardState,
+  type WizardStepDef,
+  type WizardStepState,
+  SERIES_COLORS,
+  addTag,
+  buildScale,
+  filterSuggestions,
+  flattenTree,
+  formatAxisTick,
+  formatBytes,
+  formatTime,
+  formatValue,
+  hasEnteredData,
+  latestPoint,
+  linePath,
+  meterModel,
+  moveIndex,
+  navKeyFor,
+  niceCeil,
+  normaliseTag,
+  removeTag,
+  screenFiles,
+  treeKey,
+  wizardBack,
+  wizardNext,
+  wizardStepStates,
+} from './components/kit/kitLogic'
+
+export { default as FileDropzone } from './components/kit/FileDropzone.vue'
+export { default as FormField } from './components/kit/FormField.vue'
+export { default as LineChart } from './components/kit/LineChart.vue'
+export { default as MeterBar } from './components/kit/MeterBar.vue'
+export { default as SettingsDirectory } from './components/kit/SettingsDirectory.vue'
+export { default as Sparkline } from './components/kit/Sparkline.vue'
+export { default as SplitButton } from './components/kit/SplitButton.vue'
+export { default as TagInput } from './components/kit/TagInput.vue'
+export { default as Tabs } from './components/kit/Tabs.vue'
+export { default as TreeView } from './components/kit/TreeView.vue'
+export { default as WizardStepper } from './components/kit/WizardStepper.vue'
