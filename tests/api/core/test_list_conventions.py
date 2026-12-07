@@ -164,6 +164,10 @@ OWN_SUITE = {
     "/templates",  # tests/api/templates (T51: contract run with data)
     "/settings",  # tests/api/platform_settings (T70: contract run with platform_admin)
     "/virtualization/platforms",  # tests/api/virtualization (T75: contract run with platform_admin)
+    "/virtualization/hosts",  # tests/api/virtualization (T76: contract with platform_admin)
+    "/virtualization/datastores",  # tests/api/virtualization (T76: contract with platform_admin)
+    "/virtualization/vms",  # tests/api/virtualization (T76: contract with platform_admin)
+    "/virtualization/events",  # tests/api/virtualization (T76: contract with platform_admin)
 }
 
 

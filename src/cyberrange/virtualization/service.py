@@ -50,6 +50,7 @@ from cyberrange.domain import (
     NotFoundError,
     PlatformRole,
     Principal,
+    PrincipalKind,
     SecretRef,
     TimeWindow,
 )
@@ -62,7 +63,7 @@ from cyberrange.inventory import (
     ReservationState,
     peak_usage,
 )
-from cyberrange.platform_settings.live import LiveSettingsProvider
+from cyberrange.platform_settings.live import LiveSettingsProvider, SettingChangeEvent
 from cyberrange.policy import NoCustomRoles, PolicyEngine, RoleResolver, role_permissions
 from cyberrange.policy.catalog import (
     VIRTUALIZATION_MANAGE,
@@ -71,14 +72,19 @@ from cyberrange.policy.catalog import (
 )
 from cyberrange.providers.esxi import (
     DEFAULT_MONITOR_TIMEOUT_SECONDS,
+    AlarmSeverity,
+    EventLevel,
     FakeVSphereMonitorReader,
     HostConnectionState,
+    HostPowerState,
     MonitorVm,
     PyVmomiMonitorReader,
     VmPowerState,
     VSphereCredentials,
     VSphereMonitorReader,
+    VSphereMonitorSnapshot,
     compute_percent,
+    screen_monitor_text,
     validate_monitor_endpoint,
 )
 from cyberrange.scenarios import Caller, ScenarioService
@@ -92,6 +98,26 @@ from cyberrange.virtualization.errors import (
     UnsupportedPlatformKindError,
     VirtualizationPermissionError,
     VirtualizationScopeError,
+)
+from cyberrange.virtualization.history import (
+    DEFAULT_HISTORY_DAYS,
+    MAX_HISTORY_DAYS,
+    MIN_HISTORY_DAYS,
+    InMemoryUtilizationHistoryStore,
+    SqliteUtilizationHistoryStore,
+    UtilizationHistoryStore,
+    UtilizationLevel,
+    UtilizationQueryResult,
+    UtilizationRange,
+    extract_poll_samples,
+    query_top_utilization,
+)
+from cyberrange.virtualization.issues import (
+    IssueCode,
+    IssueSeverity,
+    IssuesReport,
+    IssueThresholds,
+    evaluate_issues,
 )
 from cyberrange.virtualization.models import (
     AVAILABLE_PLATFORM_TYPES,
@@ -113,6 +139,33 @@ from cyberrange.virtualization.models import (
     ProvisionedVmsQueryResult,
     VirtualizationPlatform,
 )
+from cyberrange.virtualization.read_models import (
+    MAX_AGGREGATED_ALARMS,
+    MAX_AGGREGATED_EVENTS,
+    AlarmCounters,
+    AssetSummaryRollup,
+    AssetTreeNode,
+    AssetTreeNodeType,
+    AssetTreeStatusDot,
+    EventCounters,
+    EventsSnapshotResult,
+    InMemoryVirtualizationStreamStore,
+    PlatformAlarmItem,
+    PlatformAssetSummary,
+    PlatformDatastoreItem,
+    PlatformDetail,
+    PlatformEventItem,
+    PlatformHostItem,
+    PlatformTypeSummary,
+    ProvisionedVmsRollup,
+    SqliteVirtualizationStreamStore,
+    VirtualizationDataStatus,
+    VirtualizationStreamEvent,
+    VirtualizationStreamStore,
+    VirtualizationSummary,
+    VirtualizationTree,
+    VmListRow,
+)
 from cyberrange.virtualization.readers import (
     MockSiteMonitorReader,
     MonitorReaderRegistry,
@@ -120,6 +173,7 @@ from cyberrange.virtualization.readers import (
 )
 from cyberrange.virtualization.store import (
     PlatformSnapshotStore,
+    SqliteVirtualizationPlatformStore,
     VirtualizationPlatformStore,
 )
 
@@ -182,6 +236,8 @@ class VirtualizationService:
         audit: AuditSink,
         permissions: VirtualizationPermissions | None = None,
         live_settings: LiveSettingsProvider | None = None,
+        history: UtilizationHistoryStore | None = None,
+        stream_store: VirtualizationStreamStore | None = None,
     ) -> None:
         self.store = store
         self.snapshots = snapshots
@@ -200,11 +256,40 @@ class VirtualizationService:
         )
         self._live_settings = live_settings
 
+        if history is not None:
+            self.history: UtilizationHistoryStore = history
+        elif isinstance(store, SqliteVirtualizationPlatformStore):
+            colocated_db = store.path.with_name(f"{store.path.stem}-history.db")
+            sqlite_history = SqliteUtilizationHistoryStore(colocated_db)
+            store.register_closer(sqlite_history.close)
+            self.history = sqlite_history
+        else:
+            self.history = InMemoryUtilizationHistoryStore()
+
+        if stream_store is not None:
+            self.stream_store: VirtualizationStreamStore = stream_store
+        elif isinstance(store, SqliteVirtualizationPlatformStore):
+            colocated_db = store.path.with_name(f"{store.path.stem}-history.db")
+            sqlite_stream = SqliteVirtualizationStreamStore(colocated_db)
+            store.register_closer(sqlite_stream.close)
+            self.stream_store = sqlite_stream
+        else:
+            self.stream_store = InMemoryVirtualizationStreamStore()
+
         self._lock = threading.RLock()
         self._platform_locks: dict[str, threading.Lock] = {}
         self._next_sub_id = 1
         self._poll_subscribers: dict[int, PollCallback] = {}
         self._delete_subscribers: dict[int, DeleteCallback] = {}
+        self._last_poll_active_tenants: dict[str, set[str]] = {}
+
+        self.subscribe_polls(self._on_poll_completed)
+        self.subscribe_delete(self._on_platform_deleted)
+        if self._live_settings is not None:
+            self._live_settings.subscribe(
+                self._on_live_setting_changed,
+                keys=("virtualization_history_days",),
+            )
 
         self._sync_inventory_sites()
 
@@ -225,6 +310,89 @@ class VirtualizationService:
         if self._live_settings is not None:
             return float(self._live_settings.virtualization_poll_timeout_seconds())
         return DEFAULT_MONITOR_TIMEOUT_SECONDS
+
+    def history_days(self) -> int:
+        if self._live_settings is not None:
+            val = int(self._live_settings.virtualization_history_days())
+            return min(MAX_HISTORY_DAYS, max(MIN_HISTORY_DAYS, val))
+        return DEFAULT_HISTORY_DAYS
+
+    def issue_thresholds(self) -> IssueThresholds:
+        if self._live_settings is not None:
+            return IssueThresholds.from_setting(
+                self._live_settings.virtualization_issue_thresholds()
+            )
+        return IssueThresholds()
+
+    @staticmethod
+    def _system_principal() -> Principal:
+        return Principal(
+            id="system.virtualization",
+            tenant="system",
+            kind=PrincipalKind.SERVICE,
+            roles=(PlatformRole.PLATFORM_ADMIN.value,),
+        )
+
+    def _on_live_setting_changed(self, _event: SettingChangeEvent) -> None:
+        self.history.prune(now=self.clock.now(), history_days=self.history_days())
+
+    def _on_platform_deleted(self, platform_id: str) -> None:
+        self.history.delete_platform(platform_id)
+        self.stream_store.delete_platform(platform_id)
+        with self._lock:
+            self._last_poll_active_tenants.pop(platform_id, None)
+
+    def _on_poll_completed(self, event: PollCompletedEvent) -> None:
+        samples = extract_poll_samples(event)
+        if samples:
+            self.history.record_samples(
+                samples,
+                now=event.polled_at,
+                history_days=self.history_days(),
+            )
+        else:
+            self.history.prune(now=event.polled_at, history_days=self.history_days())
+
+        current_counts: dict[str, int] = {}
+        if event.snapshot_record is not None:
+            owners_by_res = self._build_ownership_map(self._system_principal(), is_admin=True)
+            vms = self._vms_for_platform_snapshot(
+                event.platform,
+                event.snapshot_record,
+                now=event.polled_at,
+            )
+            for vm in vms:
+                if vm.reservation_id is None:
+                    continue
+                owner = owners_by_res.get(vm.reservation_id)
+                if owner is None:
+                    continue
+                if event.platform.shares_vms_with_tenant(owner.tenant):
+                    current_counts[owner.tenant] = current_counts.get(owner.tenant, 0) + 1
+
+        with self._lock:
+            prev_active = self._last_poll_active_tenants.get(event.platform.id, set())
+            visible_counts = {
+                t: current_counts.get(t, 0)
+                for t in (set(current_counts) | prev_active)
+                if event.platform.shares_vms_with_tenant(t)
+            }
+            self._last_poll_active_tenants[event.platform.id] = {
+                t for t, c in current_counts.items() if c > 0
+            }
+
+        self.stream_store.append_poll(
+            at=event.polled_at,
+            platform_id=event.platform.id,
+            platform_name=event.platform.name,
+            platform_kind=event.platform.kind,
+            simulated=event.platform.simulated,
+            status=event.platform.status,
+            succeeded=event.succeeded,
+            duration_ms=event.duration_ms,
+            error_code=event.error_code,
+            visible_tenant_vm_counts=visible_counts,
+        )
 
     def effective_platform(self, platform: VirtualizationPlatform) -> VirtualizationPlatform:
         """Apply live ``virtualization_poll_seconds`` when no per-platform override is set."""
@@ -1721,29 +1889,37 @@ class VirtualizationService:
             )
         return by_reservation
 
-    def list_vms(
+    def query_vm_rows(
         self,
         principal: Principal,
         *,
+        kind: PlatformKind | None = None,
         platform_id: str | None = None,
-        tenant: str | None = None,
-        include_unmanaged: bool = True,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
         power_state: VmPowerState | None = None,
-    ) -> tuple[EnrichedVm, ...]:
-        """Return enriched VMs strictly scoped by A4.4 visibility rules (T75 c4, c5; T76 c4, c5).
+        tenant: str | None = None,
+        instance_id: str | None = None,
+        managed: bool | None = None,
+        simulated: bool | None = None,
+        include_unmanaged: bool = True,
+    ) -> tuple[VmListRow, ...]:
+        """Return visibility-scoped lightweight VM rows in a constant O(1) store-call budget.
 
-        * **Platform administrators** see both provisioned (``managed=True``) and unmanaged
-          (``managed=False``) VMs across all platforms, filterable by ``platform_id``,
-          ``tenant``, ``include_unmanaged``, and ``power_state``.
-        * **Tenant users with ``virtualization.view``** see **only** provisioned VMs of their
-          own tenant's instances on platforms shared with their tenant — never unmanaged VMs
-          and never another tenant's VMs.
+        Used directly by ``GET /virtualization/vms`` so filtering, sorting, and paging across
+        10,000+ VMs avoids materializing Pydantic view models for off-page rows (T76 c4).
         """
         is_admin, scope_tenant = self.resolve_scope(principal, tenant=tenant)
+        if managed is False and (not is_admin or not include_unmanaged or scope_tenant is not None):
+            return ()
+
         all_platforms = [
             self.effective_platform(p)
             for p in self.store.list_all()
             if (platform_id is None or p.id == platform_id)
+            and (kind is None or p.kind is kind)
+            and (simulated is None or p.simulated is simulated)
             and (is_admin or p.shares_vms_with_tenant(principal.tenant))
         ]
         if not all_platforms:
@@ -1753,7 +1929,7 @@ class VirtualizationService:
         owners_by_res = self._build_ownership_map(principal, is_admin=is_admin)
         now = self.clock.now()
 
-        enriched: list[EnrichedVm] = []
+        rows: list[VmListRow] = []
         for platform in all_platforms:
             snap_rec = snapshots_by_id.get(platform.id)
             if snap_rec is None:
@@ -1762,18 +1938,29 @@ class VirtualizationService:
             for vm in vms:
                 if power_state is not None and vm.power_state is not power_state:
                     continue
+                if datacenter is not None and vm.datacenter != datacenter:
+                    continue
+                if cluster is not None and (vm.cluster or "") != cluster:
+                    continue
+                if host is not None and (vm.host or "") != host:
+                    continue
+
                 owner_info = (
                     owners_by_res.get(vm.reservation_id) if vm.reservation_id is not None else None
                 )
                 if owner_info is not None:
+                    if managed is False:
+                        continue
                     if scope_tenant is not None and owner_info.tenant != scope_tenant:
                         continue
-                    enriched.append(
-                        EnrichedVm(
+                    if instance_id is not None and owner_info.instance_id != instance_id:
+                        continue
+                    rows.append(
+                        VmListRow(
                             platform_id=platform.id,
                             platform_name=platform.name,
                             platform_kind=platform.kind,
-                            platform_simulated=platform.simulated,
+                            simulated=platform.simulated,
                             vm=vm,
                             managed=True,
                             instance_id=owner_info.instance_id,
@@ -1786,21 +1973,83 @@ class VirtualizationService:
                         )
                     )
                 else:
-                    # Unmanaged VM (or foreign-tenant VM when caller is a tenant user):
-                    # visible ONLY to platform administrators when unfiltered by tenant.
-                    if not is_admin or not include_unmanaged or scope_tenant is not None:
+                    if (
+                        not is_admin
+                        or not include_unmanaged
+                        or managed is True
+                        or scope_tenant is not None
+                        or instance_id is not None
+                    ):
                         continue
-                    enriched.append(
-                        EnrichedVm(
+                    rows.append(
+                        VmListRow(
                             platform_id=platform.id,
                             platform_name=platform.name,
                             platform_kind=platform.kind,
-                            platform_simulated=platform.simulated,
+                            simulated=platform.simulated,
                             vm=vm,
                             managed=False,
                         )
                     )
-        return tuple(enriched)
+        return tuple(rows)
+
+    def list_vms(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
+        tenant: str | None = None,
+        instance_id: str | None = None,
+        managed: bool | None = None,
+        simulated: bool | None = None,
+        include_unmanaged: bool = True,
+        power_state: VmPowerState | None = None,
+    ) -> tuple[EnrichedVm, ...]:
+        """Return enriched VMs strictly scoped by A4.4 visibility rules (T75 c4, c5; T76 c4, c5).
+
+        * **Platform administrators** see both provisioned (``managed=True``) and unmanaged
+          (``managed=False``) VMs across all platforms, filterable by ``platform_id``,
+          ``cluster``, ``host``, ``power_state``, ``tenant``, ``instance_id``, and ``managed``.
+        * **Tenant users with ``virtualization.view``** see **only** provisioned VMs of their
+          own tenant's instances on platforms shared with their tenant — never unmanaged VMs
+          and never another tenant's VMs.
+        """
+        rows = self.query_vm_rows(
+            principal,
+            kind=kind,
+            platform_id=platform_id,
+            datacenter=datacenter,
+            cluster=cluster,
+            host=host,
+            power_state=power_state,
+            tenant=tenant,
+            instance_id=instance_id,
+            managed=managed,
+            simulated=simulated,
+            include_unmanaged=include_unmanaged,
+        )
+        return tuple(
+            EnrichedVm(
+                platform_id=row.platform_id,
+                platform_name=row.platform_name,
+                platform_kind=row.platform_kind,
+                platform_simulated=row.simulated,
+                vm=row.vm,
+                managed=row.managed,
+                instance_id=row.instance_id,
+                instance_title=row.instance_title,
+                instance_state=row.instance_state,
+                tenant=row.tenant,
+                owner=row.owner,
+                scenario_id=row.scenario_id,
+                scenario_title=row.scenario_title,
+            )
+            for row in rows
+        )
 
     def provisioned_vms_summary(
         self,
@@ -1866,3 +2115,1256 @@ class VirtualizationService:
             running_storage_used_bytes=running_used_bytes,
             running_storage_provisioned_bytes=running_prov_bytes,
         )
+
+    # ============================ T76 monitoring detail, summary, tree, issues & stream
+
+    def _compute_platform_rollup(
+        self,
+        platform: VirtualizationPlatform,
+        snap_rec: PlatformSnapshotRecord | None,
+        *,
+        now: Any,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
+    ) -> AssetSummaryRollup:
+        sub_scoped = datacenter is not None or cluster is not None or host is not None
+        if snap_rec is None:
+            return AssetSummaryRollup(
+                platform_count=1,
+                vcenter_count=1 if platform.kind is PlatformKind.VCENTER else 0,
+                simulated_count=1 if platform.simulated else 0,
+                last_poll_at=platform.last_poll_at,
+                last_good_poll_at=platform.last_good_poll_at,
+            )
+
+        snap = snap_rec.snapshot
+        all_vms = self._vms_for_platform_snapshot(platform, snap_rec, now=now)
+
+        hosts = [
+            h
+            for h in snap.hosts
+            if (datacenter is None or h.datacenter == datacenter)
+            and (cluster is None or (h.cluster or "") == cluster)
+            and (host is None or h.name == host)
+        ]
+        host_clusters = {h.cluster for h in hosts if h.cluster}
+        host_dcs = {h.datacenter for h in hosts if h.datacenter}
+
+        if host is not None:
+            clusters = [
+                c
+                for c in snap.clusters
+                if c.name in host_clusters and (datacenter is None or c.datacenter == datacenter)
+            ]
+            datastores = [
+                d
+                for d in snap.datastores
+                if (datacenter is None or d.datacenter == datacenter)
+                and (
+                    (bool(host_clusters) and bool(set(d.clusters) & host_clusters))
+                    or (not host_clusters and d.datacenter in host_dcs)
+                )
+            ]
+        else:
+            clusters = [
+                c
+                for c in snap.clusters
+                if (datacenter is None or c.datacenter == datacenter)
+                and (cluster is None or c.name == cluster)
+            ]
+            datastores = [
+                d
+                for d in snap.datastores
+                if (datacenter is None or d.datacenter == datacenter)
+                and (cluster is None or cluster in d.clusters)
+            ]
+
+        vms = [
+            v
+            for v in all_vms
+            if (datacenter is None or v.datacenter == datacenter)
+            and (cluster is None or (v.cluster or "") == cluster)
+            and (host is None or (v.host or "") == host)
+        ]
+
+        clustered_hosts = sum(1 for h in hosts if h.cluster)
+        standalone_hosts = sum(1 for h in hosts if not h.cluster)
+        connected_hosts = sum(
+            1 for h in hosts if h.connection_state is HostConnectionState.CONNECTED
+        )
+        physical_cores = (
+            sum(h.physical_cores for h in hosts)
+            if hosts
+            else sum(c.physical_cores for c in clusters)
+        )
+        cpu_cap = (
+            sum(h.cpu_capacity_mhz for h in hosts)
+            if hosts
+            else sum(c.cpu_capacity_mhz for c in clusters)
+        )
+        cpu_used = (
+            sum(h.cpu_used_mhz for h in hosts) if hosts else sum(c.cpu_used_mhz for c in clusters)
+        )
+        mem_cap = (
+            sum(h.memory_total_mb for h in hosts)
+            if hosts
+            else sum(c.memory_capacity_mb for c in clusters)
+        )
+        mem_used = (
+            sum(h.memory_used_mb for h in hosts)
+            if hosts
+            else sum(c.memory_used_mb for c in clusters)
+        )
+        storage_cap = sum(d.capacity_bytes for d in datastores)
+        storage_used = sum(d.used_bytes for d in datastores)
+        storage_free = sum(d.free_bytes for d in datastores)
+        running_vms = sum(1 for v in vms if v.power_state is VmPowerState.POWERED_ON)
+
+        if not sub_scoped:
+            dc_count = len(snap.datacenters)
+            rp_count = snap.resource_pool_count
+        else:
+            dcs = {
+                *(c.datacenter for c in clusters if c.datacenter),
+                *(h.datacenter for h in hosts if h.datacenter),
+                *(d.datacenter for d in datastores if d.datacenter),
+                *(v.datacenter for v in vms if v.datacenter),
+            }
+            if datacenter is not None and datacenter in snap.datacenters:
+                dcs.add(datacenter)
+            dc_count = len(dcs)
+            rp_count = len({v.resource_pool for v in vms if v.resource_pool})
+
+        return AssetSummaryRollup(
+            platform_count=1,
+            vcenter_count=1 if platform.kind is PlatformKind.VCENTER else 0,
+            simulated_count=1 if platform.simulated else 0,
+            datacenter_count=dc_count,
+            cluster_count=len(clusters),
+            resource_pool_count=rp_count,
+            host_count=len(hosts),
+            clustered_host_count=clustered_hosts,
+            standalone_host_count=standalone_hosts,
+            connected_host_count=connected_hosts,
+            datastore_count=len(datastores),
+            vm_count=len(vms),
+            running_vm_count=running_vms,
+            physical_cores=physical_cores,
+            cpu_capacity_mhz=cpu_cap,
+            cpu_used_mhz=cpu_used,
+            cpu_usage_percent=compute_percent(cpu_used, cpu_cap),
+            memory_capacity_mb=mem_cap,
+            memory_used_mb=mem_used,
+            memory_usage_percent=compute_percent(mem_used, mem_cap),
+            storage_capacity_bytes=storage_cap,
+            storage_used_bytes=storage_used,
+            storage_free_bytes=storage_free,
+            storage_used_percent=compute_percent(storage_used, storage_cap),
+            last_poll_at=platform.last_poll_at,
+            last_good_poll_at=platform.last_good_poll_at,
+        )
+
+    @staticmethod
+    def _merge_rollups(rollups: Iterable[AssetSummaryRollup]) -> AssetSummaryRollup:
+        items = list(rollups)
+        if not items:
+            return AssetSummaryRollup()
+        cpu_cap = sum(r.cpu_capacity_mhz for r in items)
+        cpu_used = sum(r.cpu_used_mhz for r in items)
+        mem_cap = sum(r.memory_capacity_mb for r in items)
+        mem_used = sum(r.memory_used_mb for r in items)
+        storage_cap = sum(r.storage_capacity_bytes for r in items)
+        storage_used = sum(r.storage_used_bytes for r in items)
+        storage_free = sum(r.storage_free_bytes for r in items)
+        poll_times = [r.last_poll_at for r in items if r.last_poll_at is not None]
+        good_times = [r.last_good_poll_at for r in items if r.last_good_poll_at is not None]
+        return AssetSummaryRollup(
+            platform_count=sum(r.platform_count for r in items),
+            vcenter_count=sum(r.vcenter_count for r in items),
+            simulated_count=sum(r.simulated_count for r in items),
+            datacenter_count=sum(r.datacenter_count for r in items),
+            cluster_count=sum(r.cluster_count for r in items),
+            resource_pool_count=sum(r.resource_pool_count for r in items),
+            host_count=sum(r.host_count for r in items),
+            clustered_host_count=sum(r.clustered_host_count for r in items),
+            standalone_host_count=sum(r.standalone_host_count for r in items),
+            connected_host_count=sum(r.connected_host_count for r in items),
+            datastore_count=sum(r.datastore_count for r in items),
+            vm_count=sum(r.vm_count for r in items),
+            running_vm_count=sum(r.running_vm_count for r in items),
+            physical_cores=sum(r.physical_cores for r in items),
+            cpu_capacity_mhz=cpu_cap,
+            cpu_used_mhz=cpu_used,
+            cpu_usage_percent=compute_percent(cpu_used, cpu_cap),
+            memory_capacity_mb=mem_cap,
+            memory_used_mb=mem_used,
+            memory_usage_percent=compute_percent(mem_used, mem_cap),
+            storage_capacity_bytes=storage_cap,
+            storage_used_bytes=storage_used,
+            storage_free_bytes=storage_free,
+            storage_used_percent=compute_percent(storage_used, storage_cap),
+            last_poll_at=max(poll_times) if poll_times else None,
+            last_good_poll_at=max(good_times) if good_times else None,
+        )
+
+    @staticmethod
+    def _derive_data_status(
+        *,
+        monitoring_enabled: bool,
+        platforms: list[VirtualizationPlatform],
+        has_data: bool,
+    ) -> VirtualizationDataStatus:
+        if not platforms:
+            return VirtualizationDataStatus.NO_PLATFORMS
+        if not has_data:
+            if not monitoring_enabled and all(p.last_poll_at is None for p in platforms):
+                return VirtualizationDataStatus.MONITORING_OFF
+            return VirtualizationDataStatus.NO_DATA
+        enabled_platforms = [p for p in platforms if p.enabled]
+        if enabled_platforms and any(
+            p.status in (PlatformStatus.UNREACHABLE, PlatformStatus.AUTH_FAILED)
+            for p in enabled_platforms
+        ):
+            return VirtualizationDataStatus.UNREACHABLE
+        if enabled_platforms and any(p.status is PlatformStatus.STALE for p in enabled_platforms):
+            return VirtualizationDataStatus.STALE
+        return VirtualizationDataStatus.OK
+
+    def asset_summary(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
+        tenant: str | None = None,
+    ) -> VirtualizationSummary:
+        """Compute overall, per-platform-type, and per-platform asset summary (A4.4, T76 c1, c5)."""
+        is_admin, scope_tenant = self.resolve_scope(principal, tenant=tenant)
+        mon_enabled = self.monitoring_enabled()
+        last_seq = self.stream_store.last_seq()
+
+        prov_rows = self.query_vm_rows(
+            principal,
+            kind=kind,
+            platform_id=platform_id,
+            datacenter=datacenter,
+            cluster=cluster,
+            host=host,
+            tenant=scope_tenant,
+            managed=True,
+            include_unmanaged=False,
+        )
+        prov_running = [r for r in prov_rows if r.vm.power_state is VmPowerState.POWERED_ON]
+        prov_rollup = ProvisionedVmsRollup(
+            vm_count=len(prov_rows),
+            running_vm_count=len(prov_running),
+            powered_off_vm_count=sum(
+                1 for r in prov_rows if r.vm.power_state is VmPowerState.POWERED_OFF
+            ),
+            suspended_vm_count=sum(
+                1 for r in prov_rows if r.vm.power_state is VmPowerState.SUSPENDED
+            ),
+            running_vcpu=sum(r.vm.vcpu for r in prov_running),
+            running_memory_mb=sum(r.vm.memory_mb for r in prov_running),
+            running_storage_used_bytes=sum(r.vm.storage_used_bytes for r in prov_running),
+            running_storage_provisioned_bytes=sum(
+                r.vm.storage_provisioned_bytes for r in prov_running
+            ),
+        )
+
+        if not is_admin:
+            visible_platforms = [
+                self.effective_platform(p)
+                for p in self.store.list_all()
+                if (platform_id is None or p.id == platform_id)
+                and (kind is None or p.kind is kind)
+                and p.shares_vms_with_tenant(principal.tenant)
+            ]
+            snaps = {r.platform_id: r for r in self.snapshots.list_all()}
+            has_platforms = len(visible_platforms) > 0
+            has_data = any(p.id in snaps for p in visible_platforms)
+            sim = any(r.simulated for r in prov_rows)
+            status = (
+                VirtualizationDataStatus.NO_PLATFORMS
+                if not has_platforms
+                else (
+                    VirtualizationDataStatus.OK
+                    if has_data
+                    else (
+                        VirtualizationDataStatus.MONITORING_OFF
+                        if not mon_enabled
+                        else VirtualizationDataStatus.NO_DATA
+                    )
+                )
+            )
+            return VirtualizationSummary(
+                scope="tenant",
+                tenant=principal.tenant,
+                monitoring_enabled=mon_enabled,
+                has_platforms=has_platforms,
+                has_data=has_data,
+                simulated=sim,
+                status=status,
+                last_seq=last_seq,
+                overall=None,
+                by_platform_type=(),
+                by_platform=(),
+                provisioned_vms=prov_rollup,
+            )
+
+        overviews = [
+            ov
+            for ov in self.list_platform_overviews(
+                principal,
+                platform_id=platform_id,
+                tenant=scope_tenant,
+            )
+            if kind is None or ov.platform.kind is kind
+        ]
+        now = self.clock.now()
+        per_platform: list[PlatformAssetSummary] = []
+        rollups_by_kind: dict[PlatformKind, list[AssetSummaryRollup]] = {
+            PlatformKind.VCENTER: [],
+            PlatformKind.SIMULATED: [],
+        }
+
+        for ov in overviews:
+            rollup = self._compute_platform_rollup(
+                ov.platform,
+                ov.snapshot_record,
+                now=now,
+                datacenter=datacenter,
+                cluster=cluster,
+                host=host,
+            )
+            if (
+                (datacenter is not None or cluster is not None or host is not None)
+                and ov.snapshot_record is not None
+                and rollup.datacenter_count == 0
+                and rollup.cluster_count == 0
+                and rollup.host_count == 0
+                and rollup.datastore_count == 0
+                and rollup.vm_count == 0
+            ):
+                continue
+            rollups_by_kind[ov.platform.kind].append(rollup)
+            per_platform.append(
+                PlatformAssetSummary(
+                    platform_id=ov.platform.id,
+                    name=ov.platform.name,
+                    kind=ov.platform.kind,
+                    simulated=ov.platform.simulated,
+                    status=ov.platform.status,
+                    has_data=ov.has_data,
+                    reserved_vcpu=ov.reserved_vcpu,
+                    reserved_memory_mb=ov.reserved_memory_mb,
+                    reserved_storage_gb=ov.reserved_storage_gb,
+                    summary=rollup,
+                )
+            )
+
+        overall = self._merge_rollups(p.summary for p in per_platform)
+        by_type: list[PlatformTypeSummary] = []
+        for pkind, label in (
+            (PlatformKind.VCENTER, "vCenter"),
+            (PlatformKind.SIMULATED, "Simulated"),
+        ):
+            group = rollups_by_kind[pkind]
+            if not group and kind is not None and kind is not pkind:
+                continue
+            if not group:
+                continue
+            merged_type = self._merge_rollups(group)
+            by_type.append(
+                PlatformTypeSummary(
+                    kind=pkind,
+                    label=label,
+                    simulated=(pkind is PlatformKind.SIMULATED)
+                    or all(p.simulated for p in per_platform if p.kind is pkind),
+                    summary=merged_type,
+                )
+            )
+
+        matched_platforms = [ov.platform for ov in overviews]
+        has_platforms = len(matched_platforms) > 0
+        has_data = any(ov.has_data for ov in overviews)
+        simulated = any(ov.platform.simulated for ov in overviews)
+
+        return VirtualizationSummary(
+            scope="platform",
+            tenant=scope_tenant,
+            monitoring_enabled=mon_enabled,
+            has_platforms=has_platforms,
+            has_data=has_data,
+            simulated=simulated,
+            status=self._derive_data_status(
+                monitoring_enabled=mon_enabled,
+                platforms=matched_platforms,
+                has_data=has_data,
+            ),
+            last_seq=last_seq,
+            overall=overall,
+            by_platform_type=tuple(by_type),
+            by_platform=tuple(per_platform),
+            provisioned_vms=prov_rollup,
+        )
+
+    def asset_tree(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+    ) -> VirtualizationTree:
+        """Build the Assets tree (type -> platform -> datacenter -> cluster -> host; A4.4)."""
+        self.require_view(principal)
+        mon_enabled = self.monitoring_enabled()
+        if not self.is_platform_admin(principal):
+            return VirtualizationTree(
+                monitoring_enabled=mon_enabled,
+                has_platforms=False,
+                nodes=(),
+            )
+
+        platforms = [
+            self.effective_platform(p)
+            for p in self.store.list_all()
+            if (kind is None or p.kind is kind) and (platform_id is None or p.id == platform_id)
+        ]
+        if not platforms:
+            return VirtualizationTree(
+                monitoring_enabled=mon_enabled,
+                has_platforms=False,
+                nodes=(),
+            )
+
+        snapshots_by_id = {r.platform_id: r for r in self.snapshots.list_all()}
+        thresholds = self.issue_thresholds()
+        now = self.clock.now()
+
+        dot_rank = {
+            AssetTreeStatusDot.DANGER: 0,
+            AssetTreeStatusDot.WARNING: 1,
+            AssetTreeStatusDot.INFO: 2,
+            AssetTreeStatusDot.OK: 3,
+            AssetTreeStatusDot.NEUTRAL: 4,
+        }
+
+        def worst_dot(
+            dots: list[AssetTreeStatusDot], fallback: AssetTreeStatusDot
+        ) -> AssetTreeStatusDot:
+            if not dots:
+                return fallback
+            return min(dots, key=lambda d: dot_rank[d])
+
+        def host_dot(h: Any) -> tuple[AssetTreeStatusDot, str]:
+            if h.connection_state is not HostConnectionState.CONNECTED:
+                return AssetTreeStatusDot.DANGER, h.connection_state.value
+            cpu_pct = (
+                h.cpu_usage_percent
+                if (h.cpu_usage_percent > 0.0 or h.cpu_capacity_mhz == 0)
+                else compute_percent(h.cpu_used_mhz, h.cpu_capacity_mhz)
+            )
+            mem_pct = (
+                h.memory_usage_percent
+                if (h.memory_usage_percent > 0.0 or h.memory_total_mb == 0)
+                else compute_percent(h.memory_used_mb, h.memory_total_mb)
+            )
+            if cpu_pct > float(thresholds.host_cpu_percent) or mem_pct > float(
+                thresholds.host_memory_percent
+            ):
+                return AssetTreeStatusDot.WARNING, "high_utilization"
+            if h.maintenance_mode:
+                return AssetTreeStatusDot.INFO, "maintenance"
+            return AssetTreeStatusDot.OK, "connected"
+
+        def platform_dot(p: VirtualizationPlatform) -> tuple[AssetTreeStatusDot, str]:
+            if p.status in (PlatformStatus.UNREACHABLE, PlatformStatus.AUTH_FAILED):
+                return AssetTreeStatusDot.DANGER, p.status.value
+            if p.status is PlatformStatus.STALE:
+                return AssetTreeStatusDot.WARNING, p.status.value
+            if p.status is PlatformStatus.OK:
+                return AssetTreeStatusDot.OK, p.status.value
+            return AssetTreeStatusDot.NEUTRAL, p.status.value
+
+        by_type_nodes: dict[PlatformKind, list[AssetTreeNode]] = {
+            PlatformKind.VCENTER: [],
+            PlatformKind.SIMULATED: [],
+        }
+
+        for platform in platforms:
+            snap_rec = snapshots_by_id.get(platform.id)
+            p_dot, p_label = platform_dot(platform)
+            if snap_rec is None:
+                by_type_nodes[platform.kind].append(
+                    AssetTreeNode(
+                        id=f"platform:{platform.id}",
+                        label=platform.name,
+                        node_type=AssetTreeNodeType.PLATFORM,
+                        status=p_dot,
+                        status_label=p_label,
+                        simulated=platform.simulated,
+                        kind=platform.kind,
+                        platform_id=platform.id,
+                    )
+                )
+                continue
+
+            snap = snap_rec.snapshot
+            vms = self._vms_for_platform_snapshot(platform, snap_rec, now=now)
+            dc_nodes: list[AssetTreeNode] = []
+
+            for dc in snap.datacenters:
+                if datacenter is not None and dc != datacenter:
+                    continue
+                dc_clusters = [c for c in snap.clusters if c.datacenter == dc]
+                dc_hosts = [h for h in snap.hosts if h.datacenter == dc]
+                dc_vms = [v for v in vms if v.datacenter == dc]
+
+                dc_children: list[AssetTreeNode] = []
+                for cl in dc_clusters:
+                    cl_hosts = [h for h in dc_hosts if h.cluster == cl.name]
+                    cl_vms = [v for v in dc_vms if v.cluster == cl.name]
+                    host_children: list[AssetTreeNode] = []
+                    for h in cl_hosts:
+                        h_vms = [v for v in cl_vms if v.host == h.name]
+                        h_running = sum(
+                            1 for v in h_vms if v.power_state is VmPowerState.POWERED_ON
+                        )
+                        h_dot, h_lbl = host_dot(h)
+                        host_children.append(
+                            AssetTreeNode(
+                                id=f"host:{platform.id}:{dc}:{cl.name}:{h.name}",
+                                label=h.name,
+                                node_type=AssetTreeNodeType.HOST,
+                                status=h_dot,
+                                status_label=h_lbl,
+                                simulated=platform.simulated,
+                                kind=platform.kind,
+                                platform_id=platform.id,
+                                datacenter=dc,
+                                cluster=cl.name,
+                                host=h.name,
+                                host_count=1,
+                                vm_count=len(h_vms) if vms else h.total_vms,
+                                running_vm_count=h_running if vms else h.running_vms,
+                            )
+                        )
+                    cl_dot = worst_dot([n.status for n in host_children], AssetTreeStatusDot.OK)
+                    cl_running = sum(1 for v in cl_vms if v.power_state is VmPowerState.POWERED_ON)
+                    dc_children.append(
+                        AssetTreeNode(
+                            id=f"cluster:{platform.id}:{dc}:{cl.name}",
+                            label=cl.name,
+                            node_type=AssetTreeNodeType.CLUSTER,
+                            status=cl_dot,
+                            status_label=cl_dot.value,
+                            simulated=platform.simulated,
+                            kind=platform.kind,
+                            platform_id=platform.id,
+                            datacenter=dc,
+                            cluster=cl.name,
+                            host_count=len(cl_hosts) or cl.host_count,
+                            vm_count=len(cl_vms),
+                            running_vm_count=cl_running,
+                            children=tuple(host_children),
+                        )
+                    )
+
+                # Standalone hosts in this datacenter (no cluster).
+                for sh in [h for h in dc_hosts if not h.cluster]:
+                    sh_vms = [v for v in dc_vms if v.host == sh.name]
+                    sh_running = sum(1 for v in sh_vms if v.power_state is VmPowerState.POWERED_ON)
+                    sh_dot, sh_lbl = host_dot(sh)
+                    dc_children.append(
+                        AssetTreeNode(
+                            id=f"host:{platform.id}:{dc}:-:{sh.name}",
+                            label=sh.name,
+                            node_type=AssetTreeNodeType.HOST,
+                            status=sh_dot,
+                            status_label=sh_lbl,
+                            simulated=platform.simulated,
+                            kind=platform.kind,
+                            platform_id=platform.id,
+                            datacenter=dc,
+                            host=sh.name,
+                            host_count=1,
+                            vm_count=len(sh_vms) if vms else sh.total_vms,
+                            running_vm_count=sh_running if vms else sh.running_vms,
+                        )
+                    )
+
+                dc_dot = worst_dot([n.status for n in dc_children], p_dot)
+                dc_running = sum(1 for v in dc_vms if v.power_state is VmPowerState.POWERED_ON)
+                dc_nodes.append(
+                    AssetTreeNode(
+                        id=f"datacenter:{platform.id}:{dc}",
+                        label=dc,
+                        node_type=AssetTreeNodeType.DATACENTER,
+                        status=dc_dot,
+                        status_label=dc_dot.value,
+                        simulated=platform.simulated,
+                        kind=platform.kind,
+                        platform_id=platform.id,
+                        datacenter=dc,
+                        host_count=len(dc_hosts),
+                        vm_count=len(dc_vms),
+                        running_vm_count=dc_running,
+                        children=tuple(dc_children),
+                    )
+                )
+
+            if datacenter is not None and not dc_nodes:
+                continue
+
+            total_running = sum(1 for v in vms if v.power_state is VmPowerState.POWERED_ON)
+            eff_p_dot = (
+                p_dot
+                if p_dot in (AssetTreeStatusDot.DANGER, AssetTreeStatusDot.WARNING)
+                else worst_dot([p_dot, *(n.status for n in dc_nodes)], p_dot)
+            )
+            by_type_nodes[platform.kind].append(
+                AssetTreeNode(
+                    id=f"platform:{platform.id}",
+                    label=platform.name,
+                    node_type=AssetTreeNodeType.PLATFORM,
+                    status=eff_p_dot,
+                    status_label=p_label,
+                    simulated=platform.simulated,
+                    kind=platform.kind,
+                    platform_id=platform.id,
+                    host_count=len(snap.hosts),
+                    vm_count=len(vms),
+                    running_vm_count=total_running,
+                    children=tuple(dc_nodes),
+                )
+            )
+
+        root_nodes: list[AssetTreeNode] = []
+        for pkind, label in (
+            (PlatformKind.VCENTER, "vCenter"),
+            (PlatformKind.SIMULATED, "Simulated"),
+        ):
+            p_nodes = by_type_nodes[pkind]
+            if not p_nodes:
+                continue
+            t_dot = worst_dot([n.status for n in p_nodes], AssetTreeStatusDot.NEUTRAL)
+            root_nodes.append(
+                AssetTreeNode(
+                    id=f"kind:{pkind.value}",
+                    label=label,
+                    node_type=AssetTreeNodeType.PLATFORM_TYPE,
+                    status=t_dot,
+                    status_label=t_dot.value,
+                    simulated=(pkind is PlatformKind.SIMULATED)
+                    or all(n.simulated for n in p_nodes),
+                    kind=pkind,
+                    host_count=sum(n.host_count for n in p_nodes),
+                    vm_count=sum(n.vm_count for n in p_nodes),
+                    running_vm_count=sum(n.running_vm_count for n in p_nodes),
+                    children=tuple(p_nodes),
+                )
+            )
+
+        return VirtualizationTree(
+            monitoring_enabled=mon_enabled,
+            has_platforms=True,
+            nodes=tuple(root_nodes),
+        )
+
+    def platform_detail(
+        self,
+        principal: Principal,
+        platform_id: str,
+    ) -> PlatformDetail:
+        """Return detailed platform capacity, clusters, hosts, datastores, and issue counts."""
+        platform = self.get_platform(principal, platform_id)
+        overviews = self.list_platform_overviews(principal, platform_id=platform.id)
+        ov = overviews[0] if overviews else PlatformOverview(platform=platform, has_data=False)
+        snap_rec = ov.snapshot_record
+        issue_rep = self.issues(principal, platform_id=platform.id)
+        issue_counts = {
+            **dict(issue_rep.counts_by_severity),
+            "total": issue_rep.total_issues,
+        }
+
+        if snap_rec is None:
+            return PlatformDetail(
+                platform=ov.platform,
+                has_data=False,
+                reserved_vcpu=ov.reserved_vcpu,
+                reserved_memory_mb=ov.reserved_memory_mb,
+                reserved_storage_gb=ov.reserved_storage_gb,
+                range_folder=ov.range_folder,
+                issue_counts=issue_counts,
+            )
+
+        snap = snap_rec.snapshot
+        clustered = sum(1 for h in snap.hosts if h.cluster)
+        standalone = sum(1 for h in snap.hosts if not h.cluster)
+
+        return PlatformDetail(
+            platform=ov.platform,
+            has_data=True,
+            partial=snap_rec.partial,
+            datacenters=snap.datacenters,
+            resource_pool_count=ov.resource_pool_count,
+            cluster_count=ov.cluster_count,
+            host_count=ov.host_count,
+            clustered_host_count=clustered,
+            standalone_host_count=standalone,
+            connected_host_count=ov.connected_host_count,
+            datastore_count=ov.datastore_count,
+            vm_count=ov.total_vms,
+            running_vm_count=ov.running_vms,
+            physical_cores=ov.physical_cores,
+            cpu_capacity_mhz=ov.cpu_capacity_mhz,
+            cpu_used_mhz=ov.cpu_used_mhz,
+            cpu_usage_percent=ov.cpu_usage_percent,
+            memory_capacity_mb=ov.memory_capacity_mb,
+            memory_used_mb=ov.memory_used_mb,
+            memory_usage_percent=ov.memory_usage_percent,
+            storage_capacity_bytes=ov.storage_capacity_bytes,
+            storage_used_bytes=ov.storage_used_bytes,
+            storage_free_bytes=ov.storage_free_bytes,
+            storage_used_percent=ov.storage_used_percent,
+            reserved_vcpu=ov.reserved_vcpu,
+            reserved_memory_mb=ov.reserved_memory_mb,
+            reserved_storage_gb=ov.reserved_storage_gb,
+            range_folder=ov.range_folder,
+            clusters=snap.clusters,
+            hosts=snap.hosts,
+            datastores=snap.datastores,
+            issue_counts=issue_counts,
+        )
+
+    def list_hosts(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        standalone: bool | None = None,
+        connection_state: HostConnectionState | None = None,
+        power_state: HostPowerState | None = None,
+        maintenance_mode: bool | None = None,
+        simulated: bool | None = None,
+    ) -> tuple[PlatformHostItem, ...]:
+        """List ESXi hosts across platforms (platform administrators only per A4.4)."""
+        self.require_view(principal)
+        if not self.is_platform_admin(principal):
+            return ()
+
+        platforms = [
+            self.effective_platform(p)
+            for p in self.store.list_all()
+            if (kind is None or p.kind is kind)
+            and (platform_id is None or p.id == platform_id)
+            and (simulated is None or p.simulated is simulated)
+        ]
+        if not platforms:
+            return ()
+        snapshots_by_id = {r.platform_id: r for r in self.snapshots.list_all()}
+
+        out: list[PlatformHostItem] = []
+        for platform in platforms:
+            snap_rec = snapshots_by_id.get(platform.id)
+            if snap_rec is None:
+                continue
+            for h in snap_rec.snapshot.hosts:
+                is_standalone = not h.cluster
+                if datacenter is not None and h.datacenter != datacenter:
+                    continue
+                if cluster is not None and (h.cluster or "") != cluster:
+                    continue
+                if standalone is not None and is_standalone is not standalone:
+                    continue
+                if connection_state is not None and h.connection_state is not connection_state:
+                    continue
+                if power_state is not None and h.power_state is not power_state:
+                    continue
+                if maintenance_mode is not None and h.maintenance_mode is not maintenance_mode:
+                    continue
+                out.append(
+                    PlatformHostItem(
+                        platform_id=platform.id,
+                        platform_name=platform.name,
+                        platform_kind=platform.kind,
+                        simulated=platform.simulated,
+                        host=h,
+                    )
+                )
+        return tuple(out)
+
+    def list_datastores(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        datastore_type: str | None = None,
+        accessible: bool | None = None,
+        simulated: bool | None = None,
+    ) -> tuple[PlatformDatastoreItem, ...]:
+        """List datastores across platforms (platform administrators only per A4.4)."""
+        self.require_view(principal)
+        if not self.is_platform_admin(principal):
+            return ()
+
+        platforms = [
+            self.effective_platform(p)
+            for p in self.store.list_all()
+            if (kind is None or p.kind is kind)
+            and (platform_id is None or p.id == platform_id)
+            and (simulated is None or p.simulated is simulated)
+        ]
+        if not platforms:
+            return ()
+        snapshots_by_id = {r.platform_id: r for r in self.snapshots.list_all()}
+        ds_type_norm = datastore_type.lower() if datastore_type is not None else None
+
+        out: list[PlatformDatastoreItem] = []
+        for platform in platforms:
+            snap_rec = snapshots_by_id.get(platform.id)
+            if snap_rec is None:
+                continue
+            for ds in snap_rec.snapshot.datastores:
+                if datacenter is not None and ds.datacenter != datacenter:
+                    continue
+                if cluster is not None and cluster not in ds.clusters:
+                    continue
+                if ds_type_norm is not None and ds.datastore_type.lower() != ds_type_norm:
+                    continue
+                if accessible is not None and ds.accessible is not accessible:
+                    continue
+                out.append(
+                    PlatformDatastoreItem(
+                        platform_id=platform.id,
+                        platform_name=platform.name,
+                        platform_kind=platform.kind,
+                        simulated=platform.simulated,
+                        datastore=ds,
+                    )
+                )
+        return tuple(out)
+
+    def utilization(
+        self,
+        principal: Principal,
+        *,
+        chart_range: UtilizationRange = UtilizationRange.TWENTY_FOUR_HOURS,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
+        level: UtilizationLevel = UtilizationLevel.AUTO,
+    ) -> UtilizationQueryResult:
+        """Query top-5 busiest CPU %, memory %, and datastore used % series (T76 c2, c5)."""
+        self.require_view(principal)
+        now = self.clock.now()
+        days = self.history_days()
+        if not self.is_platform_admin(principal):
+            return query_top_utilization(
+                self.history,
+                platforms_by_id={},
+                now=now,
+                chart_range=chart_range,
+                history_days=days,
+                datacenter=datacenter,
+                cluster=cluster,
+                host=host,
+                level=level,
+            )
+
+        self.history.prune(now=now, history_days=days)
+        platforms_by_id = {
+            p.id: self.effective_platform(p)
+            for p in self.store.list_all()
+            if (kind is None or p.kind is kind) and (platform_id is None or p.id == platform_id)
+        }
+        return query_top_utilization(
+            self.history,
+            platforms_by_id=platforms_by_id,
+            now=now,
+            chart_range=chart_range,
+            history_days=days,
+            datacenter=datacenter,
+            cluster=cluster,
+            host=host,
+            level=level,
+        )
+
+    def issues(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
+        code: IssueCode | None = None,
+        severity: IssueSeverity | None = None,
+    ) -> IssuesReport:
+        """Evaluate all 10 A4.4 read-only issue rules with live Settings thresholds (T76 c3, c5)."""
+        self.require_view(principal)
+        thresholds = self.issue_thresholds()
+        if not self.is_platform_admin(principal):
+            return IssuesReport(
+                thresholds=thresholds,
+                total_issues=0,
+                counts_by_severity={"error": 0, "warning": 0, "info": 0},
+                rules=(),
+                items=(),
+            )
+
+        overviews = [
+            ov
+            for ov in self.list_platform_overviews(principal, platform_id=platform_id)
+            if kind is None or ov.platform.kind is kind
+        ]
+        if not overviews:
+            return evaluate_issues(
+                overviews=(),
+                enriched_vms=(),
+                thresholds=thresholds,
+                datacenter=datacenter,
+                cluster=cluster,
+                host=host,
+                code=code,
+                severity=severity,
+            )
+
+        enriched_vms = self.list_vms(
+            principal,
+            kind=kind,
+            platform_id=platform_id,
+            datacenter=datacenter,
+            cluster=cluster,
+            host=host,
+            include_unmanaged=True,
+        )
+        return evaluate_issues(
+            overviews=overviews,
+            enriched_vms=enriched_vms,
+            thresholds=thresholds,
+            datacenter=datacenter,
+            cluster=cluster,
+            host=host,
+            code=code,
+            severity=severity,
+        )
+
+    @staticmethod
+    def _entity_matches_subscope(
+        snap: VSphereMonitorSnapshot,
+        entity_kind: str,
+        entity_name: str,
+        *,
+        datacenter: str | None,
+        cluster: str | None,
+        host: str | None,
+    ) -> bool:
+        if datacenter is None and cluster is None and host is None:
+            return True
+
+        ScopedHosts = {
+            h.name
+            for h in snap.hosts
+            if (datacenter is None or h.datacenter == datacenter)
+            and (cluster is None or (h.cluster or "") == cluster)
+            and (host is None or h.name == host)
+        }
+        ScopedHostClusters = {h.cluster for h in snap.hosts if h.name in ScopedHosts and h.cluster}
+        ScopedClusters = (
+            ScopedHostClusters
+            if host is not None
+            else {
+                c.name
+                for c in snap.clusters
+                if (datacenter is None or c.datacenter == datacenter)
+                and (cluster is None or c.name == cluster)
+            }
+        )
+        ScopedDatastores = {
+            d.name
+            for d in snap.datastores
+            if (datacenter is None or d.datacenter == datacenter)
+            and (
+                (cluster is not None and cluster in d.clusters)
+                or (host is not None and bool(set(d.clusters) & ScopedHostClusters))
+                or (cluster is None and host is None)
+            )
+        }
+        ScopedVms = {
+            v.name
+            for v in snap.vms
+            if (datacenter is None or v.datacenter == datacenter)
+            and (cluster is None or (v.cluster or "") == cluster)
+            and (host is None or (v.host or "") == host)
+        }
+
+        ek = entity_kind.lower()
+        if ek == "host":
+            return entity_name in ScopedHosts
+        if ek == "cluster":
+            return host is None and entity_name in ScopedClusters
+        if ek == "datastore":
+            return entity_name in ScopedDatastores
+        if ek == "vm":
+            return entity_name in ScopedVms
+        if ek == "datacenter":
+            return cluster is None and host is None and entity_name == datacenter
+        return False
+
+    def alarms_and_events(
+        self,
+        principal: Principal,
+        *,
+        kind: PlatformKind | None = None,
+        platform_id: str | None = None,
+        datacenter: str | None = None,
+        cluster: str | None = None,
+        host: str | None = None,
+        level: EventLevel | None = None,
+        entity_kind: str | None = None,
+        simulated: bool | None = None,
+    ) -> EventsSnapshotResult:
+        """Return bounded, time-ordered, text-screened alarms and events (T76 c5, c7)."""
+        self.require_view(principal)
+        if not self.is_platform_admin(principal):
+            return EventsSnapshotResult()
+
+        platforms = [
+            self.effective_platform(p)
+            for p in self.store.list_all()
+            if (kind is None or p.kind is kind)
+            and (platform_id is None or p.id == platform_id)
+            and (simulated is None or p.simulated is simulated)
+        ]
+        if not platforms:
+            return EventsSnapshotResult()
+
+        snapshots_by_id = {r.platform_id: r for r in self.snapshots.list_all()}
+        ek_filter = entity_kind.lower() if entity_kind is not None else None
+
+        alarms: list[PlatformAlarmItem] = []
+        events: list[PlatformEventItem] = []
+
+        for platform in platforms:
+            if not platform.metric_groups.alarms_and_events:
+                continue
+            snap_rec = snapshots_by_id.get(platform.id)
+            if snap_rec is None:
+                continue
+            snap = snap_rec.snapshot
+
+            for alarm in snap.alarms:
+                if ek_filter is not None and alarm.entity_kind.lower() != ek_filter:
+                    continue
+                if not self._entity_matches_subscope(
+                    snap,
+                    alarm.entity_kind,
+                    alarm.entity_name,
+                    datacenter=datacenter,
+                    cluster=cluster,
+                    host=host,
+                ):
+                    continue
+                alarms.append(
+                    PlatformAlarmItem(
+                        platform_id=platform.id,
+                        platform_name=platform.name,
+                        platform_kind=platform.kind,
+                        simulated=platform.simulated,
+                        alarm_key=screen_monitor_text(alarm.alarm_key, max_length=128),
+                        entity_kind=screen_monitor_text(alarm.entity_kind, max_length=64),
+                        entity_name=screen_monitor_text(alarm.entity_name, max_length=256),
+                        name=screen_monitor_text(alarm.name, max_length=500),
+                        severity=alarm.severity,
+                        triggered_at=alarm.triggered_at,
+                    )
+                )
+
+            for ev in snap.events:
+                if ek_filter is not None and ev.entity_kind.lower() != ek_filter:
+                    continue
+                if not self._entity_matches_subscope(
+                    snap,
+                    ev.entity_kind,
+                    ev.entity_name,
+                    datacenter=datacenter,
+                    cluster=cluster,
+                    host=host,
+                ):
+                    continue
+                events.append(
+                    PlatformEventItem(
+                        platform_id=platform.id,
+                        platform_name=platform.name,
+                        platform_kind=platform.kind,
+                        simulated=platform.simulated,
+                        event_id=screen_monitor_text(ev.event_id, max_length=128),
+                        occurred_at=ev.occurred_at,
+                        level=ev.level,
+                        entity_kind=screen_monitor_text(ev.entity_kind, max_length=64),
+                        entity_name=screen_monitor_text(ev.entity_name, max_length=256),
+                        message=screen_monitor_text(ev.message, max_length=500),
+                    )
+                )
+
+        ordered_alarms = tuple(
+            sorted(
+                alarms,
+                key=lambda a: (
+                    -a.triggered_at.timestamp(),
+                    a.severity.value,
+                    a.platform_id,
+                    a.entity_kind,
+                    a.entity_name,
+                    a.alarm_key,
+                ),
+            )[:MAX_AGGREGATED_ALARMS]
+        )
+        ordered_all_events = tuple(
+            sorted(
+                events,
+                key=lambda e: (
+                    -e.occurred_at.timestamp(),
+                    e.level.value,
+                    e.platform_id,
+                    e.entity_kind,
+                    e.entity_name,
+                    e.event_id,
+                    e.message,
+                ),
+            )[:MAX_AGGREGATED_EVENTS]
+        )
+
+        # Counters summarize the scoped events before level filtering so header badges stay intact.
+        err_cnt = sum(1 for e in ordered_all_events if e.level is EventLevel.ERROR)
+        warn_cnt = sum(1 for e in ordered_all_events if e.level is EventLevel.WARNING)
+        info_cnt = sum(1 for e in ordered_all_events if e.level is EventLevel.INFO)
+        counters = EventCounters(
+            error=err_cnt,
+            warning=warn_cnt,
+            info=info_cnt,
+            total=len(ordered_all_events),
+        )
+
+        alarm_err = sum(1 for a in ordered_alarms if a.severity is AlarmSeverity.ERROR)
+        alarm_warn = sum(1 for a in ordered_alarms if a.severity is AlarmSeverity.WARNING)
+        alarm_counters = AlarmCounters(
+            error=alarm_err,
+            warning=alarm_warn,
+            total=len(ordered_alarms),
+        )
+
+        filtered_events = (
+            ordered_all_events
+            if level is None
+            else tuple(e for e in ordered_all_events if e.level is level)
+        )
+        return EventsSnapshotResult(
+            alarms=ordered_alarms,
+            alarm_counters=alarm_counters,
+            events=filtered_events,
+            counters=counters,
+        )
+
+    def stream_events(
+        self,
+        principal: Principal,
+        *,
+        after: int = 0,
+        platform_id: str | None = None,
+        tenant: str | None = None,
+        limit: int = 1000,
+    ) -> tuple[VirtualizationStreamEvent, ...]:
+        """Return viewer-scoped SSE poll events after sequence ``after`` (T76 c5, c6)."""
+        is_admin, scope_tenant = self.resolve_scope(principal, tenant=tenant)
+        records = self.stream_store.list_after(
+            after=max(0, int(after)),
+            limit=min(1000, max(1, int(limit))),
+        )
+        if not records:
+            return ()
+
+        current_platforms = {p.id: p for p in self.store.list_all()}
+        events: list[VirtualizationStreamEvent] = []
+
+        for rec in records:
+            if platform_id is not None and rec.platform_id != platform_id:
+                continue
+
+            if is_admin:
+                if scope_tenant is not None:
+                    cur_plat = current_platforms.get(rec.platform_id)
+                    if scope_tenant not in rec.visible_tenant_vm_counts and (
+                        cur_plat is None or not cur_plat.shares_vms_with_tenant(scope_tenant)
+                    ):
+                        continue
+                    events.append(
+                        VirtualizationStreamEvent(
+                            seq=rec.seq,
+                            at=rec.at,
+                            kind="poll",
+                            platform_id=rec.platform_id,
+                            platform_name=rec.platform_name,
+                            platform_kind=rec.platform_kind,
+                            simulated=rec.simulated,
+                            status=rec.status,
+                            succeeded=rec.succeeded,
+                            duration_ms=rec.duration_ms,
+                            error_code=rec.error_code,
+                            tenant=scope_tenant,
+                            provisioned_vm_count=rec.visible_tenant_vm_counts.get(scope_tenant, 0),
+                        )
+                    )
+                else:
+                    events.append(
+                        VirtualizationStreamEvent(
+                            seq=rec.seq,
+                            at=rec.at,
+                            kind="poll",
+                            platform_id=rec.platform_id,
+                            platform_name=rec.platform_name,
+                            platform_kind=rec.platform_kind,
+                            simulated=rec.simulated,
+                            status=rec.status,
+                            succeeded=rec.succeeded,
+                            duration_ms=rec.duration_ms,
+                            error_code=rec.error_code,
+                        )
+                    )
+            else:
+                caller_tenant = principal.tenant
+                if caller_tenant not in rec.visible_tenant_vm_counts:
+                    continue
+                cur_plat = current_platforms.get(rec.platform_id)
+                if cur_plat is None or not cur_plat.shares_vms_with_tenant(caller_tenant):
+                    continue
+                events.append(
+                    VirtualizationStreamEvent(
+                        seq=rec.seq,
+                        at=rec.at,
+                        kind="poll",
+                        platform_id=rec.platform_id,
+                        platform_kind=rec.platform_kind,
+                        simulated=rec.simulated,
+                        tenant=caller_tenant,
+                        provisioned_vm_count=rec.visible_tenant_vm_counts[caller_tenant],
+                    )
+                )
+
+        return tuple(events)

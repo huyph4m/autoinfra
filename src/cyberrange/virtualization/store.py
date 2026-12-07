@@ -20,6 +20,7 @@ from cyberrange.domain import (
     ConflictError,
     DomainValidationError,
     InvariantViolationError,
+    load_json,
 )
 from cyberrange.virtualization.errors import (
     PlatformNotFoundError,
@@ -30,6 +31,8 @@ from cyberrange.virtualization.models import (
     PlatformSource,
     VirtualizationPlatform,
 )
+
+MAX_SNAPSHOT_DOCUMENT_BYTES = 32 * 1024 * 1024
 
 
 def _platform_sort_key(platform: VirtualizationPlatform) -> tuple[str, str]:
@@ -300,12 +303,26 @@ class SqliteVirtualizationPlatformStore:
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
         self._lock = threading.RLock()
+        self._extra_closers: list[Any] = []
         self._db = sqlite3.connect(str(self._path), isolation_level=None, check_same_thread=False)
         with self._lock:
             self._db.executescript(_SQLITE_SCHEMA)
 
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def register_closer(self, closer: Any) -> None:
+        """Register a dependent colocated store closer to run when this store closes."""
+        with self._lock:
+            self._extra_closers.append(closer)
+
     def close(self) -> None:
         with self._lock:
+            closers = list(reversed(self._extra_closers))
+            self._extra_closers.clear()
+            for closer in closers:
+                closer()
             self._db.close()
 
     def _begin(self) -> None:
@@ -528,18 +545,34 @@ class SqlitePlatformSnapshotStore:
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
         self._lock = threading.RLock()
+        self._extra_closers: list[Any] = []
         self._db = sqlite3.connect(str(self._path), isolation_level=None, check_same_thread=False)
         with self._lock:
             self._db.executescript(_SQLITE_SCHEMA)
 
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def register_closer(self, closer: Any) -> None:
+        """Register a dependent colocated store closer to run when this store closes."""
+        with self._lock:
+            self._extra_closers.append(closer)
+
     def close(self) -> None:
         with self._lock:
+            closers = list(reversed(self._extra_closers))
+            self._extra_closers.clear()
+            for closer in closers:
+                closer()
             self._db.close()
 
     def _load(self, row: tuple[Any, ...]) -> PlatformSnapshotRecord:
         pid, document = row
         try:
-            record = PlatformSnapshotRecord.from_json(document)
+            record = PlatformSnapshotRecord.parse(
+                load_json(document, max_bytes=MAX_SNAPSHOT_DOCUMENT_BYTES)
+            )
         except DomainValidationError as exc:
             raise InvariantViolationError(
                 f"stored virtualization snapshot for {pid} is corrupt or tampered with",
