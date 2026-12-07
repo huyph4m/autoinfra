@@ -6,6 +6,13 @@ exist today: the `cyberrange` CLI and the REST API under `/api/v1` (`docs/openap
 | Runbook | When |
 |---|---|
 | [Daily health check](daily-health-check.md) | Start of every service day |
+| [Stuck instance](stuck-instance.md) | An instance is wedged in provisioning, resetting, or teardown |
+| [Orphan clean-up](orphan-cleanup.md) | `cyberrange reconcile` or `health` reports provider drift |
+| [Credential rotation](credential-rotation.md) | Routine or emergency secret rotation for a saved connection |
+| [Backup and restore](backup-and-restore.md) | Scheduled SQLite/artifact/state backup and disaster recovery |
+| [IaC runner](iac.md) | Operating simulated and opt-in live OpenTofu/Ansible/Compose engines |
+| [vCenter integration](vcenter.md) | Operating vCenter sites and opt-in live vCenter verification |
+| [VPN access gateway](vpn.md) | Operating the WireGuard access gateway |
 | [Pre-event readiness](pre-event-readiness.md) | Before a training event or POC session |
 | [Emergency response](emergency-response.md) | A boundary, safety or evidence concern during an event |
 | [Closeout](closeout.md) | End of an event or POC |
