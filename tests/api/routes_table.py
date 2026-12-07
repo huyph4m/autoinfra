@@ -164,6 +164,7 @@ def _doc(w: World) -> dict[str, Any]:
 ROUTES: tuple[Route, ...] = (
     # knowledge center
     Route("GET", "/knowledge/entries", resource=False, filtered_list=True),
+    Route("GET", "/knowledge/entries/counts", resource=False),
     Route(
         "POST",
         "/knowledge/entries",
@@ -171,8 +172,16 @@ ROUTES: tuple[Route, ...] = (
         resource=False,
     ),
     Route("GET", "/knowledge/entries/{entry}"),
+    Route("DELETE", "/knowledge/entries/{entry}"),
     Route("GET", "/knowledge/entries/{entry}/versions"),
     Route("GET", "/knowledge/entries/{entry}/versions/{number}"),
+    Route(
+        "PUT",
+        "/knowledge/entries/{entry}/draft",
+        lambda w: {"title": "T", "category": "detection"},
+    ),
+    Route("POST", "/knowledge/entries/{entry}/publish", lambda w: {}),
+    Route("PUT", "/knowledge/entries/{entry}/related", lambda w: {"related_entry_ids": []}),
     Route("POST", "/knowledge/entries/{entry}/versions", lambda w: {"title": "T", "category": "x"}),
     Route("PUT", "/knowledge/entries/{entry}/sharing", lambda w: {"audience": "tenant"}),
     Route("POST", "/knowledge/entries/{entry}/unpublish", lambda w: {}),

@@ -12,6 +12,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 VIDEO_TYPES = frozenset({"video/mp4", "video/webm", "video/ogg"})
+IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif"})
+OOXML_DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+OOXML_PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+DOCUMENT_TYPES = frozenset({"application/pdf", "text/plain", OOXML_DOCX_TYPE, OOXML_PPTX_TYPE})
+PRESENTATION_TYPES = frozenset({OOXML_PPTX_TYPE})
 ATTACHMENT_TYPES = frozenset(
     {"application/pdf", "image/png", "image/jpeg", "image/gif", "text/plain"}
 )
