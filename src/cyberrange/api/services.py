@@ -37,7 +37,7 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +51,15 @@ from cyberrange.access import (
 )
 from cyberrange.access.keys import KeyProvider
 from cyberrange.access.testing import FakeKeyProvider
-from cyberrange.access_gateway import GatewayClient, SessionBridge, build_vpn_gateway
+from cyberrange.access_gateway import (
+    GatewayClient,
+    GatewayGrantPeers,
+    SessionBridge,
+    WireGuardGatewayAdapter,
+    build_vpn_gateway,
+    gateway_factory,
+    gateway_manifest,
+)
 from cyberrange.adapters import (
     AdapterRegistry,
     CapabilityManifest,
@@ -59,6 +67,7 @@ from cyberrange.adapters import (
     SqliteReceiptStore,
 )
 from cyberrange.adapters.backend import SiteRoutedBackend
+from cyberrange.adapters.mock import MockProvider
 from cyberrange.api.jobs import InlineExecutor, JobRunner
 from cyberrange.api.roles import RoleSource
 from cyberrange.api.secrets import env_secret_resolver
@@ -87,6 +96,7 @@ from cyberrange.catalog import (
     TemplateCatalog,
     install_starters,
 )
+from cyberrange.catalog.vsphere_starters import install_vsphere_starters
 from cyberrange.compiler import AccessAddressSpace, TopologyCompiler
 from cyberrange.connections import (
     CatalogConnectionPermissions,
@@ -102,7 +112,9 @@ from cyberrange.dashboard import (
     SqliteDashboardStore,
 )
 from cyberrange.domain import (
+    AdapterFamily,
     ApprovalRecord,
+    AuditSink,
     Clock,
     DomainValidationError,
     IdFactory,
@@ -116,7 +128,7 @@ from cyberrange.domain import (
     SystemClock,
 )
 from cyberrange.evidence import ArtifactStore, FilesystemArtifactStore, InMemoryArtifactStore
-from cyberrange.iac import EngineRules
+from cyberrange.iac import EngineRules, FilesystemStateStore
 from cyberrange.identity import (
     IdentityService,
     InMemorySessionStore,
@@ -178,6 +190,8 @@ from cyberrange.policy import (
     RoleResolver,
     SqliteApprovalStore,
 )
+from cyberrange.providers.esxi import build_esxi_adapters
+from cyberrange.providers.esxi.compose import VcenterIac, compose_vcenter_iac
 from cyberrange.rbac import (
     InMemoryRbacStore,
     RbacRoleSource,
@@ -205,6 +219,8 @@ from cyberrange.workflow import (
     RangeLifecycleService,
     SqliteWorkflowStore,
     WorkflowEngine,
+    WorkflowKind,
+    WorkflowStore,
 )
 
 BOOTSTRAP_APPROVER = "bootstrap-security-approver"
@@ -388,6 +404,107 @@ def _override[T](override: T | Callable[[T], T] | None, default: T, kind: type) 
     raise TypeError(f"override must implement {kind.__name__} or be a callable returning one")
 
 
+def _register_gateway_adapters(
+    *,
+    inventory: Inventory,
+    registry: AdapterRegistry,
+    connections: Any,
+    access_space: AccessAddressSpace,
+    gateway: GatewayClient,
+    keys: KeyProvider,
+    environ: Mapping[str, str],
+    approve: Callable[[CapabilityManifest], Any],
+    clock: Clock,
+    ids: IdFactory,
+    audit: AuditSink,
+) -> None:
+    """The WireGuard gateway adapter (task T57, carried from T56): registered in the workflow
+    registry at every site that declares the access family and has no access adapter (never a
+    second one beside an existing adapter, which the compiler would refuse as ambiguous), and
+    once, outside the registry, as the probe of ``vpn_gateway`` connections."""
+    clients = gateway_factory(gateway=gateway, environ=environ)
+
+    def targets(ref: Any, tenant: str, new_launch: bool) -> Any:
+        return connections.target_for(ref, tenant=tenant, new_launch=new_launch)
+
+    def build(site: str, *, in_inventory: bool = True) -> WireGuardGatewayAdapter:
+        return WireGuardGatewayAdapter(
+            provider=MockProvider(site=site, ids=ids),
+            manifest=approve(gateway_manifest()),
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            keys=keys,
+            matrix_context=access_space.matrix_context,
+            targets=targets,
+            clients=clients,
+            health_gateway=gateway,
+            management_prefixes=access_space.pool_management_prefixes(site) if in_inventory else (),
+            tenant_prefixes=access_space.pool_tenant_prefixes(site) if in_inventory else {},
+        )
+
+    for site in inventory.sites:
+        if AdapterFamily.ACCESS not in site.adapter_families:
+            continue
+        if registry.find(family=AdapterFamily.ACCESS, site=site.name):
+            continue
+        adapter = build(site.name)
+        registry.register(adapter.manifest, adapter, site=site.name)
+    connections.register_probe("vpn_gateway", build("gateway-probe", in_inventory=False))
+
+
+def _bind_vcenter_iac(
+    wiring: VcenterIac,
+    *,
+    infra: Mapping[str, SiteInfra],
+    definitions: DefinitionStore,
+    workflow_store: WorkflowStore,
+    reservations: ReservationService,
+    revisions: RevisionService,
+    connections: Any,
+    egress: Any,
+    states: Any,
+    clock: Clock,
+    ids: IdFactory,
+    audit: AuditSink,
+) -> None:
+    """Bind an IaC runner to every vCenter site (task T57). The bindings are the stored
+    provisioning plan of the reservation; the approved egress is the approved revision's."""
+
+    def plan_of(reservation_id: str) -> Any:
+        found = workflow_store.find_workflow(
+            reservation_id=reservation_id, kind=WorkflowKind.PROVISION
+        )
+        return None if found is None else workflow_store.load_plan(found.id)
+
+    def approved_egress(reservation_id: str) -> tuple[Any, ...]:
+        revision_id = reservations.get(reservation_id).reservation.topology_revision_id
+        if revision_id is None:
+            return ()
+        return tuple(revisions.get(revision_id).topology.egress.allow)
+
+    def targets(ref: Any, tenant: str, new_launch: bool) -> Any:
+        return connections.target_for(ref, tenant=tenant, new_launch=new_launch)
+
+    for built in infra.values():
+        if built.client is None:
+            continue
+        compose_vcenter_iac(
+            wiring,
+            site_adapters=built.platform_adapters,
+            client=built.client,
+            definitions=definitions,
+            plan_of=plan_of,
+            approved_egress=approved_egress,
+            egress_settings=egress,
+            targets=targets,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            states=states,
+        )
+
+
 def build_services(
     settings: Settings | None = None,
     *,
@@ -402,6 +519,7 @@ def build_services(
     artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None = None,
     role_source: RoleSource | None = None,
     environ: Mapping[str, str] | None = None,
+    vcenter_iac: VcenterIac | None = None,
 ) -> Services:
     """Wire the platform. See the module docstring for what is real and what is simulated.
 
@@ -415,7 +533,12 @@ def build_services(
 
     If composition fails part-way (a vCenter that does not answer, a missing VDS, a bad
     store), everything opened so far - already-connected vCenter clients, stores, the scratch
-    directory - is closed before the error propagates (task T32)."""
+    directory - is closed before the error propagates (task T32).
+
+    ``vcenter_iac`` (task T57) hands definition-backed nodes on vCenter sites to an IaC
+    engine: it installs the vSphere implementation of the starter definitions (1.1.0) and
+    binds an IaC runner, the plan-time network gate and the stored plan's bindings to the
+    site's ESXi adapters. Without it, nothing changes."""
     closers: list[Callable[[], None]] = []
     try:
         return _build_services(
@@ -431,6 +554,7 @@ def build_services(
             artifacts=artifacts,
             role_source=role_source,
             environ=environ,
+            vcenter_iac=vcenter_iac,
             closers=closers,
         )
     except BaseException as exc:
@@ -456,6 +580,7 @@ def _build_services(
     artifacts: ArtifactStore | Callable[[ArtifactStore], ArtifactStore] | None,
     role_source: RoleSource | None,
     environ: Mapping[str, str] | None,
+    vcenter_iac: VcenterIac | None,
     closers: list[Callable[[], None]],
 ) -> Services:
     settings = settings or Settings()
@@ -514,6 +639,8 @@ def _build_services(
         rules=(EngineRules(),),  # T52: engine rule set (no command-running constructs)
     )
     install_starters(definitions)
+    if vcenter_iac is not None:
+        install_vsphere_starters(definitions, vcenter_iac.implementation)  # type: ignore[arg-type]
     # Evaluation templates plus the starter scenarios (T51), whose nodes pin the starters
     # above; pins are checked per tenant through the registry.
     templates = TemplateCatalog.load_default(
@@ -602,6 +729,23 @@ def _build_services(
         )
         if built.client is not None:
             closers.append(built.client.disconnect)
+            if vcenter_iac is not None:
+                # the IaC path declares suspend and resume (T57); the default ESXi manifest
+                # does not, so this site's adapters are composed again on the same client
+                esxi = build_esxi_adapters(
+                    built.client,
+                    clock=clock,
+                    ids=ids,
+                    audit=audit,
+                    approve=approve,
+                    receipts=make_receipts,
+                    suspend=True,
+                )
+                built = replace(
+                    built,
+                    platform_adapters=esxi.adapters,
+                    compute_receipts=esxi.compute.receipt_store,
+                )
         infra[inv_site.name] = built
         for adapter in built.platform_adapters:
             wf_registry.register(adapter.manifest, adapter, site=inv_site.name)
@@ -615,9 +759,10 @@ def _build_services(
     compute_receipts = MergedReceipts(tuple(i.compute_receipts for i in infra.values()))
 
     access_store = track(SqliteAccessStore(root / "access.db")) if sqlite else InMemoryAccessStore()
+    key_provider: KeyProvider = keys or FakeKeyProvider()
     access = AccessService(
         store=access_store,
-        keys=keys or FakeKeyProvider(),
+        keys=key_provider,
         gateway=GatewaySettings(
             endpoint=settings.access_gateway_endpoint,
             server_public_key=settings.access_gateway_public_key,
@@ -882,6 +1027,23 @@ def _build_services(
         environ=os.environ if environ is None else environ,
         target_for=connections.target_as_system,
     )
+    # A grant is also a peer on the gateway (T57, carried from T56), so a session list says
+    # truthfully whether its peer exists; the gateway adapter probes and, at sites that
+    # declare the access family and have no access adapter, serves access.grant.* steps.
+    access.attach_peers(GatewayGrantPeers(vpn_gateway))
+    _register_gateway_adapters(
+        inventory=inventory,
+        registry=wf_registry,
+        connections=connections,
+        access_space=access_space,
+        gateway=vpn_gateway,
+        keys=key_provider,
+        environ=os.environ if environ is None else environ,
+        approve=approve,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+    )
     vpn_permissions = CatalogConnectionPermissions(
         role_source if isinstance(role_source, RoleResolver) else None
     )
@@ -914,6 +1076,22 @@ def _build_services(
         permissions=vpn_permissions,
         known_tenants=tuple(settings.tenant_quotas.keys()),
     )
+
+    if vcenter_iac is not None:
+        _bind_vcenter_iac(
+            vcenter_iac,
+            infra=infra,
+            definitions=definition_store,
+            workflow_store=workflow_store,
+            reservations=reservations,
+            revisions=revisions,
+            connections=connections,
+            egress=policy.bundle.egress,
+            states=track(FilesystemStateStore(root / "iac-state")) if sqlite else None,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+        )
 
     return Services(
         settings=settings,

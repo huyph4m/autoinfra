@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from cyberrange.access import AccessGrant
 from cyberrange.access.testing import sample_scope
-from cyberrange.access_gateway import PeerSpec, SimulatedGateway
+from cyberrange.access_gateway import SimulatedGateway
 from cyberrange.api import Services, Settings, create_app
 from cyberrange.api.roles import StaticRoleSource
 from cyberrange.api.settings import BootstrapAdminSettings
@@ -204,14 +204,6 @@ class Harness:
         spec = scope.requested_grants[0]
         grant = self.services.access.issue_grant(
             scope, spec, actor=ROOT_LOGIN, ttl_seconds=expires_in_seconds
-        )
-        self.gateway.add_peer(
-            PeerSpec(
-                public_key=grant.public_key,
-                client_address=grant.client_address,
-                routes=grant.route_prefixes,
-                label=f"cyberrange:{tenant}:{reservation_id}:{identity}",
-            )
         )
         if handshake:
             self.gateway.handshake(grant.public_key, since=self.clock.now())

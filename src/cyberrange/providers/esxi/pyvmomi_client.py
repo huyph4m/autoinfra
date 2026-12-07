@@ -46,6 +46,12 @@ _TEMPLATE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,199}$")
 
 _TAG_SEP = "|"
 
+_NO_REQUEST_HASH = "sha256:" + "0" * 64
+"""Written by ``tag_object``: a late tag was not made by an adapter request."""
+
+_POWER = {"poweredOn": "on", "poweredOff": "off", "suspended": "suspended"}
+"""vSphere power state -> the adapter vocabulary (``power`` attribute)."""
+
 
 def _encode_tag(reservation_id: str, key: str) -> str:
     """Pack the reservation id and idempotency key into the description of an object that
@@ -59,6 +65,29 @@ def _decode_tag(description: str | None) -> tuple[str | None, str | None]:
         return None, None
     reservation_id, key = description.split(_TAG_SEP, 1)
     return (reservation_id or None), (key or None)
+
+
+def _portgroup_vlan(pg: Any) -> int | None:
+    """The single VLAN ID a port group is tagged with (``None`` for a trunk, a private VLAN
+    or anything unreadable: the read-back then rejects it as outside the pool)."""
+    try:
+        vlan = pg.config.defaultPortConfig.vlan
+        value = vlan.vlanId
+    except AttributeError:
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _plane_of(config: Any) -> str | None:
+    """The plane an IaC definition records in a port group's description (``plane=<name>``).
+    Empty or repeated ``plane=`` tokens return ``None`` so read-back fails closed."""
+    description = getattr(config, "description", None)
+    if not isinstance(description, str):
+        return None
+    planes = [t.removeprefix("plane=") for t in description.split() if t.startswith("plane=")]
+    if len(planes) != 1 or not planes[0]:
+        return None
+    return planes[0]
 
 
 def _vim() -> Any:
@@ -296,7 +325,11 @@ class PyVmomiClient:
                         reservation_id=owner,
                         idempotency_key=self._custom_field(vm, FIELD_KEY),
                         running=vm.runtime.powerState == "poweredOn",
-                        attributes={"annotation": owner, **self._template_attrs(vm)},
+                        attributes={
+                            "annotation": owner,
+                            "power": _POWER.get(vm.runtime.powerState, "off"),
+                            **self._template_attrs(vm),
+                        },
                     )
                 )
                 rows.extend(self._snapshot_rows(vm, owner))
@@ -362,6 +395,15 @@ class PyVmomiClient:
             if not pg.name.startswith("cr-"):
                 continue  # not a range-created port group
             owner = self._custom_field(pg, FIELD_RESERVATION)
+            attributes: dict[str, Any] = {"vds": self._config.distributed_switch.name}
+            if owner:
+                attributes["annotation"] = owner
+            vlan = _portgroup_vlan(pg)
+            if vlan is not None:
+                attributes["vlan"] = vlan
+            plane = _plane_of(getattr(pg, "config", None))
+            if plane is not None:
+                attributes["plane"] = plane
             rows.append(
                 self._row(
                     id=pg._moId,
@@ -369,12 +411,7 @@ class PyVmomiClient:
                     name=pg.name,
                     reservation_id=owner,
                     idempotency_key=self._custom_field(pg, FIELD_KEY),
-                    attributes={
-                        "annotation": owner,
-                        "vds": self._config.distributed_switch.name,
-                    }
-                    if owner
-                    else {"vds": self._config.distributed_switch.name},
+                    attributes=attributes,
                 )
             )
         return rows
@@ -804,7 +841,10 @@ class PyVmomiClient:
     def set_power(self, moid: str, *, running: bool, power: str) -> ProviderResource:
         vim = _vim()
         vm = self._lookup(moid, vim.VirtualMachine)
-        task = vm.PowerOnVM_Task() if running else vm.PowerOffVM_Task()
+        if power == "suspended":
+            task = vm.SuspendVM_Task()
+        else:
+            task = vm.PowerOnVM_Task() if running else vm.PowerOffVM_Task()
         self.wait_for_task(task, None)
         return self._read_vm(vm)
 
@@ -964,6 +1004,70 @@ class PyVmomiClient:
             }
         )
 
+    # -- operations on machines the IaC engine created (T57) -------------------------
+
+    def console_reference(self, vm: ProviderResource) -> str:
+        about = self._require_bound().about
+        return f"vsphere-console://{about.instance_uuid}/{vm.id}"
+
+    def tag_field_keys(self) -> Mapping[str, int]:
+        self._require_bound()
+        return {
+            name: self._field_key(name)
+            for name in (FIELD_RESERVATION, FIELD_KEY, FIELD_REQUEST_HASH)
+        }
+
+    def tag_object(
+        self, resource: ProviderResource, *, reservation_id: str, tenant: str | None, key: str
+    ) -> ProviderResource:
+        vim = _vim()
+        if resource.kind == "vm":
+            entity = self._lookup(resource.id, vim.VirtualMachine)
+        elif resource.kind == "portgroup":
+            entity = self._lookup(resource.id, vim.dvs.DistributedVirtualPortgroup)
+        else:
+            raise InvariantViolationError(
+                "only machines and port groups carry a custom-attribute tag",
+                code="tag_kind_unsupported",
+                details={"kind": resource.kind},
+            )
+        owner = self._custom_field(entity, FIELD_RESERVATION)
+        if owner not in (None, reservation_id):
+            raise InvariantViolationError(
+                "refusing to retag an object of another reservation",
+                code="tag_foreign_object",
+                details={"moid": resource.id},
+            )
+        self._set_tags(
+            entity, reservation_id=reservation_id, key=key, request_hash=_NO_REQUEST_HASH
+        )
+        return (
+            self._read_vm(entity)
+            if resource.kind == "vm"
+            else resource.evolve(reservation_id=reservation_id, idempotency_key=key)
+        )
+
+    def foreign_objects(self) -> tuple[ProviderResource, ...]:
+        bound = self._require_bound()
+        vim = _vim()
+        rows: list[ProviderResource] = []
+        view = bound.content.viewManager.CreateContainerView(
+            bound.range_folder, [vim.VirtualMachine], True
+        )
+        try:
+            for vm in view.view:
+                if self._custom_field(vm, FIELD_RESERVATION) is None:
+                    rows.append(self._row(id=vm._moId, kind="vm", name=vm.name))
+        finally:
+            view.Destroy()
+        ranges = self._config.distributed_switch.range_vlans
+        for pg in bound.dvs.portgroup or []:
+            vlan = _portgroup_vlan(pg)
+            in_range = vlan is not None and any(vlan in rng for rng in ranges)
+            if in_range and self._custom_field(pg, FIELD_RESERVATION) is None:
+                rows.append(self._row(id=pg._moId, kind="portgroup", name=pg.name))
+        return tuple(sorted(rows, key=lambda r: r.id))
+
     def _read_vm(self, vm: Any) -> ProviderResource:
         owner = self._custom_field(vm, FIELD_RESERVATION)
         return ProviderResource.parse(
@@ -976,6 +1080,12 @@ class PyVmomiClient:
                 "reservation_id": owner,
                 "idempotency_key": self._custom_field(vm, FIELD_KEY),
                 "running": vm.runtime.powerState == "poweredOn",
-                "attributes": {"annotation": owner, **self._template_attrs(vm)} if owner else {},
+                "attributes": {
+                    "annotation": owner,
+                    "power": _POWER.get(vm.runtime.powerState, "off"),
+                    **self._template_attrs(vm),
+                }
+                if owner
+                else {},
             }
         )

@@ -181,6 +181,17 @@ class ConnectionService:
         self.usage: UsageIndex = usage or CompositeUsageIndex()
         self.adapters: Mapping[str, Adapter] = adapters if adapters is not None else {}
 
+    def register_probe(self, connection_type: str, adapter: Adapter) -> None:
+        """Register the adapter whose ``probe()`` tests connections of ``connection_type``
+        (composition time; a type is registered once). Nothing is probed by registering."""
+        if connection_type in self.adapters:
+            raise ConflictError(
+                "a probe adapter is already registered for this connection type",
+                code="probe_registered",
+                details={"connection_type": connection_type},
+            )
+        self.adapters = {**self.adapters, connection_type: adapter}
+
     # ------------------------------------------------------------------ rights
 
     def can_manage(self, principal: Principal) -> bool:

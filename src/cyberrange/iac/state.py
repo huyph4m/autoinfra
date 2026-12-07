@@ -112,6 +112,15 @@ class InMemoryStateStore:
             )
 
 
+def _fsync_directory(directory: Path) -> None:
+    """Make a rename durable: fsync the directory that holds the renamed entry."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _digest(*parts: str) -> str:
     return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
@@ -144,6 +153,7 @@ class FilesystemStateStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, path)
+            _fsync_directory(path.parent)
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise

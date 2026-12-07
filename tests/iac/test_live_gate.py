@@ -22,6 +22,7 @@ from cyberrange.iac.testing import make_env
 GOOD = {
     LIVE_FLAG: "1",
     ENV_BINARY["opentofu"]: "/opt/engines/tofu",
+    "CYBERRANGE_IAC_OPENTOFU_SHA256": "a" * 64,
     ENV_CONNECTIONS: "con_000001, con_000002",
     ENV_WORKDIR_ROOT: "/var/lib/cyberrange/iac/work",
     ENV_STATE_DIR: "/var/lib/cyberrange/iac/state",
@@ -43,6 +44,15 @@ def test_live_settings_read_a_complete_configuration() -> None:
     assert settings.binaries["opentofu"].version_prefix == "1.8."
     assert settings.allowed_connections == {"con_000001", "con_000002"}
     assert settings.provider_mirror is None
+
+
+def test_live_settings_require_a_sha_pin_for_every_configured_binary() -> None:
+    without = {k: v for k, v in GOOD.items() if k != "CYBERRANGE_IAC_OPENTOFU_SHA256"}
+    with pytest.raises(LiveEngineDisabledError) as exc:
+        LiveSettings.from_environment(without)
+    assert exc.value.details["variable"] == "CYBERRANGE_IAC_OPENTOFU_SHA256"
+    with pytest.raises(LiveEngineDisabledError):
+        LiveSettings.from_environment({**GOOD, "CYBERRANGE_IAC_OPENTOFU_SHA256": ""})
 
 
 @pytest.mark.parametrize(
