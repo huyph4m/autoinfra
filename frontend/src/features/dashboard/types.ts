@@ -1,5 +1,5 @@
 /**
- * Read-model and SSE stream types matching `src/cyberrange/api/routers/dashboard.py` (task T59/T64).
+ * Read-model and SSE stream types matching `src/cyberrange/api/routers/dashboard.py` (tasks T59/T64/T77/T80).
  */
 
 export type DashboardScopeMode = 'platform' | 'tenant'
@@ -172,6 +172,111 @@ export interface OrphanedResourcesSummaryView {
   items: OrphanedResourceView[]
 }
 
+export type VirtualizationWidgetStatus =
+  | 'ok'
+  | 'stale'
+  | 'no_platforms'
+  | 'monitoring_off'
+  | 'no_data'
+
+export interface DashboardHostCapacityView {
+  name: string
+  cluster: string | null
+  state: string
+  connection_state: string
+  power_state: string
+  maintenance_mode: boolean
+  physical_cores: number
+  cpu_usage_percent: number
+  memory_usage_percent: number
+  memory_total_mb: number
+  memory_used_mb: number
+  running_vms: number
+  total_vms: number
+  uptime_seconds: number | null
+}
+
+export interface DashboardPlatformCapacityView {
+  platform_id: string
+  name: string
+  kind: string
+  simulated: boolean
+  enabled: boolean
+  status: string
+  has_data: boolean
+  linked_site: string | null
+  last_poll_at: string | null
+  last_good_poll_at: string | null
+  last_error_code: string | null
+  hosts_connected: number | null
+  hosts_total: number | null
+  physical_cores: number | null
+  vms_running: number | null
+  vms_total: number | null
+  cpu_used_mhz: number | null
+  cpu_capacity_mhz: number | null
+  cpu_usage_percent: number | null
+  memory_used_mb: number | null
+  memory_capacity_mb: number | null
+  memory_usage_percent: number | null
+  storage_used_bytes: number | null
+  storage_capacity_bytes: number | null
+  storage_free_bytes: number | null
+  storage_used_percent: number | null
+  reserved_vcpu: number | null
+  reserved_cpu_mhz: number | null
+  reserved_memory_mb: number | null
+  reserved_storage_gb: number | null
+  reserved_storage_bytes: number | null
+  hosts: DashboardHostCapacityView[]
+}
+
+export interface VirtualizationCapacitySummaryView {
+  status: VirtualizationWidgetStatus
+  monitoring_enabled: boolean
+  has_platforms: boolean
+  has_data: boolean
+  platforms: DashboardPlatformCapacityView[]
+}
+
+export interface DashboardProvisionedVmView {
+  moid: string
+  name: string
+  power_state: string
+  instance_id: string
+  instance_title: string
+  tenant: string | null
+  platform_id: string
+  platform_name: string
+  platform_kind: string
+  simulated: boolean
+  folder_path: string
+  vcpu: number
+  memory_mb: number
+  storage_used_bytes: number
+  storage_provisioned_bytes: number
+  running_seconds: number | null
+  powered_on_since: string | null
+}
+
+export interface ProvisionedVmsSummaryView {
+  may_view: boolean
+  status: VirtualizationWidgetStatus
+  monitoring_enabled: boolean
+  has_platforms: boolean
+  has_data: boolean
+  running: number | null
+  powered_off: number | null
+  suspended: number | null
+  total: number | null
+  counts_by_power_state: Record<string, number> | null
+  running_vcpu: number | null
+  running_memory_mb: number | null
+  running_storage_used_bytes: number | null
+  running_storage_provisioned_bytes: number | null
+  items: DashboardProvisionedVmView[]
+}
+
 export interface DashboardSummaryView {
   generated_at: string
   last_seq: number
@@ -184,6 +289,8 @@ export interface DashboardSummaryView {
   capacity_and_quota: CapacityQuotaSummaryView
   recent_activity: RecentActivitySummaryView
   orphaned_resources: OrphanedResourcesSummaryView
+  virtualization_capacity?: VirtualizationCapacitySummaryView | null
+  provisioned_vms?: ProvisionedVmsSummaryView
 }
 
 export type DashboardStreamEventKind =
@@ -193,6 +300,7 @@ export type DashboardStreamEventKind =
   | 'user'
   | 'integration'
   | 'reconciliation'
+  | 'virtualization'
 
 export const DASHBOARD_STREAM_EVENT_TYPES: readonly DashboardStreamEventKind[] = [
   'instance',
@@ -201,6 +309,7 @@ export const DASHBOARD_STREAM_EVENT_TYPES: readonly DashboardStreamEventKind[] =
   'user',
   'integration',
   'reconciliation',
+  'virtualization',
 ]
 
 export interface DashboardEventView {

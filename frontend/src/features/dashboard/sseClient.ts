@@ -66,7 +66,7 @@ export interface DashboardEventSourceOptions {
  * Attaches `X-Cyberrange-Tenant` alongside the HttpOnly session cookie so multi-tenant users
  * (e.g. `operator` and `author` belonging to multiple tenants) authenticate cleanly against
  * `SessionIdentityProvider`, while dispatching named SSE frames (`instance`, `scenario`, `vpn`,
- * `user`, `integration`, `reconciliation`) identically to native `EventSource`.
+ * `user`, `integration`, `reconciliation`, `virtualization`) identically to native `EventSource`.
  */
 export function createDashboardEventSourceFactory(
   opts: DashboardEventSourceOptions,
