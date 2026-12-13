@@ -90,55 +90,64 @@ fails closed: an unknown or inconsistent value stops the platform from starting.
 There are two ways to set it:
 
 - **Environment variables**, read by `cyberrange serve`, `cyberrange health` and
-  `cyberrange reconcile`. They cover storage, identity, the inventory and real-vCenter opt-in.
-- **A small launcher script** for everything else (VPN gateway, quotas, a production identity
-  provider). See [Run with a launcher](#run-with-a-launcher-full-configuration).
+  `cyberrange reconcile`. They cover storage, the bootstrap administrator, the inventory and
+  real-vCenter opt-in.
+- **The Settings area** of the web application (Revision 3) for the items marked editable; a
+  stored value wins over the environment (default, then environment or launcher, then Settings).
+- **A small launcher script** for everything else (VPN gateway, quotas). See
+  [Run with a launcher](#run-with-a-launcher-full-configuration).
+
+The complete, generated list of settings (default, environment variable, apply class, whether it
+takes a `secret://` reference) is in
+[`docs/operations/configuration.md`](docs/operations/configuration.md). Container deployment,
+backup/restore and approver recovery are in [`docs/operations/`](docs/operations/deployment.md).
 
 ### Settings reference
 
+Every setting is listed in [`docs/operations/configuration.md`](docs/operations/configuration.md),
+generated from the platform settings catalog (`cyberrange.platform_settings.SETTINGS_CATALOG`)
+so it cannot drift from the code. The settings you need first:
+
 | Setting | Environment variable | Default | Meaning |
 |---|---|---|---|
-| `storage` | `CYBERRANGE_STORAGE` | `memory` | `memory` keeps everything in the process and loses it on exit. `sqlite` keeps audit, revisions, reservations, workflows, runs, approvals and access in `data_dir`. Use `sqlite` for anything but a quick try. |
-| `data_dir` | `CYBERRANGE_DATA_DIR` | temporary | Directory for the sqlite files, evidence artifacts and exported packages. Required with `sqlite`. |
-| `identity` | `CYBERRANGE_IDENTITY` | `none` | `none` refuses every request (401). `test_headers` trusts `X-Test-*` headers and is **not for production**. |
+| `storage` | `CYBERRANGE_STORAGE` | `memory` | `memory` loses everything on exit. Use `sqlite` for anything but a quick try. |
+| `data_dir` | `CYBERRANGE_DATA_DIR` | temporary | Directory for the sqlite files, evidence and exported packages. Required with `sqlite`. |
+| `bootstrap_admin` | `CYBERRANGE_BOOTSTRAP_ADMIN_LOGIN`, `_TENANT`, `_PASSWORD_REF`, `_DISPLAY_NAME` | none | The first platform administrator, created once. Without it nobody can sign in. |
+| `bootstrap_assignments` | `CYBERRANGE_BOOTSTRAP_ASSIGNMENTS` | none | Initial role assignments `login:role:tenant`, including approver roles the API never grants. |
 | `inventory_file` | `CYBERRANGE_INVENTORY_FILE` | shipped mock site | Inventory YAML describing your sites. |
-| `esxi_sites` | `CYBERRANGE_ESXI_REAL_SITES` | none | Sites that use the real vCenter client. Comma-separated site names. |
-| `job_executor` | `CYBERRANGE_JOB_EXECUTOR` | `thread` | `thread` runs long operations in the background. `inline` is for tests and debugging only. |
-| `job_workers` | launcher only | `4` | Background workers for long operations. |
-| `tenant_quotas` | launcher only | policy bundle | Per-tenant concurrent-usage limits. |
-| `access_client_pool` | launcher only | `10.99.0.0/24` | Address pool for VPN clients. |
-| `access_gateway_endpoint` | launcher only | `vpn.range.invalid:51820` | VPN gateway address written into client configs. |
-| `access_gateway_public_key` | launcher only | simulated | VPN gateway public key written into client configs. |
-| `signing_key_ref` | launcher only | `secret://runs/api/manifest-signing` | Secret reference of the run-manifest signing key. |
-| `audit_page_max` | launcher only | `500` | Maximum audit events per page. |
+| `esxi_sites` | `CYBERRANGE_ESXI_REAL_SITES` | none | Sites that use the real vCenter client. |
+
+`CYBERRANGE_IDENTITY` is retired: identity is always a session, and any value other than `none`
+stops start-up.
 
 ### Identity (who can call the platform)
 
-Every request needs an authenticated principal with a **tenant** and one or more **roles**.
-Out of the box the platform authenticates nobody.
+Every request except sign-in and health needs a signed-in user with a **tenant** and one or
+more **roles**. Out of the box nobody exists, so every request is `401` until the **bootstrap
+administrator** is configured and signs in.
 
-**For local evaluation**, enable the header identity. Anyone who can reach the port can claim
-any identity, so keep it on `127.0.0.1`:
+1. Configure the first platform administrator with environment variables. The password is never
+   configured directly: the reference is resolved from `CR_SECRET_<REF>_PASSWORD`
+   (`secret://bootstrap/admin` becomes `CR_SECRET_BOOTSTRAP_ADMIN_PASSWORD`).
+   ```bash
+   export CYBERRANGE_BOOTSTRAP_ADMIN_LOGIN=admin CYBERRANGE_BOOTSTRAP_ADMIN_TENANT=acme
+   export CYBERRANGE_BOOTSTRAP_ADMIN_PASSWORD_REF=secret://bootstrap/admin
+   export CR_SECRET_BOOTSTRAP_ADMIN_PASSWORD='choose-a-strong-passphrase-1A'
+   ```
+2. Start the platform. The administrator is created once; later starts change nothing.
+3. Open `/` and sign in, or call `POST /api/v1/auth/sign-in` (`{"login", "password",
+   "delivery": "cookie" | "bearer"}`). Browsers get a session cookie plus CSRF token; scripts
+   use `"delivery": "bearer"` and send `Authorization: Bearer <token>`.
+4. Invite further users from **Administration**; they accept the invitation and set a password.
+   Approver-grade roles are never granted through the API: seed the first holders with
+   `CYBERRANGE_BOOTSTRAP_ASSIGNMENTS` (see
+   [approver recovery](docs/operations/backup-restore.md#approver-recovery)).
 
-```bash
-export CYBERRANGE_IDENTITY=test_headers
-```
-
-Each request then carries:
-
-| Header | Example | Meaning |
-|---|---|---|
-| `X-Test-Principal` | `alice` | Who is calling |
-| `X-Test-Tenant` | `acme` | The tenant; every resource is scoped to it |
-| `X-Test-Roles` | `trainer,range_operator` | Comma-separated roles |
-| `X-Test-Projects` | `lab-a` | Optional, comma-separated projects |
-
-The web designer asks for these values in its identity dialog and stores them in the browser.
-
-**For production**, write a class that implements the `IdentityProvider` protocol in
+For single sign-on, implement the `IdentityProvider` protocol in
 `src/cyberrange/api/identity.py` (`name`, `production_ready = True`,
-`authenticate(request) -> Principal`, `openapi_security()`), typically validating your SSO
-token, and pass it to `create_app(identity_provider=...)` in a launcher.
+`authenticate(request) -> Principal`, `openapi_security()`) and pass it to
+`create_app(identity_provider=...)` in a launcher. The header identity used by the test suites
+is not selectable by any setting.
 
 **Roles:**
 
@@ -334,7 +343,10 @@ payloads or exploit code. Generator ports and licences are declared per site
 ### Quick start (local evaluation)
 
 ```bash
-export CYBERRANGE_IDENTITY=test_headers CYBERRANGE_STORAGE=sqlite CYBERRANGE_DATA_DIR=./data
+export CYBERRANGE_STORAGE=sqlite CYBERRANGE_DATA_DIR=./data
+export CYBERRANGE_BOOTSTRAP_ADMIN_LOGIN=admin CYBERRANGE_BOOTSTRAP_ADMIN_TENANT=acme
+export CYBERRANGE_BOOTSTRAP_ADMIN_PASSWORD_REF=secret://bootstrap/admin
+export CR_SECRET_BOOTSTRAP_ADMIN_PASSWORD='choose-a-strong-passphrase-1A'
 ```
 
 ```bash
@@ -345,24 +357,28 @@ Then open:
 
 | What | URL |
 |---|---|
-| Web designer | http://127.0.0.1:8000/designer/ |
+| Web application (sign in here) | http://127.0.0.1:8000/ |
 | Interactive API docs | http://127.0.0.1:8000/api/docs |
 | OpenAPI document | http://127.0.0.1:8000/api/openapi.json (also committed as [`docs/openapi.json`](docs/openapi.json)) |
-| Health check (no identity) | http://127.0.0.1:8000/api/v1/health |
+| Health check (no sign-in) | http://127.0.0.1:8000/api/v1/health |
 
-Call the API with curl:
+Call the API with curl by signing in first:
 
 ```bash
-curl -s http://127.0.0.1:8000/api/v1/catalog/templates -H 'X-Test-Principal: alice' -H 'X-Test-Tenant: acme' -H 'X-Test-Roles: trainer'
+TOKEN=$(curl -s http://127.0.0.1:8000/api/v1/auth/sign-in -H 'Content-Type: application/json' \
+  -d '{"login":"admin","password":"choose-a-strong-passphrase-1A","delivery":"bearer"}' \
+  | python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -s http://127.0.0.1:8000/api/v1/catalog/templates -H "Authorization: Bearer $TOKEN"
 ```
 
 `cyberrange serve` listens on loopback unless told otherwise. To expose it, put it behind a
-TLS-terminating reverse proxy and use a production identity provider.
+TLS-terminating reverse proxy. To run it as a hardened container, see
+[`docs/operations/deployment.md`](docs/operations/deployment.md).
 
 ### Run with a launcher (full configuration)
 
-Use a launcher when you need settings that have no environment variable, or a production
-identity provider:
+Use a launcher when you need settings that have no environment variable, or a single
+sign-on identity provider:
 
 ```python
 # serve.py
@@ -376,7 +392,6 @@ def app():
     settings = Settings(
         storage="sqlite",
         data_dir="/var/lib/cyberrange",
-        identity="none",  # replaced by the provider below
         inventory_file="/etc/cyberrange/inventory.yaml",
         esxi_sites={"lab-east": EsxiSiteSettings(client="pyvmomi", allow_real_vcenter=True)},
         access_gateway_endpoint="vpn.example.internal:51820",

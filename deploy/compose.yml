@@ -1,0 +1,40 @@
+# Cyber range platform (task T58). From the repository root:
+#   cp deploy/.env.example deploy/.env   # then set the bootstrap administrator password
+#   docker compose -f deploy/compose.yml --env-file deploy/.env up --build
+# Every variable below is documented in docs/operations/configuration.md.
+services:
+  cyberrange:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: cyberrange:local
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      CYBERRANGE_STORAGE: sqlite
+      CYBERRANGE_DATA_DIR: /var/lib/cyberrange
+      CYBERRANGE_KNOWLEDGE_DIR: /var/lib/cyberrange-knowledge
+      CYBERRANGE_BOOTSTRAP_ADMIN_LOGIN: ${CYBERRANGE_BOOTSTRAP_ADMIN_LOGIN:-admin}
+      CYBERRANGE_BOOTSTRAP_ADMIN_TENANT: ${CYBERRANGE_BOOTSTRAP_ADMIN_TENANT:-default}
+      CYBERRANGE_BOOTSTRAP_ADMIN_PASSWORD_REF: secret://bootstrap/admin
+      CR_SECRET_BOOTSTRAP_ADMIN_PASSWORD: ${CR_SECRET_BOOTSTRAP_ADMIN_PASSWORD:?set a bootstrap administrator password in deploy/.env}
+      CYBERRANGE_HEALTH_SCHEDULER: "true"
+      CYBERRANGE_INSTANCE_SWEEPER: "true"
+    volumes:
+      - cyberrange-data:/var/lib/cyberrange
+      - cyberrange-knowledge:/var/lib/cyberrange-knowledge
+      - cyberrange-iac-state:/var/lib/cyberrange/iac-state
+    restart: unless-stopped
+
+volumes:
+  cyberrange-data:
+  cyberrange-knowledge:
+  cyberrange-iac-state:

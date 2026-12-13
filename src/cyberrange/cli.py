@@ -1507,7 +1507,7 @@ def cmd_serve(args: argparse.Namespace, ctx: Context) -> int:
 
     ctx.note(
         f"serving cyberrange.api:create_app on {args.host}:{args.port} "
-        f"(identity: {ctx.environ.get('CYBERRANGE_IDENTITY', 'none')})"
+        "(session sign-in; first administrator from CYBERRANGE_BOOTSTRAP_ADMIN_*)"
     )
     uvicorn.run(
         "cyberrange.api:create_app",
@@ -1735,7 +1735,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_deployment_flags(p)
     p.set_defaults(handler=cmd_connections_status, enable=True)
 
-    p = add("serve", "run the API with uvicorn")
+    p = add(
+        "serve",
+        "run the API with uvicorn (session sign-in; the first administrator comes from "
+        "CYBERRANGE_BOOTSTRAP_ADMIN_*; see docs/operations/)",
+    )
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--log-level", default="info")

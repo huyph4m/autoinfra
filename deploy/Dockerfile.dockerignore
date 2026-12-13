@@ -1,0 +1,16 @@
+.git
+.worktrees
+out
+**/node_modules
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+*.db
+*.sqlite
+deploy/.env
+frontend/e2e
+frontend/test-results
+frontend/playwright-report
+tests
+docs

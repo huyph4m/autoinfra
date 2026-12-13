@@ -35,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import threading
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ from cyberrange.knowledge.errors import (
     AssetCorruptError,
     AssetNotFoundError,
     ContentTooLargeError,
+    DownloadRateLimitedError,
     EntryNotFoundError,
     EntryStateError,
     EntryVersionConflictError,
@@ -195,6 +197,11 @@ class Limits:
     leave the quota and its staged file is deleted) and continuing it is not found."""
     max_uploads_per_tenant: int = 20
     """Uploads in progress at once per tenant."""
+    max_downloads_per_user: int = 600
+    """Asset download requests (each HTTP range request counts) one user may make per
+    ``download_window_seconds``; over it the request fails closed with
+    ``download_rate_limited``."""
+    download_window_seconds: int = 60
     max_ooxml_entries: int = MAX_OOXML_ENTRIES
     max_ooxml_uncompressed_bytes: int = MAX_OOXML_UNCOMPRESSED_BYTES
     max_ooxml_compression_ratio: float = MAX_OOXML_COMPRESSION_RATIO
@@ -365,6 +372,28 @@ class KnowledgeService:
             fixed_limits = limits
             self._limits_provider = lambda: fixed_limits
         self._lock = threading.RLock()
+        self._downloads: dict[tuple[str, str], deque[Any]] = {}
+
+    def _charge_download(self, principal: Principal) -> None:
+        """Count one download request for the user (sliding window on the injected clock)."""
+        limits = self._limits
+        now = self._clock.now()
+        window = timedelta(seconds=limits.download_window_seconds)
+        key = (principal.tenant, principal.id)
+        with self._lock:
+            hits = self._downloads.setdefault(key, deque())
+            while hits and now - hits[0] >= window:
+                hits.popleft()
+            if len(hits) >= limits.max_downloads_per_user:
+                wait = max(1, int((hits[0] + window - now).total_seconds()) + 1)
+                raise DownloadRateLimitedError(
+                    "too many downloads; try again later",
+                    details={"retry_after_seconds": wait},
+                )
+            hits.append(now)
+            if len(self._downloads) > 10_000:  # bound memory: drop idle users
+                for k in [k for k, v in self._downloads.items() if not v or now - v[-1] >= window]:
+                    del self._downloads[k]
 
     @property
     def _limits(self) -> Limits:
@@ -2484,6 +2513,7 @@ class KnowledgeService:
             and asset.id not in self._published_asset_ids(entry.id)
         ):
             raise AssetNotFoundError("asset not found", details={})
+        self._charge_download(principal)
         try:
             handle = self._blobs.open_verified(asset.digest)
         except AssetCorruptError:
