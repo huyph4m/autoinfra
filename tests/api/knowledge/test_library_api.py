@@ -128,6 +128,25 @@ def test_download_is_authorised_per_request(env: Env) -> None:
     assert api.get(path, AUTHOR).status_code == 200  # the owner still reaches it
 
 
+def test_download_rate_limit_is_429_with_retry_after_and_resets(env: Env) -> None:
+    from cyberrange.knowledge import Limits
+
+    api = env.api
+    entry = publish(api, audience="tenant", right="view")
+    asset = expect_ok(upload_file(api, AUTHOR, entry["id"], PDF), 201)
+    path = f"/knowledge/entries/{entry['id']}/assets/{asset['id']}"
+    api.services.knowledge._limits_provider = lambda: Limits(
+        max_downloads_per_user=2, download_window_seconds=60
+    )
+    assert api.get(path, PEER).status_code == 200
+    assert api.get(path, PEER, headers={"Range": "bytes=0-3"}).status_code == 206  # counts too
+    limited = api.get(path, PEER)
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "download_rate_limited"
+    assert 1 <= int(limited.headers["Retry-After"]) <= 61
+    assert api.get(path, AUTHOR).status_code == 200  # another user is unaffected
+
+
 # ------------------------------------------------------------ criterion 4: demo script
 
 

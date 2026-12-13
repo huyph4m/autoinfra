@@ -68,6 +68,8 @@ _CODE_STATUS: dict[str, int] = {
     "csrf_invalid": 403,
     "csrf_origin": 403,
     "tenant_required": 422,
+    # per-user knowledge asset download allowance (task T58, T55 review carry)
+    "download_rate_limited": 429,
 }
 
 
@@ -131,6 +133,7 @@ _TITLES = {
     405: "Method not allowed",
     409: "Conflict",
     413: "Request too large",
+    429: "Too many requests",
     422: "Unprocessable request",
     500: "Internal error",
     502: "Backend operation failed",
@@ -198,7 +201,7 @@ def domain_problem(exc: CyberRangeError, instance: str | None = None) -> JSONRes
     headers: dict[str, str] | None = None
     if status == 401:
         headers = {"WWW-Authenticate": 'Bearer realm="cyberrange"'}
-    elif status == 503:
+    elif status in (429, 503):
         wait = exc.details.get("retry_after_seconds", 30)
         headers = {"Retry-After": str(wait if isinstance(wait, int) and wait > 0 else 30)}
     return JSONResponse(body, status_code=status, media_type=PROBLEM_MEDIA_TYPE, headers=headers)

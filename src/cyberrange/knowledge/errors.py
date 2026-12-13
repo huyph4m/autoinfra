@@ -7,7 +7,12 @@ uploaded content, URLs or secret values, and an entry the caller may not view is
 
 from __future__ import annotations
 
-from cyberrange.domain import ConflictError, DomainValidationError, NotFoundError
+from cyberrange.domain import (
+    ConflictError,
+    CyberRangeError,
+    DomainValidationError,
+    NotFoundError,
+)
 
 
 class EntryNotFoundError(NotFoundError):
@@ -57,3 +62,10 @@ class AssetCorruptError(ConflictError):
     never served."""
 
     default_code = "asset_corrupt"
+
+
+class DownloadRateLimitedError(CyberRangeError):
+    """A user exceeded their asset download allowance for the current window. Nothing is
+    opened; ``details["retry_after_seconds"]`` says when the oldest counted request expires."""
+
+    default_code = "download_rate_limited"
