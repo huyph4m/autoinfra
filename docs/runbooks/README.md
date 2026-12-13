@@ -9,6 +9,8 @@ exist today: the `cyberrange` CLI and the REST API under `/api/v1` (`docs/openap
 | [Stuck instance](stuck-instance.md) | An instance is wedged in provisioning, resetting, or teardown |
 | [Orphan clean-up](orphan-cleanup.md) | `cyberrange reconcile` or `health` reports provider drift |
 | [Credential rotation](credential-rotation.md) | Routine or emergency secret rotation for a saved connection |
+| [Recovering from a bad stored setting](bad-stored-setting.md) | Start-up or `health` fails with `stored_setting_invalid`, or a stored setting must be cleared offline |
+| [vCenter read-only monitoring](vcenter-monitoring.md) | Registering a vCenter virtualization platform with a least-privilege read-only account |
 | [Backup and restore](backup-and-restore.md) | Scheduled SQLite/artifact/state backup and disaster recovery |
 | [IaC runner](iac.md) | Operating simulated and opt-in live OpenTofu/Ansible/Compose engines |
 | [vCenter integration](vcenter.md) | Operating vCenter sites and opt-in live vCenter verification |
