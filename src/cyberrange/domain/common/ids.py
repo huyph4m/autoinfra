@@ -66,6 +66,10 @@ class IdPrefix(StrEnum):
     ROLE = "rol"
     VIRTUALIZATION_PLATFORM = "vpl"
     SETTING_CHANGE = "stg"
+    IPAM_SUBNET = "sub"
+    IPAM_ADDRESS = "ipa"
+    IPAM_CONFLICT = "ipc"
+    IPAM_SCAN = "isc"
 
 
 _PREFIX_RE = re.compile(r"^[a-z]{2,6}$")

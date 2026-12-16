@@ -66,8 +66,13 @@ from cyberrange.providers.esxi.monitor_models import (
     MonitorDatastore,
     MonitorEvent,
     MonitorHost,
+    MonitorHostVmkNic,
     MonitorPlatformMetadata,
+    MonitorPortGroup,
+    MonitorSwitch,
     MonitorVm,
+    SwitchType,
+    VlanMode,
     VmPowerState,
     VmToolsStatus,
     VSphereMonitorError,
@@ -183,6 +188,8 @@ class FakeVSphereMonitorReader:
         hosts: Iterable[MonitorHost] = (),
         datastores: Iterable[MonitorDatastore] = (),
         vms: Iterable[MonitorVm] = (),
+        switches: Iterable[MonitorSwitch] = (),
+        portgroups: Iterable[MonitorPortGroup] = (),
         templates: Iterable[str] = (),
         alarms: Iterable[MonitorAlarm] = (),
         events: Iterable[MonitorEvent] = (),
@@ -203,6 +210,8 @@ class FakeVSphereMonitorReader:
         self._hosts: list[MonitorHost] = list(hosts)
         self._datastores: list[MonitorDatastore] = list(datastores)
         self._vms: list[MonitorVm] = list(vms)
+        self._switches: list[MonitorSwitch] = list(switches)
+        self._portgroups: list[MonitorPortGroup] = list(portgroups)
         self._templates: set[str] = set(templates)
         self._alarms: list[MonitorAlarm] = list(alarms)
         self._events: list[MonitorEvent] = list(events)
@@ -270,8 +279,74 @@ class FakeVSphereMonitorReader:
                     memory_used_mb=0,
                     memory_usage_percent=0.0,
                     uptime_seconds=86_400,
+                    vmknics=(
+                        MonitorHostVmkNic(
+                            device="vmk0",
+                            mac_address=f"00:50:56:a1:00:{idx:02x}",
+                            ip_address=f"10.20.0.{10 + idx}",
+                            prefix_length=24,
+                            portgroup="Management Network",
+                            switch_name="vSwitch0",
+                            vlan_id=10,
+                            services=("management",),
+                        ),
+                    ),
                 )
             )
+        host_names = tuple(h.name for h in hosts)
+        dvs = cfg.distributed_switch
+        vlan_ranges = tuple(f"{r.first}-{r.last}" for r in dvs.range_vlans)
+        switches = [
+            MonitorSwitch(
+                name="vSwitch0",
+                datacenter=dc,
+                switch_type=SwitchType.STANDARD,
+                version=about.version,
+                mtu=1500,
+                uplinks=("vmnic0", "vmnic1"),
+                hosts=host_names,
+                portgroup_count=1,
+                connected_vms=0,
+                vlan_ranges=("10",),
+            ),
+            MonitorSwitch(
+                name=str(dvs.name),
+                datacenter=dc,
+                switch_type=SwitchType.DISTRIBUTED,
+                version=about.version,
+                mtu=1500,
+                uplinks=("vmnic2", "vmnic3"),
+                hosts=host_names,
+                portgroup_count=1,
+                connected_vms=0,
+                vlan_ranges=vlan_ranges,
+            ),
+        ]
+        portgroups = [
+            MonitorPortGroup(
+                name="Management Network",
+                datacenter=dc,
+                switch_name="vSwitch0",
+                switch_type=SwitchType.STANDARD,
+                vlan_id=10,
+                vlan_mode=VlanMode.ACCESS,
+                subnet_cidr="10.20.0.0/24",
+                port_count=128,
+                connected_vms=0,
+                hosts=host_names,
+            ),
+            MonitorPortGroup(
+                name=f"{dvs.name}-uplink-trunk",
+                datacenter=dc,
+                switch_name=str(dvs.name),
+                switch_type=SwitchType.DISTRIBUTED,
+                vlan_range=vlan_ranges[0] if vlan_ranges else None,
+                vlan_mode=VlanMode.TRUNK if vlan_ranges else VlanMode.NONE,
+                port_count=256,
+                connected_vms=0,
+                hosts=host_names,
+            ),
+        ]
         datastores: list[MonitorDatastore] = []
         for ds_spec in cfg.datastores:
             free_bytes = int(ds_spec.free_gb) * 1024 * 1024 * 1024
@@ -301,6 +376,8 @@ class FakeVSphereMonitorReader:
             clusters=clusters,
             hosts=hosts,
             datastores=datastores,
+            switches=switches,
+            portgroups=portgroups,
             max_alarms=max_alarms,
             max_events=max_events,
             fake_client=client,
@@ -333,6 +410,21 @@ class FakeVSphereMonitorReader:
     def plant_vm(self, vm: MonitorVm) -> None:
         self._vms = [v for v in self._vms if v.moid != vm.moid]
         self._vms.append(vm)
+
+    def plant_switch(self, switch: MonitorSwitch) -> None:
+        self._switches = [
+            s for s in self._switches if (s.datacenter, s.name) != (switch.datacenter, switch.name)
+        ]
+        self._switches.append(switch)
+
+    def plant_portgroup(self, portgroup: MonitorPortGroup) -> None:
+        self._portgroups = [
+            pg
+            for pg in self._portgroups
+            if (pg.datacenter, pg.switch_name, pg.name)
+            != (portgroup.datacenter, portgroup.switch_name, portgroup.name)
+        ]
+        self._portgroups.append(portgroup)
 
     def plant_template(self, name: str) -> None:
         """Plant a template name; templates are never returned as VMs in snapshots."""
@@ -458,6 +550,8 @@ class FakeVSphereMonitorReader:
             hosts=tuple(hosts),
             datastores=tuple(self._datastores),
             vms=tuple(vms),
+            switches=tuple(self._switches),
+            portgroups=tuple(self._portgroups),
             alarms=tuple(sorted_alarms),
             events=tuple(sorted_events),
         )

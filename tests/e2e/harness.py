@@ -153,6 +153,15 @@ def world(tmp_path: Path, *, esxi: bool = False, **overrides: Any) -> Iterator[W
         **overrides,
     )
     services: Services = app.state.services
+    for inv_site in services.inventory.sites:
+        for who in (AUTHOR, OPERATOR, ADMIN, TRAINER, SEC_APPROVER, NET_APPROVER):
+            services.ipam.assign_user_ranges_from_site(
+                actor="e2e-bootstrap",
+                tenant=who.tenant,
+                user=who.id,
+                site=inv_site,
+                tags=("e2e",),
+            )
     site = next(iter(services.sites))
     shared = tuple(services.provider.inventory())
     with TestClient(app, raise_server_exceptions=False) as client:

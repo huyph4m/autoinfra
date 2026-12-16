@@ -48,10 +48,16 @@ from cyberrange.providers.esxi import (
     MonitorDatastore,
     MonitorEvent,
     MonitorHost,
+    MonitorHostVmkNic,
     MonitorPlatformMetadata,
+    MonitorPortGroup,
+    MonitorSwitch,
     MonitorVm,
+    MonitorVmNic,
     PyVmomiClient,
     PyVmomiMonitorReader,
+    SwitchType,
+    VlanMode,
     VmPowerState,
     VmToolsStatus,
     VSphereClient,
@@ -223,6 +229,11 @@ class MockSiteMonitorReader:
         total_cores = max(host_count, int(cap.vcpu))
         total_mem_mb = max(host_count * 1024, int(cap.memory_mb))
         hosts: list[MonitorHost] = []
+        mgmt_pool = next(
+            (p for p in self._site.network.ip_pools if p.plane.value == "management"),
+            None,
+        )
+        mgmt_net = mgmt_pool.network if mgmt_pool is not None else None
         for idx, h_name in enumerate(host_names):
             h_cores = total_cores // host_count + (1 if idx < (total_cores % host_count) else 0)
             h_mem_mb = total_mem_mb // host_count + (1 if idx < (total_mem_mb % host_count) else 0)
@@ -231,6 +242,12 @@ class MockSiteMonitorReader:
             h_running = [v for v in h_vms if v.power_state is VmPowerState.POWERED_ON]
             used_mhz = min(h_cap_mhz, sum(v.vcpu * 1200 for v in h_running))
             used_mem_mb = min(h_mem_mb, sum(v.memory_mb for v in h_running))
+            vmk_ip = (
+                str(mgmt_net.network_address + 10 + idx + 1)
+                if mgmt_net is not None and mgmt_net.num_addresses > 20
+                else f"10.20.0.{11 + idx}"
+            )
+            vmk_prefix = mgmt_net.prefixlen if mgmt_net is not None else 24
             hosts.append(
                 MonitorHost(
                     name=h_name,
@@ -253,6 +270,18 @@ class MockSiteMonitorReader:
                     uptime_seconds=86_400,
                     running_vms=len(h_running),
                     total_vms=len(h_vms),
+                    vmknics=(
+                        MonitorHostVmkNic(
+                            device="vmk0",
+                            mac_address=f"00:50:56:b0:{idx + 1:02x}:01",
+                            ip_address=vmk_ip,
+                            prefix_length=vmk_prefix,
+                            portgroup="Management Network",
+                            switch_name="vSwitch0",
+                            vlan_id=10,
+                            services=("management", "vmotion"),
+                        ),
+                    ),
                 )
             )
 
@@ -289,6 +318,12 @@ class MockSiteMonitorReader:
         )
 
         distinct_pools = {v.resource_pool for v in vms if v.resource_pool} | {"Resources"}
+        switches, portgroups = self._collect_networks(
+            datacenter=dc_name,
+            host_names=tuple(host_names),
+            vms=vms,
+            mgmt_cidr=str(mgmt_net) if mgmt_net is not None else "10.20.0.0/24",
+        )
         return VSphereMonitorSnapshot(
             platform=MonitorPlatformMetadata(
                 endpoint=self._endpoint,
@@ -306,9 +341,109 @@ class MockSiteMonitorReader:
             hosts=tuple(hosts),
             datastores=(datastore,),
             vms=tuple(vms),
+            switches=switches,
+            portgroups=portgroups,
             alarms=alarms,
             events=events,
         )
+
+    def _collect_networks(
+        self,
+        *,
+        datacenter: str,
+        host_names: tuple[str, ...],
+        vms: list[MonitorVm],
+        mgmt_cidr: str,
+    ) -> tuple[tuple[MonitorSwitch, ...], tuple[MonitorPortGroup, ...]]:
+        """Derive virtual switches, distributed switches, and port groups from site config and
+        live provider segments (read-only)."""
+        dvs_name = f"dvs-{self._site.name}"
+        vlan_ranges = tuple(f"{r.first}-{r.last}" for r in self._site.range_vlans)
+        portgroups: list[MonitorPortGroup] = [
+            MonitorPortGroup(
+                name="Management Network",
+                datacenter=datacenter,
+                switch_name="vSwitch0",
+                switch_type=SwitchType.STANDARD,
+                vlan_id=10,
+                vlan_mode=VlanMode.ACCESS,
+                subnet_cidr=mgmt_cidr,
+                port_count=128,
+                connected_vms=0,
+                hosts=host_names,
+            ),
+            MonitorPortGroup(
+                name=f"{dvs_name}-trunk",
+                datacenter=datacenter,
+                switch_name=dvs_name,
+                switch_type=SwitchType.DISTRIBUTED,
+                vlan_range=vlan_ranges[0] if vlan_ranges else None,
+                vlan_mode=VlanMode.TRUNK if vlan_ranges else VlanMode.NONE,
+                port_count=256,
+                connected_vms=0,
+                hosts=host_names,
+            ),
+        ]
+
+        segments = self._inventory.inventory(kinds=("segment",))
+        dvs_vm_total = 0
+        for seg in segments:
+            attrs = seg.attributes
+            raw_vlan = attrs.get("vlan")
+            vlan_id = (
+                int(raw_vlan)
+                if isinstance(raw_vlan, int)
+                and not isinstance(raw_vlan, bool)
+                and 0 <= raw_vlan <= 4094
+                else None
+            )
+            cidr = str(attrs.get("cidr")) if attrs.get("cidr") else None
+            attached = sum(1 for vm in vms if any(nic.portgroup == seg.name for nic in vm.nics))
+            dvs_vm_total += attached
+            portgroups.append(
+                MonitorPortGroup(
+                    name=seg.name,
+                    datacenter=datacenter,
+                    switch_name=dvs_name,
+                    switch_type=SwitchType.DISTRIBUTED,
+                    vlan_id=vlan_id,
+                    vlan_mode=VlanMode.ACCESS if vlan_id is not None else VlanMode.NONE,
+                    subnet_cidr=cidr,
+                    port_count=64,
+                    connected_vms=attached,
+                    hosts=host_names,
+                    reservation_id=seg.reservation_id,
+                )
+            )
+
+        dvs_pg_count = sum(1 for pg in portgroups if pg.switch_name == dvs_name)
+        switches = (
+            MonitorSwitch(
+                name="vSwitch0",
+                datacenter=datacenter,
+                switch_type=SwitchType.STANDARD,
+                version="simulated-1.0",
+                mtu=1500,
+                uplinks=("vmnic0", "vmnic1"),
+                hosts=host_names,
+                portgroup_count=1,
+                connected_vms=0,
+                vlan_ranges=("10",),
+            ),
+            MonitorSwitch(
+                name=dvs_name,
+                datacenter=datacenter,
+                switch_type=SwitchType.DISTRIBUTED,
+                version="8.0.0",
+                mtu=1500,
+                uplinks=("vmnic2", "vmnic3"),
+                hosts=host_names,
+                portgroup_count=dvs_pg_count,
+                connected_vms=dvs_vm_total,
+                vlan_ranges=vlan_ranges,
+            ),
+        )
+        return switches, tuple(portgroups)
 
     def collect_live_vms(
         self,
@@ -330,6 +465,15 @@ class MockSiteMonitorReader:
             ]
 
         rows = self._inventory.inventory(kinds=("vm",))
+        segments_by_res_and_name = {
+            (seg.reservation_id, seg.name): seg
+            for seg in self._inventory.inventory(kinds=("segment",))
+        }
+        ports_by_vm: dict[tuple[str | None, str], list[ProviderResource]] = {}
+        for pr in self._inventory.inventory(kinds=("port", "port_binding")):
+            workload = pr.attributes.get("workload")
+            if isinstance(workload, str):
+                ports_by_vm.setdefault((pr.reservation_id, workload), []).append(pr)
         by_moid: dict[str, MonitorVm] = dict(extra_vms or {})
         live_ids = {r.id for r in rows}
 
@@ -342,10 +486,13 @@ class MockSiteMonitorReader:
                 continue
             by_moid[row.id] = self._map_provider_vm(
                 row,
+                vm_index=idx,
                 now=now,
                 datacenter=dc_name,
                 cluster=cluster_name,
                 host=host_names[idx % len(host_names)],
+                port_bindings=ports_by_vm.get((row.reservation_id, row.name), ()),
+                segments=segments_by_res_and_name,
             )
         return list(by_moid.values())
 
@@ -353,10 +500,13 @@ class MockSiteMonitorReader:
         self,
         row: ProviderResource,
         *,
+        vm_index: int = 0,
         now: datetime,
         datacenter: str,
         cluster: str,
         host: str,
+        port_bindings: tuple[ProviderResource, ...] | list[ProviderResource] = (),
+        segments: Mapping[tuple[str | None, str], ProviderResource] = {},
     ) -> MonitorVm:
         attrs = row.attributes
         if row.running:
@@ -399,6 +549,45 @@ class MockSiteMonitorReader:
         )
         pool_name = f"rp-{row.reservation_id}" if row.reservation_id else "Resources"
         guest_os = screen_monitor_text(str(attrs.get("os") or "linuxGuest"), max_length=64)
+        dvs_name = f"dvs-{self._site.name}"
+        nics: list[MonitorVmNic] = []
+        if port_bindings:
+            import ipaddress
+
+            for nic_idx, pb in enumerate(port_bindings, start=1):
+                seg_name = str(pb.attributes.get("segment") or "")
+                seg = segments.get((row.reservation_id, seg_name))
+                vlan_val = seg.attributes.get("vlan") if seg is not None else None
+                vlan_id = (
+                    int(vlan_val)
+                    if isinstance(vlan_val, int)
+                    and not isinstance(vlan_val, bool)
+                    and 0 <= vlan_val <= 4094
+                    else None
+                )
+                ips: list[str] = []
+                cidr_raw = seg.attributes.get("cidr") if seg is not None else None
+                if isinstance(cidr_raw, str):
+                    try:
+                        net = ipaddress.ip_network(cidr_raw, strict=False)
+                        host_offset = 10 + (
+                            (vm_index * 3 + nic_idx) % max(1, net.num_addresses - 12)
+                        )
+                        if net.num_addresses > host_offset + 1:
+                            ips.append(str(net.network_address + host_offset))
+                    except ValueError:
+                        pass
+                nics.append(
+                    MonitorVmNic(
+                        label=f"Network adapter {nic_idx}",
+                        mac_address=f"00:50:56:c0:{(vm_index + 1) % 256:02x}:{nic_idx:02x}",
+                        ip_addresses=tuple(ips),
+                        portgroup=seg_name or None,
+                        switch_name=dvs_name,
+                        vlan_id=vlan_id,
+                        connected=power is VmPowerState.POWERED_ON,
+                    )
+                )
 
         return MonitorVm(
             moid=row.id,
@@ -422,6 +611,7 @@ class MockSiteMonitorReader:
                 else VmToolsStatus.NOT_RUNNING
             ),
             reservation_id=row.reservation_id,
+            nics=tuple(nics),
         )
 
 

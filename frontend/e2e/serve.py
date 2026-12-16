@@ -317,6 +317,25 @@ def build_session_e2e_app(*, seed_virtualization_instances: bool = False) -> Fas
     services.identity.accept_invitation(vendor_tok.token, USER_PASS)
     rbac.bootstrap_assign(user=vendor_user, role="vendor_operator", tenant="acme")
 
+    # 8b. Seed tagged per-user IP ranges for provisioning (strict IPAM enforcement)
+    for inv_site in services.inventory.sites:
+        for user_obj, tenant_name, team_tag in (
+            (admin_user, "acme", "team:platform"),
+            (operator_user, "acme", "team:ops"),
+            (author_user, "acme", "team:authoring"),
+            (author_user, "globex", "team:authoring"),
+            (outsider_user, "globex", "team:globex"),
+            (evaluator_user, "acme", "team:eval"),
+            (approver_user, "acme", "team:approvals"),
+        ):
+            services.ipam.assign_user_ranges_from_site(
+                actor=admin_user.id,
+                tenant=tenant_name,
+                user=user_obj.id,
+                site=inv_site,
+                tags=(team_tag, f"login:{user_obj.login}"),
+            )
+
     # 9. Seed realistic fake virtualization platform (`lab-east vCenter`) + initial polls (T75)
     #    Keep startup scenarios/instances/knowledge at 0 so existing T64/T60/T62 suites stay intact;
     #    any instance launched during E2E runs on the simulated inventory site automatically maps

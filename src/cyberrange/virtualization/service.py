@@ -3368,3 +3368,31 @@ class VirtualizationService:
                 )
 
         return tuple(events)
+
+    def list_platform_snapshots(self, *, platform_id: str | None = None) -> tuple[Any, ...]:
+        """Read-only view of platforms and their latest snapshots for IPAM discovery/networks."""
+        from cyberrange.ipam.service import MonitoredPlatformView
+
+        if platform_id is not None:
+            plat = self.store.get(platform_id)
+            rec = self.snapshots.get(plat.id)
+            return (
+                MonitoredPlatformView(
+                    platform_id=plat.id,
+                    platform_name=plat.name,
+                    simulated=plat.simulated,
+                    linked_site=plat.linked_site,
+                    snapshot=rec.snapshot if rec is not None else None,
+                ),
+            )
+        snaps_by_id = {rec.platform_id: rec.snapshot for rec in self.snapshots.list_all()}
+        return tuple(
+            MonitoredPlatformView(
+                platform_id=plat.id,
+                platform_name=plat.name,
+                simulated=plat.simulated,
+                linked_site=plat.linked_site,
+                snapshot=snaps_by_id.get(plat.id),
+            )
+            for plat in self.store.list_all()
+        )

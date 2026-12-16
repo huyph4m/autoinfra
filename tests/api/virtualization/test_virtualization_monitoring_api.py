@@ -231,6 +231,14 @@ def _seed_instance(
     services.scenarios.submit(caller, scn.id)
     services.scenarios.approve(caller, scn.id)
     now = clock.now()
+    if not services.ipam.list_subnets(tenant=tenant, assigned_user=actor.id):
+        for inv_site in services.inventory.sites:
+            services.ipam.assign_user_ranges_from_site(
+                actor="test-bootstrap",
+                tenant=tenant,
+                user=actor.id,
+                site=inv_site,
+            )
     ticket = services.instances.launch(
         principal,
         LaunchRequest(

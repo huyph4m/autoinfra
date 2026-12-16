@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useId, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   EmptyState,
@@ -8,13 +8,16 @@ import {
   ShellIcon,
   StatusBadge,
   t,
+  useAuth,
 } from '../../shell'
 import AssetSummaryPanel from './components/AssetSummaryPanel.vue'
 import AssetsTreePanel from './components/AssetsTreePanel.vue'
 import EventsAlarmsPanel from './components/EventsAlarmsPanel.vue'
+import IpamWorkspacePanel from './components/IpamWorkspacePanel.vue'
 import PotentialIssuesPanel from './components/PotentialIssuesPanel.vue'
 import ProvisionedVmsWidget from './components/ProvisionedVmsWidget.vue'
 import UtilizationPanel from './components/UtilizationPanel.vue'
+import VirtualNetworksPanel from './components/VirtualNetworksPanel.vue'
 import VirtualizationCapacityWidget from './components/VirtualizationCapacityWidget.vue'
 import {
   buildVirtualizationQuery,
@@ -39,6 +42,16 @@ const props = withDefaults(
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuth()
+
+type VirtWorkspaceTab = 'overview' | 'networks' | 'ipam'
+const activeWorkspaceTab = ref<VirtWorkspaceTab>('overview')
+const ipamFocusedSubnetId = ref<string | null>(null)
+
+function onInspectSubnetFromNetworks(subnetId: string) {
+  ipamFocusedSubnetId.value = subnetId
+  activeWorkspaceTab.value = 'ipam'
+}
 
 const platformFilterId = `cr-virt-plat-${useId()}`
 const tenantFilterId = `cr-virt-tenant-${useId()}`
@@ -471,6 +484,70 @@ async function onVmSearchChange(q: string) {
         </button>
       </div>
 
+      <!-- Workspace Tab Switcher: Overview & Capacity | Virtual Networks | IPAM & IP Tagging -->
+      <div
+        v-if="summary.has_platforms"
+        class="cr-virt-workspace-tabs"
+        role="tablist"
+        aria-label="Virtualization monitoring sections"
+        data-testid="virt-workspace-tabs"
+      >
+        <button
+          type="button"
+          role="tab"
+          class="cr-virt-wtab"
+          :class="{ 'is-active': activeWorkspaceTab === 'overview' }"
+          :aria-selected="activeWorkspaceTab === 'overview'"
+          data-testid="virt-tab-overview"
+          @click="activeWorkspaceTab = 'overview'"
+        >
+          Overview &amp; Capacity
+        </button>
+        <button
+          v-if="showAdminPanels"
+          type="button"
+          role="tab"
+          class="cr-virt-wtab"
+          :class="{ 'is-active': activeWorkspaceTab === 'networks' }"
+          :aria-selected="activeWorkspaceTab === 'networks'"
+          data-testid="virt-tab-networks"
+          @click="activeWorkspaceTab = 'networks'"
+        >
+          Virtual Networks (vSwitch / dSwitch / VLAN)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="cr-virt-wtab"
+          :class="{ 'is-active': activeWorkspaceTab === 'ipam' }"
+          :aria-selected="activeWorkspaceTab === 'ipam'"
+          data-testid="virt-tab-ipam"
+          @click="activeWorkspaceTab = 'ipam'"
+        >
+          IPAM &amp; User IP Ranges
+        </button>
+      </div>
+
+      <!-- Virtual Networks Tab (vSwitch, dSwitch, Port Groups, VLANs) -->
+      <VirtualNetworksPanel
+        v-if="summary.has_platforms && activeWorkspaceTab === 'networks'"
+        :platform-id="virt.selectedPlatformId.value || null"
+        :is-platform-admin="showAdminPanels"
+        @inspect-subnet="onInspectSubnetFromNetworks"
+      />
+
+      <!-- IPAM & User IP Ranges Tab (SolarWinds-style Core IPAM) -->
+      <IpamWorkspacePanel
+        v-else-if="summary.has_platforms && activeWorkspaceTab === 'ipam'"
+        :platform-id="virt.selectedPlatformId.value || null"
+        :is-platform-admin="showAdminPanels"
+        :can-manage="virt.canManage.value"
+        :active-tenant="auth.state.activeTenant"
+        :initial-subnet-id="ipamFocusedSubnetId"
+      />
+
+      <!-- Overview & Capacity Tab (default, preserves all A4.4 test IDs & layout) -->
+      <template v-else>
       <!-- Platform Administrator 3-Column Workspace (Amendment A4.4) -->
       <div
         v-if="showAdminPanels && summary.has_platforms"
@@ -576,6 +653,7 @@ async function onVmSearchChange(q: string) {
         @page="(offset, limit) => virt.setVmPage(offset, limit)"
         @export-csv="virt.exportFilteredVmsCsv()"
       />
+      </template>
     </template>
   </div>
 </template>
@@ -585,6 +663,41 @@ async function onVmSearchChange(q: string) {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.cr-virt-workspace-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--cr-border);
+  padding-bottom: 10px;
+}
+
+.cr-virt-wtab {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--cr-border);
+  background: var(--cr-surface);
+  color: var(--cr-ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cr-virt-wtab:hover {
+  background: var(--cr-surface-hover);
+  color: var(--cr-ink);
+}
+
+.cr-virt-wtab:focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 2px;
+}
+
+.cr-virt-wtab.is-active {
+  background: var(--cr-primary);
+  border-color: var(--cr-primary);
+  color: var(--cr-primary-ink);
 }
 
 .cr-virt-header {
