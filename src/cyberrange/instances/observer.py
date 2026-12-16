@@ -97,9 +97,12 @@ class EventRecorder:
         data: dict[str, Any] = {
             "workflow_id": step.workflow_id,
             "step_id": step.step_id,
+            "stage": step.stage,
             "operation": step.operation,
             "status": step.status.value,
         }
+        if step.target is not None:
+            data["target"] = step.target
         if node is not None:
             data["node"] = node
         if step.error_code:

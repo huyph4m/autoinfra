@@ -140,6 +140,60 @@ class StepLine:
     started_at: datetime | None
     updated_at: datetime | None
     error_code: str | None = None
+    family: str | None = None
+    component_id: str | None = None
+    duration_seconds: float | None = None
+    operator_action: str | None = None
+
+
+@dataclass(frozen=True)
+class StageProgress:
+    """Ordered progress summary for one workflow stage (overall or per component)."""
+
+    stage: str
+    order: int
+    status: str
+    steps: int
+    succeeded: int
+    running: int
+    failed: int
+    pending: int
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    duration_seconds: float | None = None
+    error_code: str | None = None
+
+
+@dataclass(frozen=True)
+class ComponentStatus:
+    """Detailed status and per-stage progress of one component in the provisioning topology."""
+
+    id: str
+    name: str
+    kind: str
+    state: NodeState
+    node_type: str | None = None
+    role: str | None = None
+    plane: str | None = None
+    image: str | None = None
+    definition_id: str | None = None
+    definition_version: str | None = None
+    current_stage: str | None = None
+    current_operation: str | None = None
+    steps: int = 0
+    succeeded: int = 0
+    running: int = 0
+    failed: int = 0
+    pending: int = 0
+    progress_percent: int = 0
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    duration_seconds: float | None = None
+    error_code: str | None = None
+    operator_action: str | None = None
+    stages: tuple[StageProgress, ...] = ()
+    step_ids: tuple[str, ...] = ()
+    connected_to: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -149,6 +203,12 @@ class NodeStatus:
     steps: int
     succeeded: int
     failed: int
+    current_stage: str | None = None
+    current_operation: str | None = None
+    error_code: str | None = None
+    node_type: str | None = None
+    role: str | None = None
+    plane: str | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +228,8 @@ class InstanceStatus:
     timeline: tuple[StepLine, ...]
     workflow: WorkflowRef | None
     operation_in_progress: str | None = None
+    stages: tuple[StageProgress, ...] = ()
+    components: tuple[ComponentStatus, ...] = ()
 
 
 @dataclass(frozen=True)

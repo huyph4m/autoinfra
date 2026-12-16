@@ -17,19 +17,24 @@ import {
 } from '../../../shell'
 import { downloadTextFile, toDatetimeLocalValue } from '../../scenarios/utils'
 import { instancesApi } from '../api'
+import ComponentStageInspector from '../components/ComponentStageInspector.vue'
 import ExpiryCountdownBadge from '../components/ExpiryCountdownBadge.vue'
+import ProvisioningStagePipeline from '../components/ProvisioningStagePipeline.vue'
 import {
   type AccessView,
+  type ComponentStatusView,
   type ExecutionView,
   type GrantView,
   INSTANCE_STREAM_EVENT_TYPES,
   type InstanceEventView,
   type InstanceStatusView,
   type InstanceView,
-  type NodeStatusView,
   type RenderedConfigView,
+  type StageProgressView,
+  type StepView,
 } from '../types'
 import {
+  type ComponentFilterKind,
   DEFAULT_EXPIRY_WARNING_MINUTES,
   assertSafeVpnConfig,
   canDownloadVpnConfig,
@@ -40,9 +45,15 @@ import {
   canRequestVpnGrant,
   canRevokeVpnGrant,
   canTeardownInstance,
+  computeOverallProgress,
+  filterComponents,
+  filterTimelineSteps,
+  formatComponentKindLabel,
   formatDurationSeconds,
   formatInstanceTimestamp,
+  formatStageLabel,
   preferredVpnRequesterRole,
+  resolveDisplayedComponents,
   sanitizeCredentialRef,
 } from '../utils'
 
@@ -58,6 +69,9 @@ const vpnTargetId = `cr-ins-vpn-tgt-${uid}`
 const shareUserId = `cr-ins-share-usr-${uid}`
 const vpnConfigTextId = `cr-ins-vpn-cfg-${uid}`
 const thresholdId = `cr-ins-det-thresh-${uid}`
+const tlCompFilterId = `cr-ins-tl-comp-${uid}`
+const tlStageFilterId = `cr-ins-tl-stage-${uid}`
+const tlStatusFilterId = `cr-ins-tl-status-${uid}`
 
 const instance = ref<InstanceView | null>(null)
 const statusView = ref<InstanceStatusView | null>(null)
@@ -92,6 +106,13 @@ const renderedVpnConfig = ref<RenderedConfigView | null>(null)
 // Sharing input
 const newShareUser = ref('')
 const shareBusy = ref(false)
+
+// Topology component stage monitoring state
+const componentFilter = ref<ComponentFilterKind>('all')
+const selectedStageFilter = ref<string | null>(null)
+const inspectedComponentId = ref<string | null>(null)
+const timelineComponentFilter = ref<string>('')
+const timelineStatusFilter = ref<string>('')
 
 const instanceId = computed(() => String(route.params.id ?? ''))
 
@@ -128,18 +149,96 @@ const canShare = computed(() =>
   instance.value ? canManageInstanceSharing(auth, instance.value) : false,
 )
 
-const displayedNodes = computed<NodeStatusView[]>(() => {
-  if (statusView.value && statusView.value.nodes.length > 0) {
-    return statusView.value.nodes
+const displayedComponents = computed<ComponentStatusView[]>(() =>
+  resolveDisplayedComponents(statusView.value, instance.value),
+)
+
+const workflowStages = computed<StageProgressView[]>(() => statusView.value?.stages ?? [])
+
+const overallProgress = computed(() => computeOverallProgress(statusView.value))
+
+const componentCounts = computed(() => {
+  const all = displayedComponents.value
+  return {
+    all: all.length,
+    node: all.filter((c) => c.kind === 'node').length,
+    network_platform: all.filter((c) => c.kind !== 'node').length,
+    running: all.filter((c) => c.state === 'running').length,
+    failed: all.filter((c) => c.state === 'failed').length,
   }
-  return (instance.value?.nodes ?? []).map((n) => ({
-    node: n,
-    state: instance.value?.state === 'active' ? 'succeeded' : 'pending',
-    steps: 0,
-    succeeded: 0,
-    failed: 0,
-  }))
 })
+
+const filteredComponents = computed<ComponentStatusView[]>(() =>
+  filterComponents(displayedComponents.value, componentFilter.value, selectedStageFilter.value),
+)
+
+const inspectedComponent = computed<ComponentStatusView | null>(() => {
+  if (!inspectedComponentId.value) return null
+  return displayedComponents.value.find((c) => c.id === inspectedComponentId.value) ?? null
+})
+
+const availableComponentIds = computed(() => displayedComponents.value.map((c) => c.id))
+
+const timelineStageOptions = computed<string[]>(() => {
+  const fromStages = workflowStages.value.map((s) => s.stage)
+  if (fromStages.length > 0) return fromStages
+  const seen = new Set<string>()
+  for (const step of statusView.value?.timeline ?? []) {
+    seen.add(step.stage)
+  }
+  return Array.from(seen)
+})
+
+const timelineStatusOptions = computed<string[]>(() => {
+  const seen = new Set<string>()
+  for (const step of statusView.value?.timeline ?? []) {
+    seen.add(step.status)
+  }
+  return Array.from(seen).sort()
+})
+
+const filteredTimeline = computed<StepView[]>(() =>
+  filterTimelineSteps(statusView.value?.timeline ?? [], {
+    componentId: timelineComponentFilter.value || null,
+    stage: selectedStageFilter.value,
+    status: timelineStatusFilter.value || null,
+  }),
+)
+
+const hasActiveTimelineFilters = computed(
+  () =>
+    Boolean(timelineComponentFilter.value) ||
+    Boolean(selectedStageFilter.value) ||
+    Boolean(timelineStatusFilter.value),
+)
+
+function openComponentInspector(componentId: string) {
+  inspectedComponentId.value = componentId
+}
+
+function closeComponentInspector() {
+  inspectedComponentId.value = null
+}
+
+function onSelectStageFilter(stage: string | null) {
+  selectedStageFilter.value = stage
+}
+
+function clearTimelineFilters() {
+  timelineComponentFilter.value = ''
+  selectedStageFilter.value = null
+  timelineStatusFilter.value = ''
+}
+
+function canRedeployComponent(comp: ComponentStatusView): boolean {
+  if (comp.kind !== 'node' || !instance.value) return false
+  return (
+    canOperate.value &&
+    (instance.value.state === 'active' ||
+      instance.value.state === 'degraded' ||
+      comp.state === 'failed')
+  )
+}
 
 const vpnCandidateTargets = computed<string[]>(() => {
   const jumps = accessDetails.value?.jump_hosts ?? []
@@ -367,16 +466,16 @@ function onReset() {
   )
 }
 
-function onRedeployNode(node: NodeStatusView) {
+function onRedeployNode(nodeId: string, state: string) {
   if (!instance.value) return
-  const label = node.state === 'failed' ? `Redeploy failed node ${node.node}` : `Redeploy node ${node.node}`
+  const label = state === 'failed' ? `Redeploy failed node ${nodeId}` : `Redeploy node ${nodeId}`
   return runLifecycleJob(
     'redeploy',
     `${label}?`,
-    `Removes and recreates only the recorded resources of node "${node.node}" without disturbing other range nodes.`,
+    `Removes and recreates only the recorded resources of node "${nodeId}" without disturbing other range nodes.`,
     label,
-    node.state === 'failed' ? 'danger' : 'primary',
-    (key) => instancesApi.redeployNode(instance.value!.id, node.node, key),
+    state === 'failed' ? 'danger' : 'primary',
+    (key) => instancesApi.redeployNode(instance.value!.id, nodeId, key),
   )
 }
 
@@ -755,55 +854,204 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- Per-Node Readiness Overview & Redeploy -->
-      <section class="cr-card" style="margin-bottom: 18px" aria-label="Per-node readiness overview" data-testid="instance-nodes-section">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px">
+      <!-- Topology Provisioning Stage Pipeline & Per-Component Monitor -->
+      <section class="cr-card" style="margin-bottom: 18px" aria-label="Topology provisioning and per-component monitoring" data-testid="instance-nodes-section">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px">
           <div>
-            <h2 class="cr-section-title" style="margin-bottom: 2px">Topology Node Readiness</h2>
+            <h2 class="cr-section-title" style="margin-bottom: 2px">Topology Provisioning &amp; Component Monitor</h2>
             <p class="cr-field-desc">
-              Live per-node workflow state (`pending`, `running`, `succeeded`, `failed`) and single-node redeploy controls.
+              Live status and detailed provisioning stages for every topology node, network segment, link, access grant, and readiness check. Select any component to inspect its stage-by-stage progress.
             </p>
           </div>
-          <span v-if="statusView?.workflow" class="cr-meta-code">
+          <span v-if="statusView?.workflow" class="cr-meta-code" data-testid="instance-workflow-ref">
             Workflow: {{ statusView.workflow.kind }} ({{ statusView.workflow.status }})
           </span>
         </div>
 
-        <div class="cr-nodes-grid">
-          <div
-            v-for="node in displayedNodes"
-            :key="node.node"
-            class="cr-node-card"
-            :data-testid="`instance-node-card-${node.node}`"
+        <ProvisioningStagePipeline
+          v-if="workflowStages.length > 0 || overallProgress.total > 0"
+          :stages="workflowStages"
+          :workflow="statusView?.workflow ?? null"
+          :progress="overallProgress"
+          :selected-stage="selectedStageFilter"
+          @select-stage="onSelectStageFilter"
+        />
+
+        <!-- Component Category Filter Bar -->
+        <div
+          class="cr-comp-filter-bar"
+          role="group"
+          aria-label="Filter topology components"
+          data-testid="instance-component-filters"
+        >
+          <button
+            type="button"
+            class="cr-filter-chip"
+            :class="{ 'is-active': componentFilter === 'all' }"
+            :aria-pressed="componentFilter === 'all'"
+            data-testid="component-filter-all"
+            @click="componentFilter = 'all'"
           >
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
-              <code style="font-weight: 700; font-size: 13px">{{ node.node }}</code>
-              <StatusBadge :status="node.state" :data-testid="`instance-node-state-${node.node}`" />
+            All Components ({{ componentCounts.all }})
+          </button>
+          <button
+            type="button"
+            class="cr-filter-chip"
+            :class="{ 'is-active': componentFilter === 'node' }"
+            :aria-pressed="componentFilter === 'node'"
+            data-testid="component-filter-node"
+            @click="componentFilter = 'node'"
+          >
+            Topology Nodes ({{ componentCounts.node }})
+          </button>
+          <button
+            v-if="componentCounts.network_platform > 0"
+            type="button"
+            class="cr-filter-chip"
+            :class="{ 'is-active': componentFilter === 'network_platform' }"
+            :aria-pressed="componentFilter === 'network_platform'"
+            data-testid="component-filter-network_platform"
+            @click="componentFilter = 'network_platform'"
+          >
+            Network &amp; Platform ({{ componentCounts.network_platform }})
+          </button>
+          <button
+            v-if="componentCounts.running > 0"
+            type="button"
+            class="cr-filter-chip"
+            :class="{ 'is-active': componentFilter === 'running' }"
+            :aria-pressed="componentFilter === 'running'"
+            data-testid="component-filter-running"
+            @click="componentFilter = 'running'"
+          >
+            In Progress ({{ componentCounts.running }})
+          </button>
+          <button
+            v-if="componentCounts.failed > 0"
+            type="button"
+            class="cr-filter-chip is-danger"
+            :class="{ 'is-active': componentFilter === 'failed' }"
+            :aria-pressed="componentFilter === 'failed'"
+            data-testid="component-filter-failed"
+            @click="componentFilter = 'failed'"
+          >
+            Failed ({{ componentCounts.failed }})
+          </button>
+        </div>
+
+        <p v-if="filteredComponents.length === 0" class="cr-field-desc" data-testid="instance-components-empty">
+          No topology components match the active filter.
+        </p>
+
+        <div v-else class="cr-nodes-grid">
+          <article
+            v-for="comp in filteredComponents"
+            :key="comp.id"
+            class="cr-node-card"
+            :class="[`is-${comp.state}`, { 'is-selected': inspectedComponentId === comp.id }]"
+            :data-testid="comp.kind === 'node' ? `instance-node-card-${comp.id}` : `instance-component-card-${comp.id}`"
+          >
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
+              <div style="min-width: 0">
+                <div class="cr-comp-card-name">{{ comp.name }}</div>
+                <code v-if="comp.name !== comp.id" class="cr-comp-card-id">{{ comp.id }}</code>
+              </div>
+              <StatusBadge
+                :status="comp.state"
+                :data-testid="comp.kind === 'node' ? `instance-node-state-${comp.id}` : `instance-component-state-${comp.id}`"
+              />
             </div>
-            <div style="font-size: 12px; color: var(--cr-ink-secondary)">
-              Steps: {{ node.succeeded }} / {{ node.steps }} succeeded
-              <span v-if="node.failed > 0" style="color: var(--cr-danger-ink); font-weight: 600">
-                · {{ node.failed }} failed
+
+            <!-- Metadata chips (kind, node_type, role, plane) -->
+            <div class="cr-comp-tags">
+              <span class="cr-comp-tag">{{ formatComponentKindLabel(comp.kind) }}</span>
+              <span v-if="comp.node_type" class="cr-comp-tag">{{ comp.node_type }}</span>
+              <span v-if="comp.role" class="cr-comp-tag">{{ comp.role }}</span>
+              <span v-if="comp.plane" class="cr-comp-tag">{{ comp.plane }}</span>
+            </div>
+
+            <!-- Current Stage & Active Operation -->
+            <div
+              v-if="comp.current_stage || comp.current_operation"
+              class="cr-comp-stage-line"
+              :data-testid="`component-current-stage-${comp.id}`"
+            >
+              <span class="cr-comp-stage-label">Stage:</span>
+              <strong>{{ formatStageLabel(comp.current_stage) }}</strong>
+              <code v-if="comp.current_operation" class="cr-comp-op-code">{{ comp.current_operation }}</code>
+            </div>
+
+            <!-- Per-component mini stage strip -->
+            <div
+              v-if="comp.stages.length > 0"
+              class="cr-mini-stage-strip"
+              :aria-label="`Provisioning stages for ${comp.name}`"
+              :data-testid="`component-stage-strip-${comp.id}`"
+            >
+              <span
+                v-for="st in comp.stages"
+                :key="st.stage"
+                class="cr-mini-stage-pill"
+                :class="`is-${st.status}`"
+                :title="`${formatStageLabel(st.stage)}: ${st.status} (${st.succeeded}/${st.steps})`"
+              >
+                {{ formatStageLabel(st.stage) }}
               </span>
             </div>
-            <div v-if="canOperate && (instance.state === 'active' || instance.state === 'degraded' || node.state === 'failed')" style="margin-top: 4px">
+
+            <!-- Progress bar & step counts -->
+            <div class="cr-comp-progress-track" aria-hidden="true">
+              <div
+                class="cr-comp-progress-fill"
+                :class="`is-${comp.state}`"
+                :style="{ width: `${comp.progress_percent}%` }"
+              />
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--cr-ink-secondary)">
+              <span>
+                Steps: {{ comp.succeeded }} / {{ comp.steps }} succeeded
+                <span v-if="comp.failed > 0" style="color: var(--cr-danger-ink); font-weight: 600">
+                  · {{ comp.failed }} failed
+                </span>
+              </span>
+              <span v-if="comp.duration_seconds !== null" style="font-family: var(--cr-mono); font-size: 11px">
+                {{ formatDurationSeconds(comp.duration_seconds) }}
+              </span>
+            </div>
+
+            <div v-if="comp.error_code" class="cr-comp-error-row">
+              <code class="cr-error-code">{{ comp.error_code }}</code>
+            </div>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px">
               <button
                 type="button"
                 class="cr-btn cr-btn-sm"
-                :class="node.state === 'failed' ? 'cr-btn-danger' : ''"
+                :aria-label="`Inspect stages for ${comp.name}`"
+                :data-testid="`instance-inspect-${comp.id}`"
+                @click="openComponentInspector(comp.id)"
+              >
+                Inspect Stages
+              </button>
+              <button
+                v-if="canRedeployComponent(comp)"
+                type="button"
+                class="cr-btn cr-btn-sm"
+                :class="comp.state === 'failed' ? 'cr-btn-danger' : ''"
                 :disabled="opBusy"
                 :aria-label="
-                  node.state === 'failed'
-                    ? `Redeploy Failed Node ${node.node}`
-                    : `Redeploy Node ${node.node}`
+                  comp.state === 'failed'
+                    ? `Redeploy Failed Node ${comp.id}`
+                    : `Redeploy Node ${comp.id}`
                 "
-                :data-testid="`instance-redeploy-${node.node}`"
-                @click="onRedeployNode(node)"
+                :data-testid="`instance-redeploy-${comp.id}`"
+                @click="onRedeployNode(comp.id, comp.state)"
               >
-                {{ node.state === 'failed' ? 'Redeploy Failed Node' : 'Redeploy Node' }}
+                {{ comp.state === 'failed' ? 'Redeploy Failed Node' : 'Redeploy Node' }}
               </button>
             </div>
-          </div>
+          </article>
         </div>
       </section>
 
@@ -1034,9 +1282,83 @@ onBeforeUnmount(() => {
       <!-- Step Execution Timeline & Executions History -->
       <div class="cr-detail-grid" style="margin-bottom: 18px">
         <section class="cr-card" aria-label="Workflow step timeline" data-testid="instance-timeline-section">
-          <h2 class="cr-section-title">Step Execution Timeline</h2>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px">
+            <h2 class="cr-section-title" style="margin-bottom: 0">Step Execution Timeline</h2>
+            <span v-if="statusView && statusView.timeline.length > 0" class="cr-meta-code">
+              {{ filteredTimeline.length }} / {{ statusView.timeline.length }} steps
+            </span>
+          </div>
+
+          <div
+            v-if="statusView && statusView.timeline.length > 0"
+            class="cr-timeline-filters"
+            data-testid="instance-timeline-filters"
+          >
+            <div class="cr-tl-filter-field">
+              <label :for="tlCompFilterId" class="cr-sr-only">Filter timeline by component</label>
+              <select
+                :id="tlCompFilterId"
+                v-model="timelineComponentFilter"
+                class="cr-select cr-select-compact"
+                aria-label="Filter timeline by component"
+                data-testid="timeline-filter-component"
+              >
+                <option value="">All components</option>
+                <option v-for="comp in displayedComponents" :key="comp.id" :value="comp.id">
+                  {{ comp.name }} ({{ comp.id }})
+                </option>
+              </select>
+            </div>
+
+            <div class="cr-tl-filter-field">
+              <label :for="tlStageFilterId" class="cr-sr-only">Filter timeline by stage</label>
+              <select
+                :id="tlStageFilterId"
+                :value="selectedStageFilter ?? ''"
+                class="cr-select cr-select-compact"
+                aria-label="Filter timeline by stage"
+                data-testid="timeline-filter-stage"
+                @change="onSelectStageFilter(($event.target as HTMLSelectElement).value || null)"
+              >
+                <option value="">All stages</option>
+                <option v-for="st in timelineStageOptions" :key="st" :value="st">
+                  {{ formatStageLabel(st) }}
+                </option>
+              </select>
+            </div>
+
+            <div class="cr-tl-filter-field">
+              <label :for="tlStatusFilterId" class="cr-sr-only">Filter timeline by status</label>
+              <select
+                :id="tlStatusFilterId"
+                v-model="timelineStatusFilter"
+                class="cr-select cr-select-compact"
+                aria-label="Filter timeline by status"
+                data-testid="timeline-filter-status"
+              >
+                <option value="">All statuses</option>
+                <option v-for="st in timelineStatusOptions" :key="st" :value="st">
+                  {{ st }}
+                </option>
+              </select>
+            </div>
+
+            <button
+              v-if="hasActiveTimelineFilters"
+              type="button"
+              class="cr-btn cr-btn-sm cr-btn-ghost"
+              data-testid="timeline-filter-clear"
+              @click="clearTimelineFilters"
+            >
+              Reset
+            </button>
+          </div>
+
           <p v-if="!statusView || statusView.timeline.length === 0" class="cr-field-desc">
             No workflow steps recorded yet.
+          </p>
+          <p v-else-if="filteredTimeline.length === 0" class="cr-field-desc" data-testid="instance-timeline-empty">
+            No workflow steps match the selected filters.
           </p>
           <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Step execution timeline table">
             <table class="cr-table" data-testid="instance-timeline-table">
@@ -1044,25 +1366,42 @@ onBeforeUnmount(() => {
               <thead>
                 <tr>
                   <th scope="col">Stage / Op</th>
-                  <th scope="col">Target</th>
+                  <th scope="col">Component / Target</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Duration</th>
                   <th scope="col">Attempts</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="step in statusView.timeline" :key="step.step_id">
+                <tr v-for="step in filteredTimeline" :key="step.step_id">
                   <td>
                     <div style="display: flex; flex-direction: column">
-                      <strong style="font-size: 12.5px">{{ step.stage }}</strong>
+                      <strong style="font-size: 12.5px">{{ formatStageLabel(step.stage) }}</strong>
                       <code style="font-size: 11.5px; color: var(--cr-ink-muted)">{{ step.operation }}</code>
                     </div>
                   </td>
-                  <td><code style="font-size: 12px">{{ step.target ?? '—' }}</code></td>
+                  <td>
+                    <div style="display: flex; flex-direction: column; gap: 2px">
+                      <button
+                        v-if="step.component_id && availableComponentIds.includes(step.component_id)"
+                        type="button"
+                        class="cr-comp-link-btn"
+                        :data-testid="`timeline-inspect-${step.step_id}`"
+                        @click="openComponentInspector(step.component_id)"
+                      >
+                        <code>{{ step.component_id }}</code>
+                      </button>
+                      <code style="font-size: 11.5px; color: var(--cr-ink-secondary)">{{ step.target ?? '—' }}</code>
+                    </div>
+                  </td>
                   <td>
                     <StatusBadge :status="step.status" />
                     <code v-if="step.error_code" class="cr-error-code" style="margin-left: 4px">
                       {{ step.error_code }}
                     </code>
+                  </td>
+                  <td style="font-family: var(--cr-mono); font-size: 12px">
+                    {{ formatDurationSeconds(step.duration_seconds) }}
                   </td>
                   <td style="font-family: var(--cr-mono); font-size: 12px">{{ step.attempts }}</td>
                 </tr>
@@ -1175,6 +1514,21 @@ onBeforeUnmount(() => {
           </button>
         </form>
       </section>
+
+      <!-- Component Stage Detail Inspector Drawer -->
+      <ComponentStageInspector
+        :open="inspectedComponent !== null"
+        :component="inspectedComponent"
+        :timeline="statusView?.timeline ?? []"
+        :access-details="accessDetails"
+        :can-redeploy="inspectedComponent ? canRedeployComponent(inspectedComponent) : false"
+        :op-busy="opBusy"
+        :available-component-ids="availableComponentIds"
+        @close="closeComponentInspector"
+        @select-component="openComponentInspector"
+        @redeploy="(nodeId) => onRedeployNode(nodeId, inspectedComponent?.state ?? 'active')"
+        @copy="(label, value) => copyValue(label, value)"
+      />
 
       <!-- Extend Window Modal -->
       <ModalDialog
@@ -1316,7 +1670,7 @@ onBeforeUnmount(() => {
 }
 .cr-nodes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 10px;
 }
 .cr-node-card {
@@ -1326,7 +1680,184 @@ onBeforeUnmount(() => {
   border: 1px solid var(--cr-border);
   display: flex;
   flex-direction: column;
+  gap: 7px;
+  transition: border-color 0.15s ease;
+}
+.cr-node-card.is-succeeded {
+  border-left: 3px solid var(--cr-success-ink);
+}
+.cr-node-card.is-running {
+  border-left: 3px solid var(--cr-info-ink);
+}
+.cr-node-card.is-failed {
+  border-left: 3px solid var(--cr-danger-ink);
+}
+.cr-node-card.is-selected {
+  border-color: var(--cr-primary);
+  box-shadow: 0 0 0 1px var(--cr-primary);
+}
+.cr-comp-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  margin-bottom: 12px;
+}
+.cr-filter-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cr-border);
+  background: var(--cr-surface);
+  color: var(--cr-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cr-filter-chip:hover {
+  background: var(--cr-surface-hover);
+  color: var(--cr-ink);
+}
+.cr-filter-chip:focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 2px;
+}
+.cr-filter-chip.is-active {
+  background: var(--cr-primary);
+  border-color: var(--cr-primary);
+  color: var(--cr-primary-ink);
+}
+.cr-filter-chip.is-danger:not(.is-active) {
+  border-color: var(--cr-danger-border);
+  color: var(--cr-danger-ink);
+  background: var(--cr-danger-bg);
+}
+.cr-comp-card-name {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--cr-ink);
+  word-break: break-word;
+}
+.cr-comp-card-id {
+  font-size: 11px;
+  color: var(--cr-ink-muted);
+}
+.cr-comp-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cr-comp-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--cr-neutral-bg);
+  color: var(--cr-neutral-ink);
+  border: 1px solid var(--cr-neutral-border);
+}
+.cr-comp-stage-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--cr-ink);
+}
+.cr-comp-stage-label {
+  color: var(--cr-ink-muted);
+}
+.cr-comp-op-code {
+  font-size: 11px;
+  color: var(--cr-ink-secondary);
+}
+.cr-mini-stage-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cr-mini-stage-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--cr-neutral-border);
+  background: var(--cr-neutral-bg);
+  color: var(--cr-neutral-ink);
+}
+.cr-mini-stage-pill.is-succeeded {
+  background: var(--cr-success-bg);
+  color: var(--cr-success-ink);
+  border-color: var(--cr-success-border);
+}
+.cr-mini-stage-pill.is-running {
+  background: var(--cr-info-bg);
+  color: var(--cr-info-ink);
+  border-color: var(--cr-info-border);
+}
+.cr-mini-stage-pill.is-failed {
+  background: var(--cr-danger-bg);
+  color: var(--cr-danger-ink);
+  border-color: var(--cr-danger-border);
+}
+.cr-comp-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--cr-neutral-bg);
+  overflow: hidden;
+}
+.cr-comp-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+.cr-comp-progress-fill.is-succeeded {
+  background: var(--cr-success-ink);
+}
+.cr-comp-progress-fill.is-running {
+  background: var(--cr-info-ink);
+}
+.cr-comp-progress-fill.is-failed {
+  background: var(--cr-danger-ink);
+}
+.cr-comp-progress-fill.is-pending {
+  background: var(--cr-neutral-ink);
+}
+.cr-comp-error-row {
+  font-size: 11.5px;
+}
+.cr-timeline-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.cr-tl-filter-field {
+  flex: 1 1 130px;
+  min-width: 120px;
+}
+.cr-select-compact {
+  padding: 5px 8px;
+  font-size: 12px;
+  width: 100%;
+}
+.cr-comp-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: var(--cr-ink);
+  font-weight: 650;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.cr-comp-link-btn:hover {
+  color: var(--cr-focus-ring);
+}
+.cr-comp-link-btn:focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 .cr-subpanel {
   padding: 12px 14px;

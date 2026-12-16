@@ -147,12 +147,62 @@ class LaunchView(m.View):
     replayed: bool
 
 
+class StageProgressView(m.View):
+    stage: str
+    order: int
+    status: str = Field(description="pending, running, succeeded or failed.")
+    steps: int
+    succeeded: int
+    running: int
+    failed: int
+    pending: int
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    duration_seconds: float | None = None
+    error_code: str | None = None
+
+
+class ComponentStatusView(m.View):
+    id: str
+    name: str
+    kind: str = Field(description="node, link, access, telemetry, readiness or platform.")
+    state: str = Field(description="pending, running, succeeded or failed.")
+    node_type: str | None = None
+    role: str | None = None
+    plane: str | None = None
+    image: str | None = None
+    definition_id: str | None = None
+    definition_version: str | None = None
+    current_stage: str | None = None
+    current_operation: str | None = None
+    steps: int
+    succeeded: int
+    running: int
+    failed: int
+    pending: int
+    progress_percent: int
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    duration_seconds: float | None = None
+    error_code: str | None = None
+    operator_action: str | None = None
+    stages: list[StageProgressView] = Field(default_factory=list)
+    step_ids: list[str] = Field(default_factory=list)
+    connected_to: list[str] = Field(default_factory=list)
+
+
 class NodeStatusView(m.View):
     node: str
     state: str = Field(description="pending, running, succeeded or failed.")
     steps: int
     succeeded: int
     failed: int
+    current_stage: str | None = None
+    current_operation: str | None = None
+    error_code: str | None = None
+    node_type: str | None = None
+    role: str | None = None
+    plane: str | None = None
 
 
 class StepView(m.View):
@@ -165,6 +215,10 @@ class StepView(m.View):
     started_at: datetime | None
     updated_at: datetime | None
     error_code: str | None
+    family: str | None = None
+    component_id: str | None = None
+    duration_seconds: float | None = None
+    operator_action: str | None = None
 
 
 class WorkflowView(m.View):
@@ -182,6 +236,8 @@ class StatusView(m.View):
     timeline: list[StepView]
     workflow: WorkflowView | None
     operation_in_progress: str | None
+    stages: list[StageProgressView] = Field(default_factory=list)
+    components: list[ComponentStatusView] = Field(default_factory=list)
 
 
 class EventView(m.View):
@@ -306,6 +362,23 @@ def _fresh(g: Gate, instance_id: str) -> InstanceView:
     return _view(g.s.instances.get(g.principal.tenant, instance_id))
 
 
+def _stage_view(st: Any) -> StageProgressView:
+    return StageProgressView(
+        stage=st.stage,
+        order=st.order,
+        status=st.status,
+        steps=st.steps,
+        succeeded=st.succeeded,
+        running=st.running,
+        failed=st.failed,
+        pending=st.pending,
+        started_at=st.started_at,
+        updated_at=st.updated_at,
+        duration_seconds=st.duration_seconds,
+        error_code=st.error_code,
+    )
+
+
 def _status_view(s: InstanceStatus) -> StatusView:
     return StatusView(
         instance_id=s.instance_id,
@@ -319,6 +392,12 @@ def _status_view(s: InstanceStatus) -> StatusView:
                 steps=n.steps,
                 succeeded=n.succeeded,
                 failed=n.failed,
+                current_stage=n.current_stage,
+                current_operation=n.current_operation,
+                error_code=n.error_code,
+                node_type=n.node_type,
+                role=n.role,
+                plane=n.plane,
             )
             for n in s.nodes
         ],
@@ -333,6 +412,10 @@ def _status_view(s: InstanceStatus) -> StatusView:
                 started_at=t.started_at,
                 updated_at=t.updated_at,
                 error_code=t.error_code,
+                family=t.family,
+                component_id=t.component_id,
+                duration_seconds=t.duration_seconds,
+                operator_action=t.operator_action,
             )
             for t in s.timeline
         ],
@@ -340,6 +423,38 @@ def _status_view(s: InstanceStatus) -> StatusView:
         if s.workflow is None
         else WorkflowView(id=s.workflow.id, kind=s.workflow.kind, status=s.workflow.status),
         operation_in_progress=s.operation_in_progress,
+        stages=[_stage_view(st) for st in s.stages],
+        components=[
+            ComponentStatusView(
+                id=c.id,
+                name=c.name,
+                kind=c.kind,
+                state=c.state.value,
+                node_type=c.node_type,
+                role=c.role,
+                plane=c.plane,
+                image=c.image,
+                definition_id=c.definition_id,
+                definition_version=c.definition_version,
+                current_stage=c.current_stage,
+                current_operation=c.current_operation,
+                steps=c.steps,
+                succeeded=c.succeeded,
+                running=c.running,
+                failed=c.failed,
+                pending=c.pending,
+                progress_percent=c.progress_percent,
+                started_at=c.started_at,
+                updated_at=c.updated_at,
+                duration_seconds=c.duration_seconds,
+                error_code=c.error_code,
+                operator_action=c.operator_action,
+                stages=[_stage_view(st) for st in c.stages],
+                step_ids=list(c.step_ids),
+                connected_to=list(c.connected_to),
+            )
+            for c in s.components
+        ],
     )
 
 

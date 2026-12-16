@@ -54,12 +54,71 @@ export interface InstanceView {
 
 export type NodeProgressState = 'pending' | 'running' | 'succeeded' | 'failed' | string
 
+export type ComponentKind =
+  | 'node'
+  | 'link'
+  | 'access'
+  | 'telemetry'
+  | 'readiness'
+  | 'platform'
+  | string
+
+export interface StageProgressView {
+  stage: string
+  order: number
+  status: NodeProgressState
+  steps: number
+  succeeded: number
+  running: number
+  failed: number
+  pending: number
+  started_at: string | null
+  updated_at: string | null
+  duration_seconds: number | null
+  error_code: string | null
+}
+
+export interface ComponentStatusView {
+  id: string
+  name: string
+  kind: ComponentKind
+  state: NodeProgressState
+  node_type: string | null
+  role: string | null
+  plane: string | null
+  image: string | null
+  definition_id: string | null
+  definition_version: string | null
+  current_stage: string | null
+  current_operation: string | null
+  steps: number
+  succeeded: number
+  running: number
+  failed: number
+  pending: number
+  progress_percent: number
+  started_at: string | null
+  updated_at: string | null
+  duration_seconds: number | null
+  error_code: string | null
+  operator_action: string | null
+  stages: StageProgressView[]
+  step_ids: string[]
+  connected_to: string[]
+}
+
 export interface NodeStatusView {
   node: string
   state: NodeProgressState
   steps: number
   succeeded: number
   failed: number
+  current_stage?: string | null
+  current_operation?: string | null
+  error_code?: string | null
+  node_type?: string | null
+  role?: string | null
+  plane?: string | null
 }
 
 export interface StepView {
@@ -72,6 +131,10 @@ export interface StepView {
   started_at: string | null
   updated_at: string | null
   error_code: string | null
+  family?: string | null
+  component_id?: string | null
+  duration_seconds?: number | null
+  operator_action?: string | null
 }
 
 export interface WorkflowView {
@@ -89,6 +152,8 @@ export interface InstanceStatusView {
   timeline: StepView[]
   workflow: WorkflowView | null
   operation_in_progress: string | null
+  stages?: StageProgressView[]
+  components?: ComponentStatusView[]
 }
 
 export interface InstanceEventView {

@@ -303,4 +303,84 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
 
     expect(external).toEqual([])
   })
+
+  test('instance monitoring displays ordered provisioning stages, every topology component, stage filtering, and component stage inspector drawer', async ({
+    page,
+    request,
+  }) => {
+    const external = trackExternalRequests(page)
+    const suffix = Date.now().toString(36)
+    const opToken = await bearerToken(request, OPERATOR_LOGIN, USER_PASS)
+    const scenarioId = await seedApprovedScenario(request, opToken, `Stage Monitor ${suffix}`)
+
+    // Launch via API to land directly on Instance Detail monitoring view
+    const headers = { Authorization: `Bearer ${opToken}`, 'X-Cyberrange-Tenant': 'acme' }
+    const start = new Date(Date.now() + 60_000).toISOString()
+    const end = new Date(Date.now() + 3 * 3600_000).toISOString()
+    const launchRes = await request.post('/api/v1/instances', {
+      headers: { ...headers, 'Idempotency-Key': `e2e-stage-mon-${suffix}` },
+      data: {
+        scenario_id: scenarioId,
+        title: `Topology Monitor Run ${suffix}`,
+        window: { start, end },
+        variables: {},
+      },
+    })
+    expect(launchRes.ok()).toBeTruthy()
+    const instanceId = (await launchRes.json()).instance.id as string
+
+    await signInViaUi(page, OPERATOR_LOGIN, USER_PASS)
+    await page.goto(`/instances/${instanceId}`)
+
+    await expect(page.getByTestId('instance-detail-state')).toContainText('Active', {
+      timeout: 20_000,
+    })
+
+    // Overall stage pipeline and ordered stage pills
+    await expect(page.getByTestId('instance-stage-pipeline')).toBeVisible()
+    await expect(page.getByTestId('instance-overall-progress-text')).toContainText('100%')
+    await expect(page.getByTestId('stage-pill-segments')).toBeVisible()
+    await expect(page.getByTestId('stage-pill-compute')).toBeVisible()
+    await expect(page.getByTestId('stage-pill-bootstrap')).toBeVisible()
+    await expect(page.getByTestId('stage-pill-readiness')).toBeVisible()
+
+    // Every topology node shows its current stage & stage strip
+    await expect(page.getByTestId('instance-node-card-ws-1')).toBeVisible()
+    await expect(page.getByTestId('component-current-stage-ws-1')).toBeVisible()
+    await expect(page.getByTestId('component-stage-strip-ws-1')).toBeVisible()
+
+    // Category filter shows non-node platform/readiness components too
+    await page.getByTestId('component-filter-network_platform').click()
+    await expect(page.locator('[data-testid^="instance-component-card-"]').first()).toBeVisible()
+    await page.getByTestId('component-filter-all').click()
+
+    // Stage pill click filters both components and timeline, then clears
+    await page.getByTestId('stage-pill-compute').click()
+    await expect(page.getByTestId('stage-filter-clear')).toBeVisible()
+    await expect(page.getByTestId('instance-node-card-ws-1')).toBeVisible()
+    await page.getByTestId('stage-filter-clear').click()
+
+    // Inspect Stages opens Component Stage Inspector Drawer with detailed stage-by-stage steps
+    await page.getByTestId('instance-inspect-ws-1').click()
+    await expect(page.getByTestId('component-stage-drawer')).toBeVisible()
+    await expect(page.getByTestId('inspector-component-state')).toContainText('Succeeded')
+    await expect(page.getByTestId('component-stages-list')).toBeVisible()
+    await expect(page.getByTestId('inspector-stage-compute')).toBeVisible()
+    await expect(page.getByTestId('inspector-stage-bootstrap')).toBeVisible()
+    await expect(page.locator('[data-testid^="component-step-"]').first()).toBeVisible()
+
+    // Accessibility check while drawer is open (light mode)
+    await assertAccessible(page)
+
+    // Close drawer via Escape and verify dark mode accessibility too
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('component-stage-drawer')).toHaveCount(0)
+
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+    })
+    await assertAccessible(page)
+
+    expect(external).toEqual([])
+  })
 })

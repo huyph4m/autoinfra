@@ -87,11 +87,9 @@ from cyberrange.instances.models import (
     InstanceEvent,
     InstanceStatus,
     InstanceSummary,
-    NodeStatus,
-    StepLine,
     WorkflowRef,
 )
-from cyberrange.instances.observer import node_of, node_state
+from cyberrange.instances.monitoring import build_topology_monitoring
 from cyberrange.instances.store import InstanceStore
 from cyberrange.integrations import IntegrationHealthService
 from cyberrange.inventory import (
@@ -109,7 +107,6 @@ from cyberrange.workflow import (
     ProvisionResult,
     RangeLifecycleService,
     RangeRecord,
-    StepRecord,
     TeardownResult,
     WorkflowKind,
     WorkflowRecord,
@@ -1263,23 +1260,9 @@ class InstanceService:
         record = self._range(instance)
         return () if record is None else self._workflow.list_operations(range_id=record.id)
 
-    @staticmethod
-    def _line(step: StepRecord) -> StepLine:
-        return StepLine(
-            step_id=step.step_id,
-            stage=step.stage,
-            operation=step.operation,
-            target=step.target,
-            status=step.status.value,
-            attempts=step.attempts,
-            started_at=step.started_at,
-            updated_at=step.updated_at,
-            error_code=step.error_code,
-        )
-
     def status(self, tenant: str, instance_id: str) -> InstanceStatus:
-        """The state, the per-node states of the workflow that is running (else the latest
-        provision or teardown) and its step timeline."""
+        """The state, per-node and per-component stage progress of the workflow that is running
+        (else the latest provision or teardown), and its step timeline."""
         instance = self._get(tenant, instance_id)
         summary = self._summary(instance)
         running = next((op for op in self._operations(instance) if not op.status.terminal), None)
@@ -1290,31 +1273,28 @@ class InstanceService:
             pool = live or workflows
             chosen = max(pool, key=lambda w: (w.created_at, w.id)) if pool else None
         steps = self._workflow.steps(chosen.id) if chosen is not None else ()
-        nodes = []
-        for node in instance.nodes:
-            mine = [s for s in steps if node_of(s.target, instance.nodes) == node]
-            nodes.append(
-                NodeStatus(
-                    node=node,
-                    state=node_state(mine),
-                    steps=len(mine),
-                    succeeded=sum(1 for s in mine if s.status.value == "succeeded"),
-                    failed=sum(1 for s in mine if s.status.failed),
-                )
-            )
+        try:
+            topology: Topology | None = self._revisions.get(instance.revision_id).topology
+        except NotFoundError:
+            topology = None
+        workflow_kind = chosen.kind.value if chosen is not None else None
+        nodes, components, stages, timeline = build_topology_monitoring(
+            instance.nodes, topology, steps, workflow_kind
+        )
         ref = None
         if chosen is not None:
-            kind = chosen.kind.value
-            ref = WorkflowRef(id=chosen.id, kind=kind, status=chosen.status.value)
+            ref = WorkflowRef(id=chosen.id, kind=chosen.kind.value, status=chosen.status.value)
         return InstanceStatus(
             instance_id=instance.id,
             state=summary.state,
             window_start=summary.window_start,
             window_end=summary.window_end,
-            nodes=tuple(nodes),
-            timeline=tuple(self._line(s) for s in steps),
+            nodes=nodes,
+            timeline=timeline,
             workflow=ref,
             operation_in_progress=running.kind.value if running is not None else None,
+            stages=stages,
+            components=components,
         )
 
     def executions(self, tenant: str, instance_id: str) -> tuple[Execution, ...]:
