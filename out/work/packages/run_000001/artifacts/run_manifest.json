@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "run_id": "run_000001",
+  "tenant": "tenant-a",
+  "reservation_id": "res_000001",
+  "correlation_id": "cor_000038",
+  "safety_class": "standard_training",
+  "control_class": "ips",
+  "topology": {
+    "id": "rev_000001",
+    "number": 1,
+    "content_hash": "sha256:a9c398f3b18f00f140100c28a646d807bbd74f1a886eb210b1a44c95d9096cc8"
+  },
+  "test_case": {
+    "id": "tcs_ipsBaselineHttp",
+    "number": 1,
+    "content_hash": "sha256:74c353b116404326dbaac85422e7ac72cb4802b6aa83f7f686bad90cd57b66d5"
+  },
+  "test_case_variant": "default",
+  "stimulus_plan_hash": "sha256:bca3f074da0c9c561549a54c0f3ae97862d4e23de5fa702b254be506a5801af5",
+  "targets": [
+    "target"
+  ],
+  "adapters": [
+    {
+      "name": "trex",
+      "version": "1.0.0",
+      "family": "traffic_attack",
+      "manifest_hash": "sha256:82ac8ae66b25f54cc8d73f212f2536657d61da2f7c91dd10df141fbd634ab22f"
+    }
+  ],
+  "profiles": [
+    {
+      "adapter": "trex",
+      "name": "astf-http",
+      "version": "1",
+      "content_hash": null
+    }
+  ],
+  "seed": 7,
+  "parameters": {
+    "enforcement_mode": "observation",
+    "bundle_size": 1,
+    "max_clock_drift_seconds": 2.0,
+    "min_target_health_ratio": 0.75,
+    "monitor_interval_seconds": 10,
+    "recovery_grace_seconds": 60,
+    "health_check_seconds": 30,
+    "schedule_margin_seconds": 300,
+    "range_id": "rng_000001"
+  },
+  "limits": {
+    "max_duration_seconds": 300,
+    "max_rate_pps": 20000,
+    "max_bandwidth_mbps": null,
+    "max_volume_bytes": null,
+    "max_concurrent_sessions": null
+  },
+  "policy": {
+    "version": "2026.11.0",
+    "content_hash": "sha256:0ab5d2fdd121114bd148383157728215ac5eb8582676ac66eb1ee26e1ce97d84"
+  },
+  "schedule": {
+    "window": {
+      "start": "2026-01-02T00:00:00Z",
+      "end": "2026-01-02T00:10:30Z"
+    },
+    "phases": [
+      {
+        "phase": "health_check",
+        "duration_seconds": 30
+      },
+      {
+        "phase": "baseline",
+        "duration_seconds": 60
+      },
+      {
+        "phase": "stimulus",
+        "duration_seconds": 120
+      },
+      {
+        "phase": "recovery",
+        "duration_seconds": 60
+      },
+      {
+        "phase": "cooldown",
+        "duration_seconds": 60
+      }
+    ]
+  },
+  "stop_authority": null,
+  "created_at": "2026-01-02T00:00:00Z",
+  "approvals": [
+    {
+      "approval_id": "apr_000009",
+      "approver": "cli-approver-template_owner",
+      "approver_role": "template_owner",
+      "decided_at": "2026-01-02T00:00:00Z",
+      "expires_at": "2026-01-03T00:00:00Z",
+      "subject_hash": "sha256:2eb50d2e78be75f0f80c4b4f30ab9734e62faf42fdd9622275f50e0f11979122"
+    }
+  ],
+  "signature": {
+    "algorithm": "hmac-sha256",
+    "key_ref": {
+      "ref": "secret://runs/api/manifest-signing"
+    },
+    "value": "63d11266bad0e2e9d10d531ff9482e6d3557d2a51eb3569c92421525009481f5"
+  }
+}

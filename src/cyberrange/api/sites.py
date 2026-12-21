@@ -220,12 +220,19 @@ def build_site(
     approve: _Approve,
     receipts: _MakeReceipts,
     connect_timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    os_customizer: object | None = None,
 ) -> SiteInfra:
     """Build one site's adapters and backend."""
     if site.provider is ProviderKind.MOCK:
         provider = MockProvider(site=site.name, ids=ids)
         mock = build_mock_adapters(
-            provider, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
+            provider,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            approve=approve,
+            receipts=receipts,
+            os_customizer=os_customizer,
         )
         stimulus = build_stimulus_adapters(
             provider, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
@@ -244,7 +251,13 @@ def build_site(
     connect_with_timeout(client, site.name, connect_timeout_seconds)
     try:
         esxi = build_esxi_adapters(
-            client, clock=clock, ids=ids, audit=audit, approve=approve, receipts=receipts
+            client,
+            clock=clock,
+            ids=ids,
+            audit=audit,
+            approve=approve,
+            receipts=receipts,
+            os_customizer=os_customizer,
         )
         overlay = MockProvider(site=site.name, ids=ids)
         backend = OverlayBackend(base=client.inventory, overlay=overlay)

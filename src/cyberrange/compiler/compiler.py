@@ -68,7 +68,11 @@ from cyberrange.compiler.access_wiring import (
     RouteMatrixSource,
     resolve_route_matrix,
 )
-from cyberrange.compiler.definitions import ResolvedDefinition, resolve_definitions
+from cyberrange.compiler.definitions import (
+    CustomizationLookup,
+    ResolvedDefinition,
+    resolve_definitions,
+)
 from cyberrange.compiler.errors import CompilationError
 from cyberrange.compiler.model import (
     ConnectivityMatrix,
@@ -202,8 +206,10 @@ class TopologyCompiler:
         connection_resolver: Callable[[str, str], ConnectionRef] | None = None,
         user_ip_ranges: UserIpRangeSource | None = None,
         user_alias_resolver: Callable[[str], Sequence[str]] | None = None,
+        customization_lookup: CustomizationLookup | None = None,
     ) -> None:
         self._definitions = definitions
+        self._customization_lookup = customization_lookup
         self._default_expiry = default_expiry
         self._site_expiry = dict(site_expiry or {})
         self._connection_resolver = connection_resolver
@@ -269,7 +275,12 @@ class TopologyCompiler:
             raise
         topology = revision.topology
         try:
-            resolved = resolve_definitions(topology, self._definitions, revision_id=revision.id)
+            resolved = resolve_definitions(
+                topology,
+                self._definitions,
+                revision_id=revision.id,
+                customization_lookup=self._customization_lookup,
+            )
         except CompilationError as exc:
             self._emit(actor, correlation_id, AuditOutcome.FAILURE, revision, exc.code)
             raise

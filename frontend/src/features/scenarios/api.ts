@@ -1,17 +1,28 @@
 import { type ApiClient, apiClient, createIdempotencyKey } from '../../shell'
 import type {
+  AiCapability,
+  AiCustomizationPlanView,
+  AiProviderMode,
   ConnectionListResponse,
+  CreateCustomNodePayload,
+  CustomNodeDetailView,
+  CustomNodeListResponse,
+  CustomizationExecutionReportView,
   DiagnosticsView,
   DiffView,
   ExportView,
+  GuestOsFamily,
   JobStatusView,
   LaunchInstancePayload,
   LaunchInstanceResponse,
+  OsCustomizationMode,
   RelatedInstanceListResponse,
   RevisionListResponse,
   ScenarioListQuery,
   ScenarioListResponse,
   ScenarioView,
+  ScriptInterpreter,
+  ScriptValidationResultView,
   SharingSpec,
   TemplateGalleryEntry,
   TemplateListResponse,
@@ -237,6 +248,67 @@ export function createScenariosApi(client: ApiClient = apiClient) {
         }
         await new Promise((r) => setTimeout(r, intervalMs))
       }
+    },
+
+    listCustomNodes(
+      params: {
+        q?: string
+        category?: string
+        status?: string
+        mode?: OsCustomizationMode | ''
+        sort?: string
+        limit?: number
+        offset?: number
+      } = { limit: 100 },
+    ): Promise<CustomNodeListResponse> {
+      return client.list('/custom-nodes', {
+        ...params,
+        mode: params.mode || undefined,
+      })
+    },
+
+    getCustomNode(recordId: string): Promise<CustomNodeDetailView> {
+      return client.get(`/custom-nodes/${encodeURIComponent(recordId)}`)
+    },
+
+    createCustomNode(body: CreateCustomNodePayload): Promise<CustomNodeDetailView> {
+      return client.post('/custom-nodes', body)
+    },
+
+    validatePreScript(body: {
+      os_family: GuestOsFamily
+      interpreter: ScriptInterpreter
+      script: string
+    }): Promise<ScriptValidationResultView> {
+      return client.post('/custom-nodes/validate-script', body)
+    },
+
+    previewAiPlan(body: {
+      os_family: GuestOsFamily
+      instruction: string
+      allowed_capabilities: AiCapability[]
+      max_iterations?: number
+      provider_mode?: AiProviderMode
+      model_hint?: string
+    }): Promise<AiCustomizationPlanView> {
+      return client.post('/custom-nodes/ai-plan-preview', body)
+    },
+
+    simulateCustomNode(
+      recordId: string,
+      nodeName = 'preview-vm',
+    ): Promise<CustomizationExecutionReportView> {
+      return client.post(`/custom-nodes/${encodeURIComponent(recordId)}/simulate-run`, {
+        node_name: nodeName,
+      })
+    },
+
+    submitDefinition(recordId: string): Promise<Record<string, unknown>> {
+      return client.post(`/definitions/${encodeURIComponent(recordId)}/submit`)
+    },
+
+    approveDefinition(recordId: string): Promise<Record<string, unknown>> {
+      return client.post(`/definitions/${encodeURIComponent(recordId)}/approve`)
     },
   }
 }

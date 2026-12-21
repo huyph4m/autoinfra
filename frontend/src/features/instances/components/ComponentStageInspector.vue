@@ -4,6 +4,7 @@ import { SlideDrawer, StatusBadge } from '../../../shell'
 import type {
   AccessView,
   ComponentStatusView,
+  InstanceCustomizationsResponse,
   StepView,
 } from '../types'
 import {
@@ -19,12 +20,14 @@ const props = withDefaults(
     component: ComponentStatusView | null
     timeline: StepView[]
     accessDetails?: AccessView | null
+    customizationReport?: InstanceCustomizationsResponse['items'][number] | null
     canRedeploy?: boolean
     opBusy?: boolean
     availableComponentIds?: string[]
   }>(),
   {
     accessDetails: null,
+    customizationReport: null,
     canRedeploy: false,
     opBusy: false,
     availableComponentIds: () => [],
@@ -282,6 +285,69 @@ const drawerSubtitle = computed(() => {
             </div>
           </li>
         </ol>
+      </section>
+
+      <!-- In-OS Customization Execution Report (Option 1 Pre-Script / Option 2 AI Agent) -->
+      <section
+        v-if="customizationReport"
+        class="cr-inspector-block"
+        aria-label="In-OS customization execution"
+        data-testid="inspector-os-customization"
+      >
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px">
+          <h3 class="cr-inspector-title" style="margin: 0">
+            In-OS Customization ({{ customizationReport.mode === 'ai_agent' ? 'Option 2: AI Agent' : 'Option 1: Pre-Script' }})
+          </h3>
+          <StatusBadge :status="customizationReport.status" />
+        </div>
+        <p style="margin: 0 0 8px; font-size: 12.5px; color: var(--cr-ink-secondary)">
+          {{ customizationReport.summary }}
+        </p>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; font-size: 11.5px; color: var(--cr-ink-muted); margin-bottom: 8px">
+          <span>OS: <code>{{ customizationReport.os_family }}</code></span>
+          <span>Transport: <code>{{ customizationReport.transport }}</code></span>
+          <span v-if="customizationReport.interpreter">Interpreter: <code>{{ customizationReport.interpreter }}</code></span>
+          <span v-if="customizationReport.ai_model">Agent: <code>{{ customizationReport.ai_model }}</code></span>
+          <span>Duration: {{ customizationReport.duration_ms }} ms</span>
+        </div>
+
+        <div v-if="customizationReport.ai_turns.length > 0" style="margin-bottom: 8px">
+          <div style="font-size: 11.5px; font-weight: 650; margin-bottom: 4px">AI Agent Turns</div>
+          <div class="cr-stage-steps">
+            <div
+              v-for="turn in customizationReport.ai_turns"
+              :key="`${turn.iteration}-${turn.phase}`"
+              class="cr-step-row"
+            >
+              <div class="cr-step-main">
+                <strong style="font-size: 12px">Iter {{ turn.iteration }} · {{ turn.phase.toUpperCase() }}</strong>
+                <span style="font-size: 12px; color: var(--cr-ink-secondary)">{{ turn.summary }}</span>
+              </div>
+              <StatusBadge :status="turn.status" :dot="false" />
+            </div>
+          </div>
+        </div>
+
+        <div class="cr-stage-steps">
+          <div
+            v-for="cs in customizationReport.steps"
+            :key="cs.step_id"
+            class="cr-step-row"
+          >
+            <div class="cr-step-main">
+              <strong style="font-size: 12px">{{ cs.title }}</strong>
+              <pre
+                v-if="cs.stdout"
+                style="margin: 4px 0 0; font-size: 11px; white-space: pre-wrap; font-family: var(--cr-mono); color: var(--cr-ink-secondary)"
+              >{{ cs.stdout }}</pre>
+              <pre
+                v-if="cs.stderr"
+                style="margin: 4px 0 0; font-size: 11px; white-space: pre-wrap; font-family: var(--cr-mono); color: var(--cr-danger)"
+              >{{ cs.stderr }}</pre>
+            </div>
+            <StatusBadge :status="cs.status" :dot="false" />
+          </div>
+        </div>
       </section>
 
       <!-- Live Addresses & Console for Nodes -->

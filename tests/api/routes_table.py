@@ -572,6 +572,43 @@ ROUTES: tuple[Route, ...] = (
         lambda w: {"user": "sweep-user", "tenant": "tenant-a"},
         resource=False,
     ),
+    # instance OS customization reports & custom nodes
+    Route("GET", "/instances/{instance}/customizations", view_gated=True),
+    Route("GET", "/custom-nodes", resource=False, filtered_list=True),
+    Route(
+        "POST",
+        "/custom-nodes",
+        lambda w: {
+            "definition_id": "acme-custom-vm",
+            "display_name": "Acme Custom VM",
+            "category": "compute",
+            "kind": "vm",
+            "customization_mode": "pre_script",
+            "pre_script": {"interpreter": "bash", "script": "echo ready"},
+        },
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/custom-nodes/validate-script",
+        lambda w: {"os_family": "linux", "interpreter": "bash", "script": "echo ok"},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/custom-nodes/ai-plan-preview",
+        lambda w: {
+            "os_family": "linux",
+            "instruction": "Install nginx and allow port 8080",
+        },
+        resource=False,
+    ),
+    Route("GET", "/custom-nodes/{definition}"),
+    Route(
+        "POST",
+        "/custom-nodes/{definition}/simulate-run",
+        lambda w: {"node_name": "preview-vm"},
+    ),
 )
 
 PUBLIC_PATHS = frozenset({"/health"})

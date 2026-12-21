@@ -16,8 +16,16 @@ import {
   useToasts,
 } from '../../../shell'
 import { scenariosApi } from '../api'
+import CustomNodeCreatorDrawer from '../components/CustomNodeCreatorDrawer.vue'
+import CustomNodeInspectorDrawer from '../components/CustomNodeInspectorDrawer.vue'
 import ScenariosSubnav from '../components/ScenariosSubnav.vue'
-import type { TemplateGalleryEntry, TemplatePreviewView } from '../types'
+import type {
+  CustomNodeDetailView,
+  CustomNodeEntryView,
+  OsCustomizationMode,
+  TemplateGalleryEntry,
+  TemplatePreviewView,
+} from '../types'
 import {
   canCreateOrImportScenario,
   formatBoundaryHint,
@@ -33,15 +41,32 @@ const toasts = useToasts()
 const uid = useId()
 const searchId = `cr-tpl-search-${uid}`
 const categoryId = `cr-tpl-cat-${uid}`
+const nodeSearchId = `cr-node-search-${uid}`
+const nodeCategoryId = `cr-node-cat-${uid}`
+const nodeModeId = `cr-node-mode-${uid}`
 const titleId = `cr-tpl-title-${uid}`
 const summaryId = `cr-tpl-summary-${uid}`
 const tagsId = `cr-tpl-tags-${uid}`
+
+type GalleryTab = 'scenarios' | 'nodes'
+const activeTab = ref<GalleryTab>('scenarios')
 
 const templates = ref<TemplateGalleryEntry[]>([])
 const loading = ref(false)
 const pageError = ref<ApiError | { code: string; message: string } | null>(null)
 const searchQuery = ref('')
 const categoryFilter = ref('')
+
+// Nodes & Custom Nodes gallery state
+const customNodes = ref<CustomNodeEntryView[]>([])
+const nodesLoading = ref(false)
+const nodesError = ref<ApiError | { code: string; message: string } | null>(null)
+const nodeSearchQuery = ref('')
+const nodeCategoryFilter = ref('')
+const nodeModeFilter = ref<OsCustomizationMode | ''>('')
+const creatorOpen = ref(false)
+const inspectedNode = ref<CustomNodeEntryView | null>(null)
+const nodeInspectorOpen = ref(false)
 
 // Selected template drawer state
 const selectedTemplate = ref<TemplateGalleryEntry | null>(null)
@@ -58,6 +83,33 @@ const createBusy = ref(false)
 const drawerError = ref<ApiError | { code: string; message: string } | null>(null)
 
 const canInstantiate = computed(() => canCreateOrImportScenario(auth))
+const canCreateCustomNode = computed(() => auth.hasPermission('definition.manage'))
+
+const nodeCategories = computed(() => {
+  const unique = new Set(customNodes.value.map((n) => n.category))
+  return Array.from(unique).sort()
+})
+
+const filteredCustomNodes = computed(() => {
+  const q = nodeSearchQuery.value.trim().toLowerCase()
+  return customNodes.value.filter((node) => {
+    if (nodeCategoryFilter.value && node.category !== nodeCategoryFilter.value) return false
+    if (nodeModeFilter.value && node.os_customization.mode !== nodeModeFilter.value) return false
+    if (!q) return true
+    const haystack = [
+      node.definition_id,
+      node.display_name,
+      node.category,
+      node.kind,
+      node.description,
+      node.os_customization.mode,
+      node.os_customization.os_family,
+    ]
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(q)
+  })
+})
 
 const categories = computed(() => {
   const unique = new Set(templates.value.map((t) => t.category))
@@ -108,6 +160,52 @@ async function fetchTemplates() {
   } finally {
     loading.value = false
   }
+}
+
+async function fetchCustomNodes() {
+  nodesLoading.value = true
+  nodesError.value = null
+  try {
+    const res = await scenariosApi.listCustomNodes({ limit: 100 })
+    customNodes.value = res.items
+  } catch (err) {
+    if (err instanceof ApiError) nodesError.value = err
+    else if (err instanceof Error) nodesError.value = { code: 'nodes_load_failed', message: err.message }
+  } finally {
+    nodesLoading.value = false
+  }
+}
+
+function openCreateCustomNode() {
+  activeTab.value = 'nodes'
+  creatorOpen.value = true
+}
+
+function openNodeInspector(node: CustomNodeEntryView) {
+  inspectedNode.value = node
+  nodeInspectorOpen.value = true
+}
+
+async function onCustomNodeCreated(created: CustomNodeDetailView) {
+  creatorOpen.value = false
+  activeTab.value = 'nodes'
+  toasts.success(
+    `Created custom node "${created.display_name}" (${created.os_customization.mode.replace('_', ' ')}).`,
+  )
+  await fetchCustomNodes()
+  const match = customNodes.value.find((n) => n.id === created.id) ?? created
+  openNodeInspector(match)
+}
+
+function formatCustomizationBadge(node: CustomNodeEntryView): string {
+  const cust = node.os_customization
+  if (cust.mode === 'pre_script') {
+    return `Pre-Script · ${cust.interpreter ?? 'script'}`
+  }
+  if (cust.mode === 'ai_agent') {
+    return `AI Agent · ${cust.planned_step_count} steps`
+  }
+  return 'Base Image'
 }
 
 function openTemplateDrawer(tpl: TemplateGalleryEntry) {
@@ -186,6 +284,7 @@ async function onInstantiateScenario() {
 
 onMounted(() => {
   void fetchTemplates()
+  void fetchCustomNodes()
 })
 </script>
 
@@ -197,11 +296,52 @@ onMounted(() => {
       <div>
         <h1>Templates Gallery</h1>
         <p>
-          Browse starter scenarios built on approved node definitions and evaluation topology templates with bounded variable schemas.
+          Browse starter scenario templates and reusable node templates, or create custom nodes with
+          post-creation in-OS customization (Pre-Script or AI Agent).
         </p>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px">
+        <button
+          v-if="canCreateCustomNode"
+          type="button"
+          class="cr-btn cr-btn-primary"
+          data-testid="open-create-custom-node-btn"
+          @click="openCreateCustomNode"
+        >
+          + Create Custom Node
+        </button>
       </div>
     </div>
 
+    <!-- Gallery Tab Switcher: Scenario Templates | Node Templates & Custom Nodes -->
+    <div class="cr-gallery-tabs" role="tablist" aria-label="Templates gallery sections">
+      <button
+        type="button"
+        role="tab"
+        class="cr-gallery-tab"
+        :class="{ 'is-active': activeTab === 'scenarios' }"
+        :aria-selected="activeTab === 'scenarios'"
+        data-testid="templates-tab-scenarios"
+        @click="activeTab = 'scenarios'"
+      >
+        Scenario Templates
+        <span class="cr-tab-count">{{ templates.length }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="cr-gallery-tab"
+        :class="{ 'is-active': activeTab === 'nodes' }"
+        :aria-selected="activeTab === 'nodes'"
+        data-testid="templates-tab-nodes"
+        @click="activeTab = 'nodes'"
+      >
+        Node Templates &amp; Custom Nodes
+        <span class="cr-tab-count">{{ customNodes.length }}</span>
+      </button>
+    </div>
+
+    <template v-if="activeTab === 'scenarios'">
     <!-- Search & Category Filter Bar -->
     <div class="cr-card" style="margin-bottom: 18px; padding: 14px 16px">
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
@@ -316,6 +456,156 @@ onMounted(() => {
         </div>
       </article>
     </div>
+    </template>
+
+    <!-- Nodes & Custom Nodes Gallery Tab -->
+    <template v-else>
+      <div class="cr-card" style="margin-bottom: 18px; padding: 14px 16px">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+          <div style="flex: 1; min-width: 220px">
+            <label :for="nodeSearchId" class="cr-sr-only">Search node templates</label>
+            <input
+              :id="nodeSearchId"
+              v-model="nodeSearchQuery"
+              type="search"
+              class="cr-input"
+              placeholder="Search nodes by name, ID, category, OS, or customization mode…"
+              aria-label="Search node templates"
+              data-testid="nodes-search-input"
+            />
+          </div>
+          <div style="min-width: 170px">
+            <label :for="nodeCategoryId" class="cr-sr-only">Filter nodes by category</label>
+            <select
+              :id="nodeCategoryId"
+              v-model="nodeCategoryFilter"
+              class="cr-select"
+              aria-label="Filter nodes by category"
+              data-testid="nodes-category-select"
+            >
+              <option value="">All node categories</option>
+              <option v-for="cat in nodeCategories" :key="cat" :value="cat">
+                {{ formatCategoryLabel(cat) }}
+              </option>
+            </select>
+          </div>
+          <div style="min-width: 210px">
+            <label :for="nodeModeId" class="cr-sr-only">Filter by OS customization mode</label>
+            <select
+              :id="nodeModeId"
+              v-model="nodeModeFilter"
+              class="cr-select"
+              aria-label="Filter by OS customization mode"
+              data-testid="nodes-mode-select"
+            >
+              <option value="">All OS customization modes</option>
+              <option value="pre_script">Option 1: Pre-Script</option>
+              <option value="ai_agent">Option 2: AI Agent</option>
+              <option value="none">Base Image Only</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <ErrorBanner
+        v-if="nodesError"
+        :error="nodesError"
+        retryable
+        style="margin-bottom: 16px"
+        @retry="fetchCustomNodes"
+      />
+
+      <LoadingState v-if="nodesLoading && customNodes.length === 0" label="Loading node templates…" />
+
+      <EmptyState
+        v-else-if="filteredCustomNodes.length === 0"
+        title="No node templates match your filter"
+        description="Clear your filters or create a new custom node with Pre-Script or AI Agent OS customization."
+        icon="definitions"
+      />
+
+      <div v-else class="cr-templates-grid" data-testid="custom-nodes-grid">
+        <article
+          v-for="node in filteredCustomNodes"
+          :key="node.id"
+          class="cr-card cr-template-card"
+          :data-testid="`custom-node-card-${node.definition_id}`"
+        >
+          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <div class="cr-module-icon" aria-hidden="true">
+                <ShellIcon name="definitions" :size="19" />
+              </div>
+              <div>
+                <h2 class="cr-template-title">{{ node.display_name }}</h2>
+                <span style="font-family: var(--cr-mono); font-size: 11.5px; color: var(--cr-ink-muted)">
+                  {{ node.definition_id }} · v{{ node.version }}
+                </span>
+              </div>
+            </div>
+            <StatusBadge :status="node.status" />
+          </div>
+
+          <p class="cr-template-desc">{{ node.description || 'Reusable node template.' }}</p>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto">
+            <StatusBadge
+              :status="
+                node.os_customization.mode === 'ai_agent'
+                  ? 'info'
+                  : node.os_customization.mode === 'pre_script'
+                    ? 'approved'
+                    : 'pending'
+              "
+              :label="formatCustomizationBadge(node)"
+              :dot="false"
+            />
+            <StatusBadge
+              status="info"
+              :label="node.os_customization.os_family.toUpperCase()"
+              :dot="false"
+            />
+            <span class="cr-var-pill">{{ formatCategoryLabel(node.category) }}</span>
+            <span class="cr-var-pill">{{ node.scope }}</span>
+          </div>
+
+          <div style="font-size: 12px; color: var(--cr-ink-secondary)">
+            <span>
+              <strong>Resources:</strong>
+              {{ node.default_resources.vcpu ?? '—' }} vCPU ·
+              {{ node.default_resources.memory_mb ?? '—' }} MB ·
+              {{ node.default_resources.storage_gb ?? '—' }} GB
+            </span>
+          </div>
+
+          <div
+            style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--cr-border)"
+          >
+            <button
+              type="button"
+              class="cr-btn cr-btn-primary cr-btn-sm"
+              :data-testid="`custom-node-inspect-${node.definition_id}`"
+              @click="openNodeInspector(node)"
+            >
+              Inspect &amp; Simulate
+            </button>
+          </div>
+        </article>
+      </div>
+    </template>
+
+    <CustomNodeCreatorDrawer
+      :open="creatorOpen"
+      @close="creatorOpen = false"
+      @created="onCustomNodeCreated"
+    />
+
+    <CustomNodeInspectorDrawer
+      :open="nodeInspectorOpen"
+      :node="inspectedNode"
+      @close="nodeInspectorOpen = false"
+      @updated="fetchCustomNodes"
+    />
 
     <!-- Template Inspector & SchemaForm Instantiation Drawer -->
     <SlideDrawer
@@ -548,5 +838,37 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+.cr-gallery-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.cr-gallery-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--cr-border);
+  background: var(--cr-surface);
+  color: var(--cr-ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cr-gallery-tab.is-active {
+  border-color: var(--cr-accent);
+  background: var(--cr-accent-soft);
+  color: var(--cr-ink);
+}
+.cr-tab-count {
+  font-size: 11px;
+  font-family: var(--cr-mono);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cr-surface-subtle);
+  border: 1px solid var(--cr-border);
 }
 </style>

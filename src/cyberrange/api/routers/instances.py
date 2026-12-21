@@ -708,6 +708,25 @@ def instance_status(instance_id: str, g: GateDep) -> StatusView:
 
 
 @router.get(
+    "/instances/{instance_id}/customizations",
+    response_model=dict[str, Any],
+    summary="In-OS customization execution reports (Pre-Script / AI Agent) for this instance's VMs",
+)
+def instance_customizations(instance_id: str, g: GateDep) -> dict[str, Any]:
+    instance = _require_view(g, instance_id)
+    reports = g.s.os_customizations.store.list_by_reservation(
+        instance.reservation_id, tenant=g.principal.tenant
+    )
+    items = [r.to_data() for r in reports]
+    return {
+        "instance_id": instance.id,
+        "reservation_id": instance.reservation_id,
+        "items": items,
+        "count": len(items),
+    }
+
+
+@router.get(
     "/instances/{instance_id}/events",
     response_model=EventList,
     summary="Changes after a sequence number, in order (poll with `after`)",

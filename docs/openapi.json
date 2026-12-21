@@ -508,6 +508,139 @@
         "title": "AddressView",
         "type": "object"
       },
+      "AiAgentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/AiCapability"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Allowed Capabilities",
+            "type": "array"
+          },
+          "approved_plan": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Plan"
+          },
+          "instruction": {
+            "maxLength": 4000,
+            "minLength": 10,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "max_iterations": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Iterations",
+            "type": "integer"
+          },
+          "model_hint": {
+            "default": "cyberrange-os-agent-v1",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model Hint",
+            "type": "string"
+          },
+          "provider_mode": {
+            "$ref": "#/components/schemas/AiProviderMode",
+            "default": "deterministic"
+          },
+          "timeout_seconds": {
+            "default": 600,
+            "maximum": 1800.0,
+            "minimum": 30.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instruction"
+        ],
+        "title": "AiAgentInput",
+        "type": "object"
+      },
+      "AiCapability": {
+        "description": "Allow-listed guest OS customization capabilities for Option 2 (AI Agent).",
+        "enum": [
+          "packages",
+          "services",
+          "users",
+          "files",
+          "firewall",
+          "hardening",
+          "networking",
+          "observability",
+          "web_app",
+          "containers"
+        ],
+        "title": "AiCapability",
+        "type": "string"
+      },
+      "AiPlanPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/AiCapability"
+            },
+            "title": "Allowed Capabilities",
+            "type": "array"
+          },
+          "instruction": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "max_iterations": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Iterations",
+            "type": "integer"
+          },
+          "model_hint": {
+            "default": "cyberrange-os-agent-v1",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model Hint",
+            "type": "string"
+          },
+          "os_family": {
+            "$ref": "#/components/schemas/GuestOsFamily",
+            "default": "linux"
+          },
+          "provider_mode": {
+            "$ref": "#/components/schemas/AiProviderMode",
+            "default": "deterministic"
+          }
+        },
+        "required": [
+          "instruction"
+        ],
+        "title": "AiPlanPreviewRequest",
+        "type": "object"
+      },
+      "AiProviderMode": {
+        "description": "Execution engine for the Option 2 AI Agent planner.",
+        "enum": [
+          "deterministic",
+          "live_llm"
+        ],
+        "title": "AiProviderMode",
+        "type": "string"
+      },
       "AlarmCountersView": {
         "additionalProperties": false,
         "properties": {
@@ -3187,6 +3320,135 @@
           "connection_type"
         ],
         "title": "CreateConnectionRequest",
+        "type": "object"
+      },
+      "CreateCustomNodeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "ai_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiAgentInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "base_image": {
+            "default": "ubuntu-22.04-lts",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Base Image",
+            "type": "string"
+          },
+          "category": {
+            "default": "compute",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "customization_mode": {
+            "$ref": "#/components/schemas/OsCustomizationMode",
+            "default": "none"
+          },
+          "definition_id": {
+            "maxLength": 63,
+            "minLength": 2,
+            "pattern": "^[a-z][a-z0-9_-]{1,62}$",
+            "title": "Definition Id",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Description",
+            "type": "string"
+          },
+          "display_name": {
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NodeType",
+            "default": "vm"
+          },
+          "memory_mb": {
+            "default": 2048,
+            "maximum": 262144.0,
+            "minimum": 256.0,
+            "title": "Memory Mb",
+            "type": "integer"
+          },
+          "os_family": {
+            "$ref": "#/components/schemas/GuestOsFamily",
+            "default": "linux"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/PortInput"
+            },
+            "maxItems": 16,
+            "title": "Ports",
+            "type": "array"
+          },
+          "pre_script": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreScriptInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Shared With",
+            "type": "array"
+          },
+          "storage_gb": {
+            "default": 20,
+            "maximum": 4096.0,
+            "minimum": 1.0,
+            "title": "Storage Gb",
+            "type": "integer"
+          },
+          "submit_for_review": {
+            "default": false,
+            "title": "Submit For Review",
+            "type": "boolean"
+          },
+          "vcpu": {
+            "default": 2,
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Vcpu",
+            "type": "integer"
+          },
+          "version": {
+            "default": "1.0.0",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility",
+            "default": "tenant"
+          }
+        },
+        "required": [
+          "definition_id",
+          "display_name"
+        ],
+        "title": "CreateCustomNodeRequest",
         "type": "object"
       },
       "CreatePlatformRequest": {
@@ -5994,6 +6256,15 @@
         "title": "GateView",
         "type": "object"
       },
+      "GuestOsFamily": {
+        "description": "Target guest OS family inside the created VM.",
+        "enum": [
+          "linux",
+          "windows"
+        ],
+        "title": "GuestOsFamily",
+        "type": "string"
+      },
       "Health": {
         "additionalProperties": false,
         "properties": {
@@ -8782,6 +9053,28 @@
         "title": "NodeStatusView",
         "type": "object"
       },
+      "NodeType": {
+        "description": "What a node *is* (plan §4.1 palette).",
+        "enum": [
+          "vm",
+          "container",
+          "network",
+          "router",
+          "switch",
+          "security_appliance",
+          "traffic_source",
+          "target_workload",
+          "sensor",
+          "collector",
+          "access_gateway",
+          "jump_host",
+          "database",
+          "endpoint",
+          "external_enclave"
+        ],
+        "title": "NodeType",
+        "type": "string"
+      },
       "ObservationsRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8969,6 +9262,16 @@
         ],
         "title": "OrphanedResourcesSummaryView",
         "type": "object"
+      },
+      "OsCustomizationMode": {
+        "description": "How a custom node customizes the guest OS after VM creation.",
+        "enum": [
+          "none",
+          "pre_script",
+          "ai_agent"
+        ],
+        "title": "OsCustomizationMode",
+        "type": "string"
       },
       "OverriddenEnvVarView": {
         "additionalProperties": false,
@@ -10183,6 +10486,112 @@
           }
         },
         "title": "PollPlatformRequest",
+        "type": "object"
+      },
+      "PortInput": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PortType",
+            "default": "data"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PortInput",
+        "type": "object"
+      },
+      "PortType": {
+        "description": "Typed ports (plan §4.1). Link/port compatibility rules live in ``topology`` (T04).",
+        "enum": [
+          "data",
+          "management",
+          "mirror",
+          "tunnel",
+          "access",
+          "telemetry"
+        ],
+        "title": "PortType",
+        "type": "string"
+      },
+      "PreScriptInput": {
+        "additionalProperties": false,
+        "properties": {
+          "env_refs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Env Refs",
+            "type": "object"
+          },
+          "interpreter": {
+            "$ref": "#/components/schemas/ScriptInterpreter",
+            "default": "bash"
+          },
+          "run_as": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run As"
+          },
+          "script": {
+            "maxLength": 32768,
+            "minLength": 1,
+            "title": "Script",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 300,
+            "maximum": 1800.0,
+            "minimum": 10.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "verify_checks": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyCheckInput"
+            },
+            "maxItems": 20,
+            "title": "Verify Checks",
+            "type": "array"
+          },
+          "working_dir": {
+            "anyOf": [
+              {
+                "maxLength": 220,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Dir"
+          }
+        },
+        "required": [
+          "script"
+        ],
+        "title": "PreScriptInput",
         "type": "object"
       },
       "PresentationContentRequest": {
@@ -13491,6 +13900,17 @@
         "title": "ScriptHistory",
         "type": "object"
       },
+      "ScriptInterpreter": {
+        "description": "Supported guest script interpreters for Option 1 (Pre-Script).",
+        "enum": [
+          "bash",
+          "sh",
+          "powershell",
+          "cloud_init"
+        ],
+        "title": "ScriptInterpreter",
+        "type": "string"
+      },
       "ScriptRequest": {
         "additionalProperties": false,
         "properties": {
@@ -14525,6 +14945,20 @@
           "token"
         ],
         "title": "SignedInView",
+        "type": "object"
+      },
+      "SimulateRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "node_name": {
+            "default": "preview-vm",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Node Name",
+            "type": "string"
+          }
+        },
+        "title": "SimulateRunRequest",
         "type": "object"
       },
       "SiteCapacityView": {
@@ -16938,6 +17372,29 @@
         "title": "UtilizationView",
         "type": "object"
       },
+      "ValidateScriptRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "interpreter": {
+            "$ref": "#/components/schemas/ScriptInterpreter",
+            "default": "bash"
+          },
+          "os_family": {
+            "$ref": "#/components/schemas/GuestOsFamily",
+            "default": "linux"
+          },
+          "script": {
+            "maxLength": 33792,
+            "title": "Script",
+            "type": "string"
+          }
+        },
+        "required": [
+          "script"
+        ],
+        "title": "ValidateScriptRequest",
+        "type": "object"
+      },
       "VendorAccessRequestBody": {
         "additionalProperties": false,
         "properties": {
@@ -17254,6 +17711,34 @@
           "revoked_at"
         ],
         "title": "VendorMemberView",
+        "type": "object"
+      },
+      "VerifyCheckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "kind": {
+            "pattern": "^(service_active|port_listening|file_exists|package_installed|user_exists|command_exit_zero)$",
+            "title": "Kind",
+            "type": "string"
+          },
+          "target": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target"
+        ],
+        "title": "VerifyCheckInput",
         "type": "object"
       },
       "VersionList": {
@@ -22390,6 +22875,684 @@
         ]
       }
     },
+    "/api/v1/custom-nodes": {
+      "get": {
+        "operationId": "list_custom_nodes_api_v1_custom_nodes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DefinitionStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OsCustomizationMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mode"
+            }
+          },
+          {
+            "description": "Page size, at most 500 (422 limit_too_large above).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Page size, at most 500 (422 limit_too_large above).",
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Items to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Items to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated fields; prefix a field with '-' for descending.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated fields; prefix a field with '-' for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive substring search.",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "List visible node templates & custom nodes with OS customization summaries",
+        "tags": [
+          "custom-nodes"
+        ]
+      },
+      "post": {
+        "operationId": "create_custom_node_api_v1_custom_nodes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomNodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Custom Node Api V1 Custom Nodes Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Create a custom node definition with optional Pre-Script or AI Agent OS customization",
+        "tags": [
+          "custom-nodes"
+        ]
+      }
+    },
+    "/api/v1/custom-nodes/ai-plan-preview": {
+      "post": {
+        "operationId": "preview_ai_plan_api_v1_custom_nodes_ai_plan_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiPlanPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Ai Plan Api V1 Custom Nodes Ai Plan Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Option 2: Generate and safety-screen an AI Agent OS customization plan",
+        "tags": [
+          "custom-nodes"
+        ]
+      }
+    },
+    "/api/v1/custom-nodes/validate-script": {
+      "post": {
+        "operationId": "validate_pre_script_api_v1_custom_nodes_validate_script_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Validate Pre Script Api V1 Custom Nodes Validate Script Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Option 1: Validate and safety-screen a pre-script before creating a custom node",
+        "tags": [
+          "custom-nodes"
+        ]
+      }
+    },
+    "/api/v1/custom-nodes/{record_id}": {
+      "get": {
+        "operationId": "get_custom_node_api_v1_custom_nodes__record_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Custom Node Api V1 Custom Nodes  Record Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Inspect one node template or custom node including OS customization details",
+        "tags": [
+          "custom-nodes"
+        ]
+      }
+    },
+    "/api/v1/custom-nodes/{record_id}/simulate-run": {
+      "post": {
+        "operationId": "simulate_custom_node_api_v1_custom_nodes__record_id__simulate_run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SimulateRunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Simulate Custom Node Api V1 Custom Nodes  Record Id  Simulate Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Dry-run a custom node's OS customization (Option 1 or 2) on a simulated VM",
+        "tags": [
+          "custom-nodes"
+        ]
+      }
+    },
     "/api/v1/dashboard": {
       "get": {
         "operationId": "get_dashboard_summary_api_v1_dashboard_get",
@@ -24452,6 +25615,100 @@
           }
         },
         "summary": "Revoke one grant: its VPN sessions end first (audited)",
+        "tags": [
+          "instances"
+        ]
+      }
+    },
+    "/api/v1/instances/{instance_id}/customizations": {
+      "get": {
+        "operationId": "instance_customizations_api_v1_instances__instance_id__customizations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instance_id",
+            "required": true,
+            "schema": {
+              "title": "Instance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Instance Customizations Api V1 Instances  Instance Id  Customizations Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "In-OS customization execution reports (Pre-Script / AI Agent) for this instance's VMs",
         "tags": [
           "instances"
         ]

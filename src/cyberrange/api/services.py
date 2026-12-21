@@ -172,6 +172,14 @@ from cyberrange.knowledge import (
     Limits,
     SqliteKnowledgeStore,
 )
+from cyberrange.os_customization import (
+    InMemoryOsCustomizationExecutionStore,
+    OsCustomizationExecutionStore,
+    OsCustomizationPackageRule,
+    OsCustomizationRunner,
+    SqliteOsCustomizationExecutionStore,
+    summarize_record_customization,
+)
 from cyberrange.platform_settings import (
     CatalogSettingsPermissions,
     InMemorySettingsStore,
@@ -329,6 +337,8 @@ class Services:
     """Periodic read-only virtualization snapshot collector (task T75)."""
     ipam: IpamService
     """Virtualization Core IPAM, network asset inventory, conflict detection, and user IP ranges."""
+    os_customizations: OsCustomizationRunner
+    """Custom node in-OS customization runner (Option 1: Pre-Script, Option 2: AI Agent)."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -686,7 +696,19 @@ def _build_services(
         ids=ids,
         audit=audit,
         permissions=RolePermissions(role_source if isinstance(role_source, RoleResolver) else None),
-        rules=(EngineRules(),),  # T52: engine rule set (no command-running constructs)
+        rules=(EngineRules(), OsCustomizationPackageRule()),
+    )
+    os_cust_store: OsCustomizationExecutionStore = (
+        track(SqliteOsCustomizationExecutionStore(root / "os_customizations.db"))
+        if sqlite
+        else InMemoryOsCustomizationExecutionStore()
+    )
+    os_customizations = OsCustomizationRunner(
+        registry=definitions,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        store=os_cust_store,
     )
     install_starters(definitions)
     if vcenter_iac is not None:
@@ -788,6 +810,7 @@ def _build_services(
             approve=approve,
             receipts=make_receipts,
             connect_timeout_seconds=connect_timeout_seconds,
+            os_customizer=os_customizations,
         )
         if built.client is not None:
             closers.append(built.client.disconnect)
@@ -802,6 +825,7 @@ def _build_services(
                     approve=approve,
                     receipts=make_receipts,
                     suspend=True,
+                    os_customizer=os_customizations,
                 )
                 built = replace(
                     built,
@@ -872,6 +896,21 @@ def _build_services(
             return ()
         return (found.id, found.login)
 
+    def _customization_lookup(pin: Any, tenant: str) -> dict[str, Any] | None:
+        candidates = [
+            r
+            for r in definitions._store.list()
+            if r.definition_id == pin.id
+            and r.version == pin.version
+            and r.manifest.digest == pin.digest
+            and (r.tenant is None or r.tenant == tenant)
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda r: r.tenant is None)
+        summary = summarize_record_customization(definitions, candidates[0])
+        return summary.to_data() if summary.mode.value != "none" else None
+
     compiler = TopologyCompiler(
         inventory=inventory,
         reservations=reservations,
@@ -884,6 +923,7 @@ def _build_services(
         definitions=definitions.lookup,
         user_ip_ranges=ipam,
         user_alias_resolver=_user_aliases,
+        customization_lookup=_customization_lookup,
     )
     # Every step and range transition is reported to the instance change stream (T53).
     workflow_store = ObservedWorkflowStore(
@@ -1306,5 +1346,6 @@ def _build_services(
         virtualization=virtualization,
         virtualization_collector=virtualization_collector,
         ipam=ipam,
+        os_customizations=os_customizations,
         _closers=closers,
     )

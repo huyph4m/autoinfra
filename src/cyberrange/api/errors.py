@@ -43,6 +43,11 @@ from cyberrange.domain import (
     PolicyDeniedError,
     UnauthenticatedError,
 )
+from cyberrange.os_customization import (
+    AiAgentCustomizationError,
+    GuestTransportError,
+    OsCustomizationExecutionError,
+)
 from cyberrange.poc import PocError
 from cyberrange.runs import (
     AdapterCallError,
@@ -108,8 +113,12 @@ def status_for(exc: CyberRangeError) -> int:
         return 404
     if isinstance(exc, ConflictError | InvalidTransitionError):  # idempotency conflicts too
         return 409
-    if isinstance(exc, DomainValidationError | TemplateError):
+    if isinstance(exc, DomainValidationError | TemplateError | AiAgentCustomizationError):
         return 422
+    if isinstance(exc, OsCustomizationExecutionError):
+        return 409
+    if isinstance(exc, GuestTransportError):
+        return 502
     if isinstance(exc, CompilationError):
         return 422 if "unsupported" in exc.code or exc.code == "revision_invalid" else 409
     if isinstance(exc, WorkflowError | RunError | PocError) and not isinstance(

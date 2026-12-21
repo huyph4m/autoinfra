@@ -49,6 +49,7 @@ COMPUTE_OPERATIONS: tuple[str, ...] = (
 #: default manifest stays exactly what it was, so a site that does not opt in is refused
 #: suspend/resume by the lifecycle layer, never silently served.
 SUSPEND_OPERATIONS: tuple[str, ...] = ("compute.workload.suspend", "compute.workload.resume")
+CUSTOMIZE_OS_OPERATIONS: tuple[str, ...] = ("compute.workload.customize_os",)
 
 NETWORK_OPERATIONS: tuple[str, ...] = (
     *UNIVERSAL_OPERATIONS,
@@ -111,10 +112,11 @@ _COMMON_POLICY = {
 
 
 def esxi_compute_manifest(
-    *, version: str = ESXI_VERSION, suspend: bool = False
+    *, version: str = ESXI_VERSION, suspend: bool = False, customize_os: bool = False
 ) -> CapabilityManifest:
     """The sealed (not yet approved) manifest of the ESXi compute adapter. ``suspend`` also
-    declares suspend and resume (T57); the default manifest is unchanged."""
+    declares suspend and resume (T57); ``customize_os`` declares custom-node guest OS
+    customization; the default manifest is unchanged."""
     return CapabilityManifest.parse(
         {
             "name": "esxi-compute",
@@ -123,7 +125,11 @@ def esxi_compute_manifest(
             "provider": ESXI_PROVIDER,
             "description": "Clones range VMs from approved vCenter templates onto a cluster, "
             "resource pool and datastore; snapshot/revert for range reset.",
-            "operations": [*COMPUTE_OPERATIONS, *(SUSPEND_OPERATIONS if suspend else ())],
+            "operations": [
+                *COMPUTE_OPERATIONS,
+                *(SUSPEND_OPERATIONS if suspend else ()),
+                *(CUSTOMIZE_OS_OPERATIONS if customize_os else ()),
+            ],
             "capabilities": [
                 "vm.clone",
                 "snapshot",

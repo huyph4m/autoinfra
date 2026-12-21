@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from cyberrange.adapters.contract import Call, ComputeAdapter
-from cyberrange.adapters.errors import AdapterRejectedError, ErrorCode
+from cyberrange.adapters.errors import AdapterFailedError, AdapterRejectedError, ErrorCode
 from cyberrange.adapters.mock.base import MockAdapter
 from cyberrange.adapters.model import ProviderResource
+from cyberrange.domain import CyberRangeError, NodeDefinitionPin
 
 WORKLOAD_KINDS = ("vm", "container")
 _SIZING = ("cpu", "memory_mb", "disk_gb")
@@ -16,6 +17,10 @@ _RESTORED = ("cpu", "memory_mb", "disk_gb", "settings", "power")
 
 class MockComputeAdapter(MockAdapter, ComputeAdapter):
     KINDS = ("container", "snapshot", "vm")
+
+    def __init__(self, *, os_customizer: Any | None = None, **base: Any) -> None:
+        super().__init__(**base)
+        self._os_customizer = os_customizer
 
     def _sizing(self, call: Call) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -79,6 +84,56 @@ class MockComputeAdapter(MockAdapter, ComputeAdapter):
         if settings is not None:
             changes["settings"] = call.typed_param("settings", dict)
         self.update(call, workload, attributes=changes)
+
+    def do_compute_workload_customize_os(self, call: Call) -> None:
+        workload = self._ready(call)
+        mode = call.typed_param("mode", str)
+        def_id = call.typed_param("definition_id", str)
+        def_ver = call.typed_param("definition_version", str)
+        def_digest = call.typed_param("definition_digest", str)
+        os_family = str(call.param("os_family", "linux"))
+        if self._os_customizer is not None:
+            pin = NodeDefinitionPin(id=def_id, version=def_ver, digest=def_digest)
+            try:
+                report = self._os_customizer.run_for_vm(
+                    pin=pin,
+                    tenant=call.context.tenant,
+                    reservation_id=call.reservation_id,
+                    node_id=call.target or workload.name,
+                    vm_name=workload.name,
+                    actor=call.context.actor,
+                )
+            except CyberRangeError as exc:
+                raise AdapterFailedError(
+                    str(exc),
+                    code=exc.code,
+                    details={"node": call.target or workload.name, "mode": mode},
+                ) from None
+            if report.status != "succeeded":
+                raise AdapterFailedError(
+                    report.error_message or "in-OS customization failed",
+                    code=report.error_code or "os_customization_failed",
+                    details={"execution_id": report.execution_id, "mode": mode},
+                )
+            summary = {
+                "execution_id": report.execution_id,
+                "mode": report.mode.value,
+                "os_family": report.os_family.value,
+                "status": report.status,
+                "steps_executed": len(report.steps),
+                "summary": report.summary,
+            }
+        else:
+            summary = {
+                "execution_id": f"sim_{call.key[:16]}",
+                "mode": mode,
+                "os_family": os_family,
+                "status": "succeeded",
+                "steps_executed": 1,
+                "summary": f"Simulated {mode} OS customization applied to {workload.name}.",
+            }
+        self.update(call, workload, attributes={"os_customization": summary})
+        call.outputs.update(summary)
 
     def do_compute_workload_snapshot(self, call: Call) -> None:
         workload = self._ready(call)
