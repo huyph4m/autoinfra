@@ -156,6 +156,57 @@ export interface InstanceStatusView {
   components?: ComponentStatusView[]
 }
 
+export interface InstanceCustomizationsResponse {
+  instance_id: string
+  reservation_id: string
+  count: number
+  items: Array<{
+    execution_id: string
+    reservation_id: string
+    instance_id: string | null
+    tenant: string
+    node_id: string
+    definition_id: string
+    definition_version: string
+    definition_digest: string
+    mode: string
+    os_family: string
+    transport: string
+    status: string
+    started_at: string
+    finished_at: string
+    duration_ms: number
+    interpreter: string | null
+    ai_provider: string | null
+    ai_model: string | null
+    plan_digest: string | null
+    steps: Array<{
+      step_id: string
+      title: string
+      phase: string
+      status: string
+      exit_code: number
+      stdout: string
+      stderr: string
+      verified: boolean
+      duration_ms: number
+      changes: string[]
+    }>
+    ai_turns: Array<{
+      iteration: number
+      phase: string
+      summary: string
+      planned_step_ids: string[]
+      applied_step_ids: string[]
+      verified_step_ids: string[]
+      status: string
+    }>
+    summary: string
+    error_code: string | null
+    error_message: string | null
+  }>
+}
+
 export interface InstanceEventView {
   seq: number
   at: string

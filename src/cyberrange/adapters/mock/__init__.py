@@ -54,12 +54,13 @@ def build_mock_adapters(
     audit: AuditSink,
     approve: Callable[[CapabilityManifest], CapabilityManifest] | None = None,
     receipts: Callable[[], ReceiptStore] | None = None,
+    os_customizer: object | None = None,
 ) -> MockSite:
     """All four mock adapters on one provider. ``approve`` turns each sealed manifest
     into an approved one (registration requires it); ``receipts`` makes each adapter's
     receipt store (default: in-memory)."""
 
-    def make[T: MockAdapter](cls: type[T], family: AdapterFamily) -> T:
+    def make[T: MockAdapter](cls: type[T], family: AdapterFamily, **extra: object) -> T:
         manifest = mock_manifest(family)
         if approve is not None:
             manifest = approve(manifest)
@@ -70,11 +71,12 @@ def build_mock_adapters(
             ids=ids,
             audit=audit,
             receipts=receipts() if receipts is not None else None,
+            **extra,
         )
 
     return MockSite(
         provider=provider,
-        compute=make(MockComputeAdapter, AdapterFamily.COMPUTE),
+        compute=make(MockComputeAdapter, AdapterFamily.COMPUTE, os_customizer=os_customizer),
         network=make(MockNetworkAdapter, AdapterFamily.NETWORK),
         physical=make(MockPhysicalLabAdapter, AdapterFamily.PHYSICAL_LAB),
         telemetry=make(MockTelemetryAdapter, AdapterFamily.TELEMETRY),

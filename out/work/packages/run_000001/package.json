@@ -1,0 +1,95 @@
+{
+  "manifest": {
+    "schema_version": 1,
+    "package_id": "pkg_000001",
+    "run_id": "run_000001",
+    "tenant": "tenant-a",
+    "correlation_id": "cor_000038",
+    "reservation_id": "res_000001",
+    "created_at": "2026-01-02T00:05:30Z",
+    "overall_validity": "valid",
+    "entries": [
+      {
+        "name": "dut_evidence.ips_alert.json",
+        "kind": "dut_evidence",
+        "content_hash": "sha256:04550ee2818d97cda7edbb5a135723c97700006a5ec48675dd1f5e32f6911deb",
+        "size_bytes": 40,
+        "restricted": false,
+        "source": "ips_alert"
+      },
+      {
+        "name": "ground_truth.req_baseline_http.json",
+        "kind": "ground_truth",
+        "content_hash": "sha256:d872d7b02188883bac5346b1f59ccdcbb091d8b1d172c3344412dddbdd2e462b",
+        "size_bytes": 1029,
+        "restricted": false,
+        "source": "trex"
+      },
+      {
+        "name": "health_check.json",
+        "kind": "other",
+        "content_hash": "sha256:67c2ae5c3877bdeae6a9ae5c9cad96d3a0be000d32c919a1811f32a89a147b00",
+        "size_bytes": 103,
+        "restricted": false,
+        "source": "run-controller"
+      },
+      {
+        "name": "lifecycle_audit.jsonl",
+        "kind": "lifecycle_audit",
+        "content_hash": "sha256:1fb35b4476de6c59fe4de746767372b3a0d10599b80e3dac4a2e45d7a0d4cb11",
+        "size_bytes": 9690,
+        "restricted": false,
+        "source": null
+      },
+      {
+        "name": "monitor_events.json",
+        "kind": "other",
+        "content_hash": "sha256:ce44a74957040c54af54240b632dadfafa631680733040f67b2f72576a22fa6f",
+        "size_bytes": 61,
+        "restricted": false,
+        "source": "run-controller"
+      },
+      {
+        "name": "qualification.json",
+        "kind": "other",
+        "content_hash": "sha256:9b6f190950e9c3384b9af120084e7d301dff045136c30f33b7f35cee1f0905c2",
+        "size_bytes": 999,
+        "restricted": false,
+        "source": null
+      },
+      {
+        "name": "run_manifest.json",
+        "kind": "run_manifest",
+        "content_hash": "sha256:d1928c5109eb98490b541957757b282636ef6688238378f5585e8f857c0b4fcf",
+        "size_bytes": 2844,
+        "restricted": false,
+        "source": null
+      },
+      {
+        "name": "scorecard.json",
+        "kind": "scorecard",
+        "content_hash": "sha256:13937d0e82722ab0d482659fac58c297e6587be14c0e796e625e4307409ecbfc",
+        "size_bytes": 7133,
+        "restricted": false,
+        "source": null
+      },
+      {
+        "name": "target_health.json",
+        "kind": "target_evidence",
+        "content_hash": "sha256:2fd82827e6ca615a955efbd06e3ff224534ab3be72712ec567cdb653fe48769b",
+        "size_bytes": 1933,
+        "restricted": false,
+        "source": "run-controller"
+      },
+      {
+        "name": "telemetry.flow.json",
+        "kind": "telemetry",
+        "content_hash": "sha256:8ef5063a3bc34a481b56f4e05afb20fe7f7279f41dcd3b25d65aa08fddaf3547",
+        "size_bytes": 94,
+        "restricted": false,
+        "source": "flow"
+      }
+    ]
+  },
+  "digest": "sha256:7577b26c96c8b98c7959ce1043a3d763c410ba5223f430f074c4b6fe15315ffc"
+}

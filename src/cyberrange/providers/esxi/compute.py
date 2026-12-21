@@ -51,11 +51,13 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
         iac: IacRealiser | None = None,
         network_policy: NetworkPolicy | None = None,
         holding_network: str | None = None,
+        os_customizer: Any | None = None,
         **base: Any,
     ) -> None:
         super().__init__(iac=iac, network_policy=network_policy, **base)
         self.templates = templates or TemplateMap(self.client)
         self._holding_network = holding_network
+        self._os_customizer = os_customizer
 
     # -- placement scaffolding ------------------------------------------------------
 
@@ -315,6 +317,62 @@ class EsxiComputeAdapter(EsxiAdapter, ComputeAdapter):
         if settings is not None:
             changes["settings"] = call.typed_param("settings", dict)
         self.update(call, vm, lambda: self.client.reconfigure_vm(vm.id, attributes=changes))
+
+    def do_compute_workload_customize_os(self, call: Call) -> None:
+        from cyberrange.domain import CyberRangeError, NodeDefinitionPin
+
+        vm = self._ready(call)
+        mode = call.typed_param("mode", str)
+        def_id = call.typed_param("definition_id", str)
+        def_ver = call.typed_param("definition_version", str)
+        def_digest = call.typed_param("definition_digest", str)
+        os_family = str(call.param("os_family", "linux"))
+        if self._os_customizer is not None:
+            pin = NodeDefinitionPin(id=def_id, version=def_ver, digest=def_digest)
+            try:
+                report = self._os_customizer.run_for_vm(
+                    pin=pin,
+                    tenant=call.context.tenant,
+                    reservation_id=call.reservation_id,
+                    node_id=call.target or vm.name,
+                    vm_name=vm.name,
+                    actor=call.context.actor,
+                )
+            except CyberRangeError as exc:
+                raise AdapterFailedError(
+                    str(exc),
+                    code=exc.code,
+                    details={"node": call.target or vm.name, "mode": mode},
+                ) from None
+            if report.status != "succeeded":
+                raise AdapterFailedError(
+                    report.error_message or "in-OS customization failed",
+                    code=report.error_code or "os_customization_failed",
+                    details={"execution_id": report.execution_id, "mode": mode},
+                )
+            summary = {
+                "execution_id": report.execution_id,
+                "mode": report.mode.value,
+                "os_family": report.os_family.value,
+                "status": report.status,
+                "steps_executed": len(report.steps),
+                "summary": report.summary,
+            }
+        else:
+            summary = {
+                "execution_id": f"esxi_sim_{call.key[:16]}",
+                "mode": mode,
+                "os_family": os_family,
+                "status": "succeeded",
+                "steps_executed": 1,
+                "summary": f"Simulated {mode} OS customization applied to {vm.name}.",
+            }
+        self.update(
+            call,
+            vm,
+            lambda: self.client.reconfigure_vm(vm.id, attributes={"os_customization": summary}),
+        )
+        call.outputs.update(summary)
 
     def do_compute_workload_snapshot(self, call: Call) -> None:
         vm = self._ready(call)

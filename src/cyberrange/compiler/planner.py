@@ -887,6 +887,33 @@ class _Builder:
                     summary=f"power on {node.id}",
                 )
             )
+            snapshot_dep = on_ref
+            resolved_def = self.definitions.get(node.id)
+            if resolved_def is not None and resolved_def.os_customization is not None:
+                cust = resolved_def.os_customization
+                cust_params: dict[str, Any] = {
+                    "mode": cust["mode"],
+                    "definition_id": resolved_def.pin.id,
+                    "definition_version": resolved_def.pin.version,
+                    "definition_digest": resolved_def.pin.digest,
+                    "os_family": cust.get("os_family", "linux"),
+                }
+                if cust.get("interpreter"):
+                    cust_params["interpreter"] = cust["interpreter"]
+                if cust.get("plan_digest"):
+                    cust_params["plan_digest"] = cust["plan_digest"]
+                snapshot_dep = self._add(
+                    _Raw(
+                        ref=f"customize:{node.id}",
+                        stage=PlanStage.BOOTSTRAP,
+                        family=AdapterFamily.COMPUTE,
+                        operation="compute.workload.customize_os",
+                        target=node.id,
+                        params=cust_params,
+                        depends=(on_ref,),
+                        summary=f"customize OS on {node.id} ({cust['mode']})",
+                    )
+                )
             self._add(
                 _Raw(
                     ref=f"snapshot:{node.id}",
@@ -895,7 +922,7 @@ class _Builder:
                     operation="compute.workload.snapshot",
                     target=node.id,
                     params={"snapshot": "ready"},
-                    depends=(on_ref,),
+                    depends=(snapshot_dep,),
                     summary=f"reset checkpoint for {node.id}",
                 )
             )

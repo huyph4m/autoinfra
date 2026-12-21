@@ -3,6 +3,7 @@ import type {
   AccessView,
   ExecutionListResponse,
   GrantView,
+  InstanceCustomizationsResponse,
   InstanceListQuery,
   InstanceListResponse,
   InstanceStatusView,
@@ -32,6 +33,10 @@ export function createInstancesApi(client: ApiClient = apiClient) {
 
     getStatus(instanceId: string): Promise<InstanceStatusView> {
       return client.get(`/instances/${encodeURIComponent(instanceId)}/status`)
+    },
+
+    getCustomizations(instanceId: string): Promise<InstanceCustomizationsResponse> {
+      return client.get(`/instances/${encodeURIComponent(instanceId)}/customizations`)
     },
 
     listExecutions(

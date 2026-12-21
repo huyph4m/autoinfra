@@ -103,6 +103,7 @@ _OPERATIONS = (*operations_for(AdapterFamily.COMPUTE, include_universal=True),)
 _SUPPORTED = (
     *_CREATE_OPS,
     "compute.workload.configure",
+    "compute.workload.customize_os",
     "compute.workload.power_on",
     "compute.workload.power_off",
     "compute.workload.delete",
@@ -236,6 +237,7 @@ class IacComputeAdapter(ComputeAdapter):
         inventory: Callable[[str | None], tuple[ProviderResource, ...]] | None = None,
         targets: TargetResolver | None = None,
         receipts: ReceiptStore | None = None,
+        os_customizer: Any | None = None,
     ) -> None:
         if infrastructure is None and inventory is None:
             raise CyberRangeError(
@@ -248,6 +250,7 @@ class IacComputeAdapter(ComputeAdapter):
         self.runner = runner
         self.bindings = bindings
         self.infrastructure = infrastructure
+        self._os_customizer = os_customizer
         self._inventory = inventory
         self._targets = targets
 
@@ -517,3 +520,57 @@ class IacComputeAdapter(ComputeAdapter):
         merged = {**machine.attributes, **changes}
         updated = self.infrastructure.update(machine.owner, machine.id, attributes=merged)
         call.record_affected(_ref(updated, call.reservation_id))
+
+    def do_compute_workload_customize_os(self, call: Call) -> None:
+        from cyberrange.domain import NodeDefinitionPin
+
+        machine = self._machine(call)
+        if machine is None or self.infrastructure is None or machine.owner is None:
+            raise AdapterRejectedError(
+                f"no workload named {call.target!r} in this reservation",
+                code=ErrorCode.RESOURCE_NOT_FOUND,
+            )
+        mode = call.typed_param("mode", str)
+        def_id = call.typed_param("definition_id", str)
+        def_ver = call.typed_param("definition_version", str)
+        def_digest = call.typed_param("definition_digest", str)
+        os_family = str(call.param("os_family", "linux"))
+        if self._os_customizer is not None:
+            pin = NodeDefinitionPin(id=def_id, version=def_ver, digest=def_digest)
+            try:
+                report = self._os_customizer.run_for_vm(
+                    pin=pin,
+                    tenant=call.context.tenant,
+                    reservation_id=call.reservation_id,
+                    node_id=call.target or machine.name,
+                    vm_name=machine.name,
+                    actor=call.context.actor,
+                )
+            except CyberRangeError as exc:
+                raise AdapterFailedError(str(exc), code=exc.code) from None
+            if report.status != "succeeded":
+                raise AdapterFailedError(
+                    report.error_message or "in-OS customization failed",
+                    code=report.error_code or "os_customization_failed",
+                )
+            summary = {
+                "execution_id": report.execution_id,
+                "mode": report.mode.value,
+                "os_family": report.os_family.value,
+                "status": report.status,
+                "steps_executed": len(report.steps),
+                "summary": report.summary,
+            }
+        else:
+            summary = {
+                "execution_id": f"iac_sim_{call.key[:16]}",
+                "mode": mode,
+                "os_family": os_family,
+                "status": "succeeded",
+                "steps_executed": 1,
+                "summary": f"Simulated {mode} OS customization applied to {machine.name}.",
+            }
+        merged = {**machine.attributes, "os_customization": summary}
+        updated = self.infrastructure.update(machine.owner, machine.id, attributes=merged)
+        call.record_affected(_ref(updated, call.reservation_id))
+        call.outputs.update(summary)

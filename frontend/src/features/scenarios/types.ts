@@ -270,3 +270,240 @@ export type TemplateListResponse = ListResponse<TemplateGalleryEntry>
 export type RevisionListResponse = ListResponse<RevisionView>
 export type ConnectionListResponse = ListResponse<ConnectionOption>
 export type RelatedInstanceListResponse = ListResponse<RelatedInstanceSummary>
+
+// ---------------------------------------------------------------------------
+// Custom Nodes & In-OS Customization (Option 1: Pre-Script, Option 2: AI Agent)
+// ---------------------------------------------------------------------------
+
+export type OsCustomizationMode = 'none' | 'pre_script' | 'ai_agent'
+export type GuestOsFamily = 'linux' | 'windows'
+export type ScriptInterpreter = 'bash' | 'sh' | 'powershell' | 'cloud_init'
+export type AiProviderMode = 'deterministic' | 'live_llm'
+export type AiCapability =
+  | 'packages'
+  | 'services'
+  | 'users'
+  | 'files'
+  | 'firewall'
+  | 'hardening'
+  | 'networking'
+  | 'observability'
+  | 'web_app'
+  | 'containers'
+
+export interface VerifyCheckSpec {
+  kind:
+    | 'service_active'
+    | 'port_listening'
+    | 'file_exists'
+    | 'package_installed'
+    | 'user_exists'
+    | 'command_exit_zero'
+  target: string
+  description?: string
+}
+
+export interface CustomizationFindingView {
+  code: string
+  severity: 'error' | 'warning' | 'info' | string
+  message: string
+  line: number | null
+}
+
+export interface ScriptValidationResultView {
+  ok: boolean
+  os_family: GuestOsFamily
+  interpreter: ScriptInterpreter
+  script_digest: string
+  line_count: number
+  byte_length: number
+  findings: CustomizationFindingView[]
+}
+
+export interface AiPlanStepView {
+  step_id: string
+  order: number
+  title: string
+  capability: AiCapability
+  rationale: string
+  target_os: GuestOsFamily
+  interpreter: ScriptInterpreter
+  action_script: string
+  verify_check: VerifyCheckSpec
+  risk_level: 'low' | 'medium' | 'high' | string
+}
+
+export interface AiCustomizationPlanView {
+  os_family: GuestOsFamily
+  provider_mode: AiProviderMode
+  model_used: string
+  instruction_digest: string
+  summary: string
+  allowed_capabilities: AiCapability[]
+  steps: AiPlanStepView[]
+  warnings: string[]
+  plan_digest: string
+}
+
+export interface OsCustomizationSummaryView {
+  mode: OsCustomizationMode
+  os_family: GuestOsFamily
+  interpreter: ScriptInterpreter | null
+  script_digest: string | null
+  line_count: number | null
+  verify_check_count: number
+  provider_mode: AiProviderMode | null
+  model_hint: string | null
+  allowed_capabilities: AiCapability[]
+  planned_step_count: number
+  plan_digest: string | null
+  instruction_preview: string | null
+}
+
+export interface PreScriptSpecView {
+  os_family: GuestOsFamily
+  interpreter: ScriptInterpreter
+  script: string
+  timeout_seconds: number
+  run_as: string | null
+  working_dir: string | null
+  env_refs: Record<string, string>
+  verify_checks: VerifyCheckSpec[]
+}
+
+export interface AiAgentSpecView {
+  os_family: GuestOsFamily
+  instruction: string
+  allowed_capabilities: AiCapability[]
+  max_iterations: number
+  timeout_seconds: number
+  provider_mode: AiProviderMode
+  model_hint: string
+  approved_plan: AiCustomizationPlanView | null
+}
+
+export interface OsCustomizationSpecView {
+  schema_version: number
+  mode: OsCustomizationMode
+  os_family: GuestOsFamily
+  pre_script: PreScriptSpecView | null
+  ai_agent: AiAgentSpecView | null
+}
+
+export interface CustomNodeEntryView {
+  id: string
+  definition_id: string
+  version: string
+  display_name: string
+  category: string
+  kind: string
+  description: string
+  status: 'draft' | 'in_review' | 'approved' | 'deprecated' | string
+  visibility: string
+  scope: 'platform' | 'tenant' | string
+  digest: string
+  package_digest: string
+  ports: Array<{ id: string; type: string; description?: string }>
+  default_resources: {
+    vcpu?: number
+    memory_mb?: number
+    storage_gb?: number
+  }
+  author: string
+  submitted_by: string | null
+  approved_by: string | null
+  created_at: string
+  updated_at: string
+  os_customization: OsCustomizationSummaryView
+}
+
+export interface CustomNodeDetailView extends CustomNodeEntryView {
+  os_customization_spec: OsCustomizationSpecView | null
+}
+
+export interface GuestStepExecutionView {
+  step_id: string
+  title: string
+  phase: string
+  status: 'succeeded' | 'failed' | 'skipped' | string
+  exit_code: number
+  stdout: string
+  stderr: string
+  verified: boolean
+  duration_ms: number
+  changes: string[]
+}
+
+export interface AiAgentTurnView {
+  iteration: number
+  phase: string
+  summary: string
+  planned_step_ids: string[]
+  applied_step_ids: string[]
+  verified_step_ids: string[]
+  status: string
+}
+
+export interface CustomizationExecutionReportView {
+  execution_id: string
+  reservation_id: string
+  instance_id: string | null
+  tenant: string
+  node_id: string
+  definition_id: string
+  definition_version: string
+  definition_digest: string
+  mode: OsCustomizationMode
+  os_family: GuestOsFamily
+  transport: string
+  status: 'succeeded' | 'failed' | string
+  started_at: string
+  finished_at: string
+  duration_ms: number
+  interpreter: ScriptInterpreter | null
+  ai_provider: AiProviderMode | null
+  ai_model: string | null
+  plan_digest: string | null
+  steps: GuestStepExecutionView[]
+  ai_turns: AiAgentTurnView[]
+  summary: string
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface CreateCustomNodePayload {
+  definition_id: string
+  version?: string
+  display_name: string
+  category: string
+  kind: string
+  description?: string
+  base_image: string
+  os_family: GuestOsFamily
+  vcpu: number
+  memory_mb: number
+  storage_gb: number
+  ports?: Array<{ id: string; type: string; description?: string }>
+  visibility?: 'private' | 'shared' | 'tenant'
+  customization_mode: OsCustomizationMode
+  pre_script?: {
+    interpreter: ScriptInterpreter
+    script: string
+    timeout_seconds?: number
+    run_as?: string | null
+    working_dir?: string | null
+    verify_checks?: VerifyCheckSpec[]
+  } | null
+  ai_agent?: {
+    instruction: string
+    allowed_capabilities: AiCapability[]
+    max_iterations?: number
+    timeout_seconds?: number
+    provider_mode?: AiProviderMode
+    model_hint?: string
+    approved_plan?: AiCustomizationPlanView | null
+  } | null
+  submit_for_review?: boolean
+}
+
+export type CustomNodeListResponse = ListResponse<CustomNodeEntryView>

@@ -26,6 +26,7 @@ import {
   type ExecutionView,
   type GrantView,
   INSTANCE_STREAM_EVENT_TYPES,
+  type InstanceCustomizationsResponse,
   type InstanceEventView,
   type InstanceStatusView,
   type InstanceView,
@@ -78,6 +79,7 @@ const statusView = ref<InstanceStatusView | null>(null)
 const executions = ref<ExecutionView[]>([])
 const accessDetails = ref<AccessView | null>(null)
 const accessDeniedMessage = ref<string | null>(null)
+const customizationReports = ref<InstanceCustomizationsResponse['items']>([])
 
 const loading = ref(true)
 const notFound = ref(false)
@@ -254,6 +256,15 @@ const callerActiveGrant = computed<GrantView | null>(() => {
   )
 })
 
+async function loadCustomizationsSilently(id: string) {
+  try {
+    const res = await instancesApi.getCustomizations(id)
+    customizationReports.value = res.items
+  } catch {
+    customizationReports.value = []
+  }
+}
+
 async function loadAccessSilently(id: string) {
   try {
     accessDetails.value = await instancesApi.getAccess(id)
@@ -284,7 +295,7 @@ async function refreshDynamicData() {
     if (!vpnTarget.value && freshInstance.nodes.length > 0) {
       vpnTarget.value = freshInstance.nodes[0]
     }
-    await loadAccessSilently(id)
+    await Promise.all([loadAccessSilently(id), loadCustomizationsSilently(id)])
     if (freshInstance.state === 'archived') {
       stream.stop()
     }
@@ -315,7 +326,7 @@ async function loadInitial() {
     ])
     statusView.value = freshStatus
     executions.value = freshExecs.items
-    await loadAccessSilently(id)
+    await Promise.all([loadAccessSilently(id), loadCustomizationsSilently(id)])
     if (!vpnTarget.value) {
       vpnTarget.value =
         accessDetails.value?.jump_hosts[0] ?? freshInstance.nodes[0] ?? ''
@@ -1521,6 +1532,11 @@ onBeforeUnmount(() => {
         :component="inspectedComponent"
         :timeline="statusView?.timeline ?? []"
         :access-details="accessDetails"
+        :customization-report="
+          inspectedComponent
+            ? customizationReports.find((r) => r.node_id === inspectedComponent?.id) ?? null
+            : null
+        "
         :can-redeploy="inspectedComponent ? canRedeployComponent(inspectedComponent) : false"
         :op-busy="opBusy"
         :available-component-ids="availableComponentIds"

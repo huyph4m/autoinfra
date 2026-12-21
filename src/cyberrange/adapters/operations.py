@@ -191,6 +191,15 @@ _COMPUTE = (
         optional=("cpu", "memory_mb", "disk_gb", "settings"),
     ),
     _op(
+        "compute.workload.customize_os",
+        _C,
+        P.CONFIGURE,
+        E.MUTATE,
+        "Run custom node in-OS customization (pre-script or AI agent) after VM creation.",
+        required=("mode", "definition_id", "definition_version", "definition_digest"),
+        optional=("os_family", "interpreter", "plan_digest"),
+    ),
+    _op(
         "compute.workload.snapshot",
         _C,
         P.CONFIGURE,

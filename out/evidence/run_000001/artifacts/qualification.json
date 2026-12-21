@@ -1,0 +1,46 @@
+{
+  "run_validity": "valid",
+  "phases": [
+    {
+      "phase": "health_check",
+      "validity": "valid",
+      "missing_sources": [],
+      "drift_exceeded_sources": [],
+      "unverified_sources": [],
+      "reasons": []
+    },
+    {
+      "phase": "baseline",
+      "validity": "valid",
+      "missing_sources": [],
+      "drift_exceeded_sources": [],
+      "unverified_sources": [],
+      "reasons": []
+    },
+    {
+      "phase": "stimulus",
+      "validity": "valid",
+      "missing_sources": [],
+      "drift_exceeded_sources": [],
+      "unverified_sources": [],
+      "reasons": []
+    },
+    {
+      "phase": "recovery",
+      "validity": "valid",
+      "missing_sources": [],
+      "drift_exceeded_sources": [],
+      "unverified_sources": [],
+      "reasons": []
+    },
+    {
+      "phase": "cooldown",
+      "validity": "valid",
+      "missing_sources": [],
+      "drift_exceeded_sources": [],
+      "unverified_sources": [],
+      "reasons": []
+    }
+  ],
+  "max_drift_seconds": 2.0
+}

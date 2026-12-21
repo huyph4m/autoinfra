@@ -1,0 +1,48 @@
+{
+  "tool": "trex",
+  "engine": "req_baseline_http",
+  "reservation_id": "res_000001",
+  "profile": "astf-http",
+  "profile_version": "1",
+  "mode": "astf",
+  "seed": 7,
+  "planned_seconds": 120,
+  "elapsed_seconds": 120,
+  "partial": false,
+  "stop_reason": "duration_budget_reached",
+  "counters": {
+    "bytes_sent": 3600000000,
+    "flows": 43,
+    "latency_avg_us": 76,
+    "latency_max_us": 151,
+    "latency_min_us": 61,
+    "loss_count": 806,
+    "loss_ppm": 336,
+    "packets_received": 2399194,
+    "packets_sent": 2400000,
+    "throughput_bps": 240000000,
+    "throughput_pps": 20000
+  },
+  "events": [
+    {
+      "phase": "stimulus",
+      "name": "astf-http@astf",
+      "status": "generated",
+      "technique_id": null,
+      "count": 2400000,
+      "detail": "",
+      "metrics": {
+        "rate_pps": 20000
+      }
+    }
+  ],
+  "attack_mapping": [],
+  "port_health": {
+    "port0": "up",
+    "port1": "up"
+  },
+  "cleanup_state": "not_required",
+  "telemetry_references": [
+    "flowlog:req_baseline_http"
+  ]
+}

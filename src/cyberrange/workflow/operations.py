@@ -522,7 +522,12 @@ class LifecycleOperations:
             or s in binds
             or s in mirrors
             or (
-                s.operation in {"compute.workload.power_on", "compute.workload.snapshot"}
+                s.operation
+                in {
+                    "compute.workload.power_on",
+                    "compute.workload.customize_os",
+                    "compute.workload.snapshot",
+                }
                 and s.target == node
             )
         ]

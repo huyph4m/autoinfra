@@ -57,6 +57,7 @@ def build_esxi_adapters(
     template_aliases: Mapping[str, str] | None = None,
     holding_network: str | None = None,
     suspend: bool = False,
+    os_customizer: object | None = None,
 ) -> EsxiSite:
     """The ESXi compute, network and telemetry adapters on one client. ``approve`` turns each
     sealed manifest into an approved one (registration requires it); ``receipts`` makes each
@@ -82,11 +83,12 @@ def build_esxi_adapters(
 
     compute = build(
         EsxiComputeAdapter,
-        esxi_compute_manifest(suspend=suspend),
+        esxi_compute_manifest(suspend=suspend, customize_os=os_customizer is not None),
         iac=iac,
         network_policy=network_policy,
         templates=TemplateMap(client, template_aliases),
         holding_network=holding_network,
+        os_customizer=os_customizer,
     )
     network = build(
         EsxiNetworkAdapter, esxi_network_manifest(), iac=iac, network_policy=network_policy
