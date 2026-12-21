@@ -163,6 +163,7 @@ from cyberrange.inventory import (
     SqliteInventoryStore,
     sample_inventory,
 )
+from cyberrange.ipam import InMemoryIpamStore, IpamService, IpamStore, SqliteIpamStore
 from cyberrange.knowledge import (
     FilesystemBlobStore,
     InMemoryKnowledgeStore,
@@ -326,6 +327,8 @@ class Services:
     """Read-only virtualization platform registry, setup operations and A4.4 queries (task T75)."""
     virtualization_collector: VirtualizationCollector
     """Periodic read-only virtualization snapshot collector (task T75)."""
+    ipam: IpamService
+    """Virtualization Core IPAM, network asset inventory, conflict detection, and user IP ranges."""
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
     def close(self) -> None:
@@ -844,6 +847,31 @@ def _build_services(
     )
     poc_guard = PocReservationGuard(charters=charters, store=poc_store)
 
+    ipam_store: IpamStore = (
+        track(SqliteIpamStore(root / "ipam.db")) if sqlite else InMemoryIpamStore()
+    )
+    ipam = IpamService(
+        store=ipam_store,
+        clock=clock,
+        ids=ids,
+        audit=audit,
+        allocations=allocations,
+    )
+    user_store_ref: list[Any] = []
+
+    def _user_aliases(user_ref: str) -> tuple[str, ...]:
+        if not user_store_ref:
+            return ()
+        u_store = user_store_ref[0]
+        found = None
+        try:
+            found = u_store.get_user(user_ref)
+        except NotFoundError:
+            found = u_store.find_by_login(user_ref)
+        if found is None:
+            return ()
+        return (found.id, found.login)
+
     compiler = TopologyCompiler(
         inventory=inventory,
         reservations=reservations,
@@ -854,6 +882,8 @@ def _build_services(
         audit=audit,
         route_matrices=CharterRouteMatrixSource(charters),
         definitions=definitions.lookup,
+        user_ip_ranges=ipam,
+        user_alias_resolver=_user_aliases,
     )
     # Every step and range transition is reported to the instance change stream (T53).
     workflow_store = ObservedWorkflowStore(
@@ -975,6 +1005,7 @@ def _build_services(
     jobs.recover_interrupted()
 
     user_store = track(SqliteUserStore(root / "users.db")) if sqlite else InMemoryUserStore()
+    user_store_ref.append(user_store)
     identity = IdentityService(
         users=user_store,
         sessions=track(SqliteSessionStore(root / "sessions.db"))
@@ -1165,6 +1196,14 @@ def _build_services(
         live_settings=live_settings,
     )
     connections.usage.register(virtualization.connection_usages)  # type: ignore[attr-defined]
+    ipam.attach_virtualization(virtualization)
+    virtualization.subscribe_polls(
+        lambda ev: (
+            ipam.scan_virtualization(actor="system.virtualization", platform_id=ev.platform.id)
+            if ev.succeeded
+            else None
+        )
+    )
     virtualization_collector = VirtualizationCollector(virtualization)
 
     dashboard_store: DashboardStore = (
@@ -1266,5 +1305,6 @@ def _build_services(
         platform_settings=platform_settings,
         virtualization=virtualization,
         virtualization_collector=virtualization_collector,
+        ipam=ipam,
         _closers=closers,
     )

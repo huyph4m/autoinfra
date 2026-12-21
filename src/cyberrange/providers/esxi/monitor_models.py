@@ -206,6 +206,21 @@ class VmToolsStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+class SwitchType(StrEnum):
+    """Virtual switch kind on ESXi / vCenter (Standard vSwitch or Distributed Switch)."""
+
+    STANDARD = "standard"
+    DISTRIBUTED = "distributed"
+
+
+class VlanMode(StrEnum):
+    """Port group VLAN tagging mode."""
+
+    NONE = "none"
+    ACCESS = "access"
+    TRUNK = "trunk"
+
+
 class AlarmSeverity(StrEnum):
     """Severity of a triggered vCenter alarm."""
 
@@ -290,6 +305,132 @@ class MonitorCluster(DomainModel):
         return _check_percent(value, "cluster_usage_percent")
 
 
+class MonitorHostVmkNic(DomainModel):
+    """One ESXi host VMkernel NIC (management, vMotion, storage, etc.)."""
+
+    device: str = Field(min_length=1, max_length=32)
+    mac_address: str = Field(default="", max_length=32)
+    ip_address: str | None = Field(default=None, max_length=64)
+    prefix_length: int | None = Field(default=None, ge=0, le=128)
+    portgroup: str | None = Field(default=None, max_length=MAX_ENTITY_NAME_LENGTH)
+    switch_name: str | None = Field(default=None, max_length=MAX_ENTITY_NAME_LENGTH)
+    vlan_id: int | None = Field(default=None, ge=0, le=4094)
+    services: tuple[str, ...] = ()
+
+    @field_validator("device", "mac_address")
+    @classmethod
+    def _safe_str(cls, value: str) -> str:
+        return _check_safe_text(value, "vmknic", 64)
+
+    @field_validator("ip_address", "portgroup", "switch_name")
+    @classmethod
+    def _safe_opt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _check_safe_text(value, "vmknic_field", MAX_ENTITY_NAME_LENGTH)
+
+    @field_validator("services")
+    @classmethod
+    def _sorted_services(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for svc in value:
+            _check_safe_text(svc, "vmknic_service", 64)
+        return tuple(sorted(set(value)))
+
+
+class MonitorVmNic(DomainModel):
+    """One virtual NIC attached to a monitored VM, with discovered IPs, MAC, and port group."""
+
+    label: str = Field(min_length=1, max_length=64)
+    mac_address: str = Field(default="", max_length=32)
+    ip_addresses: tuple[str, ...] = ()
+    portgroup: str | None = Field(default=None, max_length=MAX_ENTITY_NAME_LENGTH)
+    switch_name: str | None = Field(default=None, max_length=MAX_ENTITY_NAME_LENGTH)
+    vlan_id: int | None = Field(default=None, ge=0, le=4094)
+    connected: bool = True
+
+    @field_validator("label", "mac_address")
+    @classmethod
+    def _safe_str(cls, value: str) -> str:
+        return _check_safe_text(value, "vm_nic", 64)
+
+    @field_validator("portgroup", "switch_name")
+    @classmethod
+    def _safe_opt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _check_safe_text(value, "vm_nic_field", MAX_ENTITY_NAME_LENGTH)
+
+    @field_validator("ip_addresses")
+    @classmethod
+    def _sorted_ips(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for ip in value:
+            _check_safe_text(ip, "vm_ip", 64)
+        return tuple(sorted(set(value)))
+
+
+class MonitorSwitch(DomainModel):
+    """One virtual switch (Standard vSwitch or vSphere Distributed Switch / dSwitch)."""
+
+    name: str = Field(min_length=1, max_length=MAX_ENTITY_NAME_LENGTH)
+    datacenter: str = ""
+    switch_type: SwitchType = SwitchType.STANDARD
+    version: str = ""
+    mtu: NonNegativeInt = 1500
+    uplinks: tuple[str, ...] = ()
+    hosts: tuple[str, ...] = ()
+    portgroup_count: NonNegativeInt = 0
+    connected_vms: NonNegativeInt = 0
+    vlan_ranges: tuple[str, ...] = ()
+
+    @field_validator("name", "datacenter", "version")
+    @classmethod
+    def _safe_str(cls, value: str) -> str:
+        return _check_safe_text(value, "switch", MAX_ENTITY_NAME_LENGTH)
+
+    @field_validator("uplinks", "hosts", "vlan_ranges")
+    @classmethod
+    def _sorted_tuples(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for item in value:
+            _check_safe_text(item, "switch_item", MAX_ENTITY_NAME_LENGTH)
+        return tuple(sorted(set(value)))
+
+
+class MonitorPortGroup(DomainModel):
+    """One virtual port group (standard or distributed) with its VLAN and attached counts."""
+
+    name: str = Field(min_length=1, max_length=MAX_ENTITY_NAME_LENGTH)
+    datacenter: str = ""
+    switch_name: str = Field(min_length=1, max_length=MAX_ENTITY_NAME_LENGTH)
+    switch_type: SwitchType = SwitchType.STANDARD
+    vlan_id: int | None = Field(default=None, ge=0, le=4094)
+    vlan_range: str | None = Field(default=None, max_length=64)
+    vlan_mode: VlanMode = VlanMode.NONE
+    subnet_cidr: str | None = Field(default=None, max_length=64)
+    port_count: NonNegativeInt = 0
+    connected_vms: NonNegativeInt = 0
+    hosts: tuple[str, ...] = ()
+    reservation_id: ReservationId | None = None
+
+    @field_validator("name", "datacenter", "switch_name")
+    @classmethod
+    def _safe_str(cls, value: str) -> str:
+        return _check_safe_text(value, "portgroup", MAX_ENTITY_NAME_LENGTH)
+
+    @field_validator("vlan_range", "subnet_cidr")
+    @classmethod
+    def _safe_opt(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _check_safe_text(value, "portgroup_field", 64)
+
+    @field_validator("hosts")
+    @classmethod
+    def _sorted_hosts(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for item in value:
+            _check_safe_text(item, "portgroup_host", MAX_ENTITY_NAME_LENGTH)
+        return tuple(sorted(set(value)))
+
+
 class MonitorHost(DomainModel):
     """One ESXi host managed by vCenter (clustered or standalone)."""
 
@@ -313,6 +454,7 @@ class MonitorHost(DomainModel):
     uptime_seconds: NonNegativeInt | None = None
     running_vms: NonNegativeInt = 0
     total_vms: NonNegativeInt = 0
+    vmknics: tuple[MonitorHostVmkNic, ...] = ()
 
     @field_validator("name", "datacenter", "esxi_version", "cpu_model")
     @classmethod
@@ -392,6 +534,7 @@ class MonitorVm(DomainModel):
     guest_os_family: str | None = None
     tools_status: VmToolsStatus = VmToolsStatus.UNKNOWN
     reservation_id: ReservationId | None = None
+    nics: tuple[MonitorVmNic, ...] = ()
 
     @field_validator("moid", "name", "datacenter")
     @classmethod
@@ -469,6 +612,8 @@ class VSphereMonitorSnapshot(DomainModel):
     hosts: tuple[MonitorHost, ...] = ()
     datastores: tuple[MonitorDatastore, ...] = ()
     vms: tuple[MonitorVm, ...] = ()
+    switches: tuple[MonitorSwitch, ...] = ()
+    portgroups: tuple[MonitorPortGroup, ...] = ()
     alarms: tuple[MonitorAlarm, ...] = ()
     events: tuple[MonitorEvent, ...] = ()
 
@@ -486,6 +631,8 @@ class VSphereMonitorSnapshot(DomainModel):
         discovered_dcs.update(h.datacenter for h in self.hosts if h.datacenter)
         discovered_dcs.update(d.datacenter for d in self.datastores if d.datacenter)
         discovered_dcs.update(v.datacenter for v in self.vms if v.datacenter)
+        discovered_dcs.update(s.datacenter for s in self.switches if s.datacenter)
+        discovered_dcs.update(pg.datacenter for pg in self.portgroups if pg.datacenter)
 
         sorted_dcs = tuple(sorted(discovered_dcs))
         sorted_clusters = tuple(sorted(self.clusters, key=lambda c: (c.datacenter, c.name)))
@@ -495,6 +642,12 @@ class VSphereMonitorSnapshot(DomainModel):
         sorted_datastores = tuple(sorted(self.datastores, key=lambda d: (d.datacenter, d.name)))
         sorted_vms = tuple(
             sorted(self.vms, key=lambda v: (v.datacenter, v.folder_path, v.name, v.moid))
+        )
+        sorted_switches = tuple(
+            sorted(self.switches, key=lambda s: (s.datacenter, s.switch_type.value, s.name))
+        )
+        sorted_portgroups = tuple(
+            sorted(self.portgroups, key=lambda pg: (pg.datacenter, pg.switch_name, pg.name))
         )
         sorted_alarms = tuple(
             sorted(
@@ -527,6 +680,8 @@ class VSphereMonitorSnapshot(DomainModel):
         object.__setattr__(self, "hosts", sorted_hosts)
         object.__setattr__(self, "datastores", sorted_datastores)
         object.__setattr__(self, "vms", sorted_vms)
+        object.__setattr__(self, "switches", sorted_switches)
+        object.__setattr__(self, "portgroups", sorted_portgroups)
         object.__setattr__(self, "alarms", sorted_alarms)
         object.__setattr__(self, "events", sorted_events)
         return self

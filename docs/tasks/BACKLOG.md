@@ -1415,7 +1415,7 @@ The designer (T54) is shown to the owner as soon as it merges, before T61.
 | T55 | Knowledge center service | H-T32 | M4 | T47 T48 | TR-6 | merged |
 | T56 | VPN sessions and live WireGuard gateway adapter | H-T43, H-T08 adj. | M3 | T46 | TR-4 TR-11 | merged |
 | T57 | vCenter under IaC: operations adapter, network verification, provisioning path | H-T19–T22 adj. | M3 | T52 T53 | TR-1 | merged |
-| T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | pending |
+| T58 | Packaging, deployment and operations | H-T40 | M2 | T45 T49 | — | merged |
 | T59 | Dashboard read models and API | H-T33 | M4 | T40 T50 T53 T56 | TR-11 | merged |
 | T60 | Scenario and instance screens | H-T35 | M2 | T49 T53 | TR-3 TR-4 | merged |
 | T61 | Designer: launch from the canvas and executions | H-T41 | M2 | T53 T54 | TR-1 TR-2 TR-4 | merged |
@@ -2118,15 +2118,15 @@ Each row gives a proposed answer for the owner to confirm, and what the swarm do
 | T75 | Virtualization platforms: registry, setup API and collector | A4.3, A4.4 | M7 | T46 T50 T53 T71 T74 | TR-12 TR-14 | `worker_complex` | merged |
 | T76 | Virtualization monitoring: history, issues and detail API | A4.4 | M7 | T75 | TR-14 | `worker_complex` | merged |
 | T77 | Dashboard read models: virtualization capacity and provisioned VMs | A4.5 | M7 | T59 T75 | TR-14 | `worker_complex` | merged |
-| T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | in_progress |
-| T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | in_progress |
-| T80 | Operations Dashboard widgets | A4.5 | M7 | T64 T69 T77 | TR-14 | `worker_standard` | in_progress |
+| T78 | Add-a-virtualization-platform wizard and platform management screens | A4.3 | M7 | T73 T75 | TR-12 | `worker_standard` | merged |
+| T79 | Virtualization dashboard screen | A4.4 | M7 | T69 T76 | TR-14 | `worker_complex` | merged |
+| T80 | Operations Dashboard widgets | A4.5 | M7 | T64 T69 T77 | TR-14 | `worker_standard` | merged |
 | T81 | Knowledge asset kinds: service and API | A4.6 | M8 | T55 T68 | TR-15 | `worker_complex` | merged |
 | T82 | Office document uploads and the presentation kind | A4.6; D24 | M8 | T71 T81 | TR-15 | `worker_complex` | merged |
 | T83 | Knowledge Center UX refresh: library, entry workspace, scenario publishing | A4.7 | M8 | T62 T69 T81 | TR-16 | `worker_complex` | merged |
 | T84 | Blog and video-demo editors and readers | A4.7 | M8 | T83 | TR-15 TR-16 | `worker_standard` | merged |
 | T85 | Presentation uploader and viewer | A4.7 | M8 | T82 T83 | TR-15 TR-16 | `worker_standard` | merged |
-| T86 | Revision 3 acceptance: end-to-end, documentation, runbooks | A4 | M9 | T58 T66 T71 T73 T76 T78 T79 T80 T84 T85 | TR-12 to TR-16 | `worker_standard` | pending |
+| T86 | Revision 3 acceptance: end-to-end, documentation, runbooks | A4 | M9 | T58 T66 T71 T73 T76 T78 T79 T80 T84 T85 | TR-12 to TR-16 | `worker_standard` | merged |
 
 ## Wave plan
 

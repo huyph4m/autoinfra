@@ -100,3 +100,118 @@ def test_state_transitions_are_on_the_stream(stack: Stack) -> None:
     ]
     assert changes[-1][1] == "suspended"
     assert any(to == "active" for _, to in changes)
+
+
+def test_status_reports_ordered_stages_and_every_topology_component_while_provisioning(
+    stack: Stack,
+) -> None:
+    iid, (engine, workflow) = begin(stack)
+
+    first = stack.instances.status(TENANT, iid)
+    assert first.stages
+    # Canonical PlanStage order: segments before compute before bootstrap before readiness
+    stage_names = [st.stage for st in first.stages]
+    assert [st.order for st in first.stages] == list(range(1, len(stage_names) + 1))
+    assert stage_names.index("segments") < stage_names.index("compute")
+    assert stage_names.index("compute") < stage_names.index("bootstrap")
+    assert stage_names.index("bootstrap") < stage_names.index("readiness")
+    assert all(st.status == "pending" for st in first.stages)
+
+    # Every topology node AND non-node provisioning component (readiness, links) is tracked
+    comp_ids = {c.id for c in first.components}
+    expected_nodes = set(stack.instances.record(TENANT, iid).nodes)
+    assert expected_nodes <= comp_ids
+    assert any(c.kind == "readiness" for c in first.components)
+    # Every timeline step is mapped to a known component
+    assert all(line.component_id in comp_ids for line in first.timeline)
+    assert all(line.family is not None for line in first.timeline)
+
+    node_comps = [c for c in first.components if c.kind == "node"]
+    assert all(
+        c.node_type is not None and c.role is not None and c.plane is not None for c in node_comps
+    )
+    assert all(c.progress_percent == 0 for c in node_comps)
+
+    saw_partial_stage = False
+    while not workflow.status.terminal:
+        workflow = engine.tick(workflow.id)
+        snap = stack.instances.status(TENANT, iid)
+        stage_states = {st.status for st in snap.stages}
+        if "running" in stage_states or ("succeeded" in stage_states and "pending" in stage_states):
+            saw_partial_stage = True
+
+    assert saw_partial_stage
+
+    done = stack.instances.status(TENANT, iid)
+    assert all(st.status == "succeeded" and st.succeeded == st.steps for st in done.stages)
+    for comp in done.components:
+        assert comp.state.value == "succeeded"
+        assert comp.progress_percent == 100
+        assert comp.succeeded == comp.steps
+        assert comp.stages
+        assert all(st.status == "succeeded" for st in comp.stages)
+        assert comp.current_stage == comp.stages[-1].stage
+
+    # Stream step events carry stage (and target when present)
+    step_events = [
+        e for e in stack.instances.events(TENANT, iid, limit=1000) if e.kind.value == "step"
+    ]
+    assert step_events
+    assert all("stage" in e.data for e in step_events)
+    assert any("target" in e.data for e in step_events)
+
+
+def test_component_stage_failure_surfaces_error_code_and_operator_action(stack: Stack) -> None:
+    iid, (_, workflow) = begin(stack)
+    nodes = stack.instances.record(TENANT, iid).nodes
+    steps = stack.services.workflow_store.steps(workflow.id)
+    victim = next(s for s in steps if node_of(s.target, nodes) is not None)
+    victim_node = node_of(victim.target, nodes)
+    assert victim_node is not None
+
+    stack.services.workflow_store.update_step(
+        victim.evolve(
+            status=StepStatus.FAILED,
+            error_code="vm_clone_failed",
+            operator_action="Verify vCenter datastore free space",
+        )
+    )
+
+    snap = stack.instances.status(TENANT, iid)
+    comp = next(c for c in snap.components if c.id == victim_node)
+    assert comp.state.value == "failed"
+    assert comp.current_stage == victim.stage
+    assert comp.current_operation == victim.operation
+    assert comp.error_code == "vm_clone_failed"
+    assert comp.operator_action == "Verify vCenter datastore free space"
+
+    comp_stage = next(st for st in comp.stages if st.stage == victim.stage)
+    assert comp_stage.status == "failed"
+    assert comp_stage.error_code == "vm_clone_failed"
+
+    overall_stage = next(st for st in snap.stages if st.stage == victim.stage)
+    assert overall_stage.status == "failed"
+    assert overall_stage.error_code == "vm_clone_failed"
+
+    node_row = next(n for n in snap.nodes if n.node == victim_node)
+    assert node_row.current_stage == victim.stage
+    assert node_row.error_code == "vm_clone_failed"
+
+
+def test_teardown_stages_and_no_secret_leak_in_component_monitoring(stack: Stack) -> None:
+    iid = stack.launched()
+    stack.instances.teardown(TENANT, iid, actor=OWNER.id, reason="closeout")
+
+    snap = stack.instances.status(TENANT, iid)
+    assert snap.workflow is not None and snap.workflow.kind == "teardown"
+    assert snap.stages
+    stage_names = [st.stage for st in snap.stages]
+    assert "remove_workloads" in stage_names
+    assert "release_networks" in stage_names
+    assert stage_names.index("remove_workloads") < stage_names.index("release_networks")
+    assert all(st.status == "succeeded" for st in snap.stages)
+    assert snap.components
+    # Ensure no raw secret markers appear anywhere in projected monitoring records
+    rendered = repr(snap)
+    assert "BEGIN PRIVATE KEY" not in rendered
+    assert "BEGIN OPENSSH PRIVATE KEY" not in rendered

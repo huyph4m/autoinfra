@@ -63,6 +63,8 @@ DEFAULT_ENVIRON = {
     "CR_SECRET_BOOTSTRAP_PLATFORM_ADMIN_PASSWORD": ROOT_PASSWORD,
     "CR_SECRET_TENANTS_ACME_VC_PASSWORD": SECRET_MARKER,
     "CR_SECRET_TENANTS_ACME_VC_V2_PASSWORD": "TargetSecretMarker-V2-8852-NeverLeak!",
+    "CR_SECRET_VCENTER_LAB_MONITOR_USERNAME": "svc-monitor@vsphere.local",
+    "CR_SECRET_VCENTER_LAB_MONITOR_PASSWORD": SECRET_MARKER,
 }
 
 BIG_QUOTA = {
@@ -174,6 +176,7 @@ class TargetWorld:
         tenants: tuple[str, ...] = (TENANT,),
         platform_roles: tuple[str, ...] = (),
         bootstrap_roles: tuple[str, ...] = (),
+        assign_ip_range: bool = True,
     ) -> Person:
         body: dict[str, Any] = {
             "login": login,
@@ -207,6 +210,16 @@ class TargetWorld:
             )
             for role in bootstrap_roles:
                 self.rbac.bootstrap_assign(user=user_obj, role=role, tenant=primary_tenant)
+        if assign_ip_range:
+            for inv_site in self.services.inventory.sites:
+                for t_name in tenants:
+                    self.services.ipam.assign_user_ranges_from_site(
+                        actor=self.root.id,
+                        tenant=t_name,
+                        user=person.id,
+                        site=inv_site,
+                        tags=("e2e", f"login:{login}"),
+                    )
         return person
 
     def provider_owned(self) -> list[Any]:
@@ -331,6 +344,14 @@ def target_world(tmp_path: Path) -> Iterator[TargetWorld]:
             shared_before=shared_before,
         )
         world.root = world.sign_in(ROOT_LOGIN, ROOT_PASSWORD, tenant=TENANT)
+        for inv_site in services.inventory.sites:
+            services.ipam.assign_user_ranges_from_site(
+                actor="e2e-bootstrap",
+                tenant=TENANT,
+                user=world.root.id,
+                site=inv_site,
+                tags=("e2e",),
+            )
         try:
             yield world
         finally:

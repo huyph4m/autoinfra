@@ -47,6 +47,13 @@ def instance(sapp: SessionApp, alice: Person) -> dict[str, Any]:
     sid = made.json()["id"]
     assert sapp.post(f"/scenarios/{sid}/submit", alice, {}).status_code == 200
     assert sapp.post(f"/scenarios/{sid}/approve", alice, {}).status_code == 200
+    for inv_site in sapp.services.inventory.sites:
+        sapp.services.ipam.assign_user_ranges_from_site(
+            actor="test-bootstrap",
+            tenant=alice.tenant,
+            user=alice.id,
+            site=inv_site,
+        )
     launched = sapp.post("/instances", alice, {"scenario_id": sid, "window": window()})
     assert launched.status_code == 202, launched.text
     return launched.json()["instance"]

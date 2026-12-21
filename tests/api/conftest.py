@@ -145,6 +145,25 @@ def make_env(tmp_path: Any) -> Iterator[MakeEnv]:
         )
         client = TestClient(app, raise_server_exceptions=False)
         services: Services = app.state.services
+        if overrides.pop("seed_user_ip_ranges", True):
+            for inv_site in services.inventory.sites:
+                for who in (
+                    AUTHOR,
+                    TRAINER,
+                    OPERATOR,
+                    ADMIN,
+                    EVALUATOR,
+                    SEC_APPROVER,
+                    OTHER_ADMIN,
+                    OTHER_TRAINER,
+                ):
+                    services.ipam.assign_user_ranges_from_site(
+                        actor="test-bootstrap",
+                        tenant=who.tenant,
+                        user=who.id,
+                        site=inv_site,
+                        tags=("seeded",),
+                    )
         made.append((client, services))
         return Env(Api(client, services), services, clock)
 

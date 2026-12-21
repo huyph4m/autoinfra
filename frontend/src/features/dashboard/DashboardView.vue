@@ -14,6 +14,8 @@ import {
 import ActiveUsersDrawer from './components/ActiveUsersDrawer.vue'
 import CapacityQuotaPanel from './components/CapacityQuotaPanel.vue'
 import DashboardKpiGrid from './components/DashboardKpiGrid.vue'
+import ProvisionedVmsWidget from './components/ProvisionedVmsWidget.vue'
+import VirtualizationCapacityWidget from './components/VirtualizationCapacityWidget.vue'
 import VpnSessionsDrawer from './components/VpnSessionsDrawer.vue'
 import {
   formatCount,
@@ -54,6 +56,9 @@ const dash: DashboardState =
   })
 
 const summary = computed(() => dash.summary.value)
+const isPlatformAdminView = computed(
+  () => dash.showTenantFilter.value || Boolean(summary.value?.virtualization_capacity),
+)
 
 watch(
   () => route.query.tenant,
@@ -328,6 +333,20 @@ function focusOrphansSection() {
         :summary="summary"
         @open-vpn-drawer="dash.openDrawer('vpn')"
         @open-users-drawer="dash.openDrawer('users')"
+      />
+
+      <!-- Amendment A4.5 Widget 1: Virtualization capacity (platform administrators only) -->
+      <VirtualizationCapacityWidget
+        v-if="summary.virtualization_capacity"
+        :capacity="summary.virtualization_capacity"
+      />
+
+      <!-- Amendment A4.5 Widget 2: Provisioned VMs (hidden only when may_view === false) -->
+      <ProvisionedVmsWidget
+        v-if="summary.provisioned_vms && summary.provisioned_vms.may_view"
+        :vms="summary.provisioned_vms"
+        :is-platform-admin="isPlatformAdminView"
+        :selected-tenant="dash.selectedTenant.value"
       />
 
       <!-- Operational Attention Panels: Expiring within 24h & Failed Instances -->
@@ -1357,5 +1376,201 @@ function focusOrphansSection() {
 .cr-dash-root .cr-table-footer label,
 .cr-drawer .cr-table-footer label {
   color: var(--cr-ink-secondary);
+}
+
+/* Amendment A4.5 Virtualization Capacity & Provisioned VMs Widgets (T80) */
+.cr-dash-virt-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cr-dash-virt-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--cr-border);
+  background: var(--cr-surface-subtle);
+  color: var(--cr-ink);
+  font-size: 13px;
+}
+
+.cr-dash-virt-notice-warning {
+  background: var(--cr-warning-bg);
+  color: var(--cr-warning-ink);
+  border-color: var(--cr-warning-border);
+}
+
+.cr-dash-virt-notice-warning .cr-dash-item-link {
+  color: var(--cr-warning-ink);
+}
+
+.cr-dash-virt-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cr-dash-virt-platform-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cr-dash-virt-platform-card {
+  border: 1px solid var(--cr-border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--cr-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cr-dash-virt-platform-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cr-dash-virt-platform-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cr-dash-virt-platform-name {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--cr-ink);
+}
+
+.cr-dash-virt-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.cr-dash-virt-meter-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--cr-surface);
+  border: 1px solid var(--cr-border);
+  min-width: 0;
+}
+
+.cr-dash-virt-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+  font-size: 13px;
+  color: var(--cr-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cr-dash-virt-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cr-dash-virt-hosts-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cr-dash-virt-hosts-panel {
+  margin-top: 2px;
+}
+
+.cr-dash-prov-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cr-dash-vm-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cr-dash-vm-name {
+  font-weight: 650;
+  color: var(--cr-ink);
+}
+
+.cr-dash-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cr-dash-switch-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cr-ink-secondary);
+}
+
+.cr-dash-switch {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  padding: 2px;
+  cursor: pointer;
+  border-radius: 999px;
+}
+
+.cr-dash-switch-track {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--cr-neutral-bg);
+  border: 1.5px solid var(--cr-border-strong);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.cr-dash-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--cr-ink-secondary);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.cr-dash-switch.is-on .cr-dash-switch-track {
+  background: var(--cr-primary);
+  border-color: var(--cr-primary);
+}
+
+.cr-dash-switch.is-on .cr-dash-switch-thumb {
+  background: var(--cr-primary-ink);
+  transform: translateX(16px);
 }
 </style>

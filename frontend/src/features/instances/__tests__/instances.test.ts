@@ -8,7 +8,7 @@ import {
 } from '../../../shell'
 import { createInstancesApi } from '../api'
 import instancesFeature from '../register'
-import type { InstanceView } from '../types'
+import type { ComponentStatusView, InstanceStatusView, InstanceView, StepView } from '../types'
 import {
   assertSafeVpnConfig,
   canDownloadVpnConfig,
@@ -18,7 +18,13 @@ import {
   canPerformOrConditional,
   canRequestVpnGrant,
   computeExpiryCountdown,
+  computeOverallProgress,
+  filterComponents,
+  filterTimelineSteps,
+  formatComponentKindLabel,
   formatDurationSeconds,
+  formatStageLabel,
+  resolveDisplayedComponents,
   sanitizeCredentialRef,
 } from '../utils'
 
@@ -274,5 +280,248 @@ describe('T60 instances feature module, expiry countdowns, secret redaction, and
     const doneJob = await api.waitForJob('op_1', 5000, 5)
     expect(doneJob.status).toBe('succeeded')
     expect(jobReads).toBe(2)
+  })
+
+  it('computes stage progress, component filters, and timeline filters for topology monitoring', () => {
+    expect(formatStageLabel('access_and_tools')).toBe('Access & Tools')
+    expect(formatStageLabel('remove_workloads')).toBe('Remove Workloads')
+    expect(formatStageLabel('custom_stage')).toBe('Custom Stage')
+    expect(formatComponentKindLabel('node')).toBe('Topology Node')
+    expect(formatComponentKindLabel('link')).toBe('Network / Link')
+    expect(formatComponentKindLabel('readiness')).toBe('Readiness')
+
+    const components: ComponentStatusView[] = [
+      {
+        id: 'ws-1',
+        name: 'Workstation 1',
+        kind: 'node',
+        state: 'running',
+        node_type: 'vm',
+        role: 'target',
+        plane: 'lab_data',
+        image: 'ubuntu:22.04',
+        definition_id: null,
+        definition_version: null,
+        current_stage: 'bootstrap',
+        current_operation: 'compute.workload.power_on',
+        steps: 3,
+        succeeded: 2,
+        running: 1,
+        failed: 0,
+        pending: 0,
+        progress_percent: 67,
+        started_at: '2026-12-05T10:00:00Z',
+        updated_at: '2026-12-05T10:00:12Z',
+        duration_seconds: 12,
+        error_code: null,
+        operator_action: null,
+        stages: [
+          {
+            stage: 'compute',
+            order: 1,
+            status: 'succeeded',
+            steps: 2,
+            succeeded: 2,
+            running: 0,
+            failed: 0,
+            pending: 0,
+            started_at: null,
+            updated_at: null,
+            duration_seconds: 8,
+            error_code: null,
+          },
+          {
+            stage: 'bootstrap',
+            order: 2,
+            status: 'running',
+            steps: 1,
+            succeeded: 0,
+            running: 1,
+            failed: 0,
+            pending: 0,
+            started_at: null,
+            updated_at: null,
+            duration_seconds: null,
+            error_code: null,
+          },
+        ],
+        step_ids: ['s1', 's2', 's3'],
+        connected_to: ['lan-1'],
+      },
+      {
+        id: 'readiness:compute',
+        name: 'Readiness (compute)',
+        kind: 'readiness',
+        state: 'failed',
+        node_type: null,
+        role: null,
+        plane: null,
+        image: null,
+        definition_id: null,
+        definition_version: null,
+        current_stage: 'readiness',
+        current_operation: 'lifecycle.observe',
+        steps: 1,
+        succeeded: 0,
+        running: 0,
+        failed: 1,
+        pending: 0,
+        progress_percent: 0,
+        started_at: null,
+        updated_at: null,
+        duration_seconds: null,
+        error_code: 'probe_timeout',
+        operator_action: 'Check compute adapter reachability',
+        stages: [
+          {
+            stage: 'readiness',
+            order: 1,
+            status: 'failed',
+            steps: 1,
+            succeeded: 0,
+            running: 0,
+            failed: 1,
+            pending: 0,
+            started_at: null,
+            updated_at: null,
+            duration_seconds: null,
+            error_code: 'probe_timeout',
+          },
+        ],
+        step_ids: ['s4'],
+        connected_to: [],
+      },
+    ]
+
+    const timeline: StepView[] = [
+      {
+        step_id: 's1',
+        stage: 'compute',
+        operation: 'compute.vm.clone',
+        target: 'ws-1',
+        status: 'succeeded',
+        attempts: 1,
+        started_at: null,
+        updated_at: null,
+        error_code: null,
+        family: 'compute',
+        component_id: 'ws-1',
+        duration_seconds: 5,
+      },
+      {
+        step_id: 's3',
+        stage: 'bootstrap',
+        operation: 'compute.workload.power_on',
+        target: 'ws-1',
+        status: 'running',
+        attempts: 1,
+        started_at: null,
+        updated_at: null,
+        error_code: null,
+        family: 'compute',
+        component_id: 'ws-1',
+        duration_seconds: null,
+      },
+      {
+        step_id: 's4',
+        stage: 'readiness',
+        operation: 'lifecycle.observe',
+        target: null,
+        status: 'failed',
+        attempts: 2,
+        started_at: null,
+        updated_at: null,
+        error_code: 'probe_timeout',
+        family: 'compute',
+        component_id: 'readiness:compute',
+        duration_seconds: 2,
+      },
+    ]
+
+    const status: InstanceStatusView = {
+      instance_id: 'ins_001',
+      state: 'provisioning',
+      window_start: null,
+      window_end: null,
+      nodes: [{ node: 'ws-1', state: 'running', steps: 3, succeeded: 2, failed: 0 }],
+      timeline,
+      workflow: { id: 'wf_1', kind: 'provision', status: 'running' },
+      operation_in_progress: null,
+      stages: [
+        {
+          stage: 'compute',
+          order: 1,
+          status: 'succeeded',
+          steps: 2,
+          succeeded: 2,
+          running: 0,
+          failed: 0,
+          pending: 0,
+          started_at: null,
+          updated_at: null,
+          duration_seconds: 8,
+          error_code: null,
+        },
+        {
+          stage: 'bootstrap',
+          order: 2,
+          status: 'running',
+          steps: 1,
+          succeeded: 0,
+          running: 1,
+          failed: 0,
+          pending: 0,
+          started_at: null,
+          updated_at: null,
+          duration_seconds: null,
+          error_code: null,
+        },
+        {
+          stage: 'readiness',
+          order: 3,
+          status: 'failed',
+          steps: 1,
+          succeeded: 0,
+          running: 0,
+          failed: 1,
+          pending: 0,
+          started_at: null,
+          updated_at: null,
+          duration_seconds: null,
+          error_code: 'probe_timeout',
+        },
+      ],
+      components,
+    }
+
+    const overall = computeOverallProgress(status)
+    expect(overall).toEqual({
+      total: 4,
+      succeeded: 2,
+      running: 1,
+      failed: 1,
+      pending: 0,
+      percent: 50,
+    })
+
+    expect(resolveDisplayedComponents(status, sampleInstance())).toHaveLength(2)
+    expect(filterComponents(components, 'node').map((c) => c.id)).toEqual(['ws-1'])
+    expect(filterComponents(components, 'network_platform').map((c) => c.id)).toEqual([
+      'readiness:compute',
+    ])
+    expect(filterComponents(components, 'failed').map((c) => c.id)).toEqual(['readiness:compute'])
+    expect(filterComponents(components, 'running').map((c) => c.id)).toEqual(['ws-1'])
+    expect(filterComponents(components, 'all', 'bootstrap').map((c) => c.id)).toEqual(['ws-1'])
+
+    expect(filterTimelineSteps(timeline, { componentId: 'ws-1' }).map((s) => s.step_id)).toEqual([
+      's1',
+      's3',
+    ])
+    expect(filterTimelineSteps(timeline, { stage: 'readiness' }).map((s) => s.step_id)).toEqual([
+      's4',
+    ])
+    expect(filterTimelineSteps(timeline, { status: 'failed' }).map((s) => s.step_id)).toEqual([
+      's4',
+    ])
   })
 })

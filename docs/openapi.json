@@ -1255,6 +1255,49 @@
         "title": "AuditRecordView",
         "type": "object"
       },
+      "AutoAssignUserRangeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "site": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tenant": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tenant",
+            "type": "string"
+          },
+          "user": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "tenant"
+        ],
+        "title": "AutoAssignUserRangeBody",
+        "type": "object"
+      },
       "BakeOffCandidateIn": {
         "additionalProperties": false,
         "properties": {
@@ -1914,6 +1957,56 @@
         "title": "BypassTestIn",
         "type": "object"
       },
+      "CalculatorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "cidr": {
+            "maxLength": 64,
+            "minLength": 3,
+            "title": "Cidr",
+            "type": "string"
+          },
+          "split_prefix": {
+            "anyOf": [
+              {
+                "maximum": 128.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Split Prefix"
+          }
+        },
+        "required": [
+          "cidr"
+        ],
+        "title": "CalculatorBody",
+        "type": "object"
+      },
+      "CalculatorResultView": {
+        "additionalProperties": false,
+        "properties": {
+          "calculation": {
+            "$ref": "#/components/schemas/SubnetCalculationView"
+          },
+          "planned_blocks": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedSplitBlockView"
+            },
+            "title": "Planned Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "calculation",
+          "planned_blocks"
+        ],
+        "title": "CalculatorResultView",
+        "type": "object"
+      },
       "CapacityQuotaSummaryView": {
         "additionalProperties": false,
         "properties": {
@@ -2292,6 +2385,350 @@
         ],
         "title": "ClusterView",
         "type": "object"
+      },
+      "ComponentStatusView": {
+        "additionalProperties": false,
+        "properties": {
+          "connected_to": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connected To",
+            "type": "array"
+          },
+          "current_operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Operation"
+          },
+          "current_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Stage"
+          },
+          "definition_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Id"
+          },
+          "definition_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Version"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "kind": {
+            "description": "node, link, access, telemetry, readiness or platform.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "node_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Type"
+          },
+          "operator_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Action"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "plane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plane"
+          },
+          "progress_percent": {
+            "title": "Progress Percent",
+            "type": "integer"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageProgressView"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "description": "pending, running, succeeded or failed.",
+            "title": "State",
+            "type": "string"
+          },
+          "step_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Step Ids",
+            "type": "array"
+          },
+          "steps": {
+            "title": "Steps",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "state",
+          "steps",
+          "succeeded",
+          "running",
+          "failed",
+          "pending",
+          "progress_percent"
+        ],
+        "title": "ComponentStatusView",
+        "type": "object"
+      },
+      "ConflictClaimantView": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "asset_kind": {
+            "title": "Asset Kind",
+            "type": "string"
+          },
+          "asset_name": {
+            "title": "Asset Name",
+            "type": "string"
+          },
+          "assigned_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned User"
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mac Address"
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "portgroup_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portgroup Name"
+          },
+          "reservation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reservation Id"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          }
+        },
+        "required": [
+          "asset_kind",
+          "asset_id",
+          "asset_name",
+          "mac_address",
+          "platform_id",
+          "portgroup_name",
+          "vlan_id",
+          "reservation_id",
+          "assigned_user"
+        ],
+        "title": "ConflictClaimantView",
+        "type": "object"
+      },
+      "ConflictResolutionAction": {
+        "description": "Operator resolution action for an open conflict.",
+        "enum": [
+          "keep_primary",
+          "release_stale",
+          "acknowledge",
+          "ignore"
+        ],
+        "title": "ConflictResolutionAction",
+        "type": "string"
+      },
+      "ConflictStatus": {
+        "description": "Resolution state of an IPAM conflict.",
+        "enum": [
+          "open",
+          "resolved",
+          "ignored"
+        ],
+        "title": "ConflictStatus",
+        "type": "string"
       },
       "ConnectionList": {
         "additionalProperties": false,
@@ -3002,6 +3439,181 @@
           }
         },
         "title": "CreateScenarioRequest",
+        "type": "object"
+      },
+      "CreateSubnetBody": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned_user": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned User"
+          },
+          "cidr": {
+            "maxLength": 64,
+            "minLength": 3,
+            "title": "Cidr",
+            "type": "string"
+          },
+          "critical_threshold_percent": {
+            "default": 95,
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "Critical Threshold Percent",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Description",
+            "type": "string"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "is_supernet": {
+            "default": false,
+            "title": "Is Supernet",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "plane": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Plane"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "portgroup_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portgroup Name"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "maximum": 4094.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          },
+          "warn_threshold_percent": {
+            "default": 80,
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Warn Threshold Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "cidr"
+        ],
+        "title": "CreateSubnetBody",
         "type": "object"
       },
       "DashboardHostCapacityView": {
@@ -6395,6 +7007,841 @@
         "title": "InvitedView",
         "type": "object"
       },
+      "IpAddressStatus": {
+        "description": "Lifecycle status of a tracked IP address (SolarWinds IPAM model).",
+        "enum": [
+          "used",
+          "available",
+          "reserved",
+          "transient",
+          "conflict"
+        ],
+        "title": "IpAddressStatus",
+        "type": "string"
+      },
+      "IpamAddressListView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IpamAddressView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "IpamAddressListView",
+        "type": "object"
+      },
+      "IpamAddressView": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "asset_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Kind"
+          },
+          "asset_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Name"
+          },
+          "assigned_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned User"
+          },
+          "component_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component Id"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Id"
+          },
+          "ip": {
+            "title": "Ip",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "mac_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mac Address"
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "portgroup_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portgroup Name"
+          },
+          "reservation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reservation Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subnet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subnet Id"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          }
+        },
+        "required": [
+          "id",
+          "ip",
+          "subnet_id",
+          "tenant",
+          "status",
+          "mac_address",
+          "hostname",
+          "asset_kind",
+          "asset_id",
+          "asset_name",
+          "platform_id",
+          "switch_name",
+          "portgroup_name",
+          "vlan_id",
+          "reservation_id",
+          "instance_id",
+          "component_id",
+          "assigned_user",
+          "tags",
+          "description",
+          "first_seen_at",
+          "last_seen_at",
+          "updated_at"
+        ],
+        "title": "IpamAddressView",
+        "type": "object"
+      },
+      "IpamConflictListView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IpamConflictView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "IpamConflictListView",
+        "type": "object"
+      },
+      "IpamConflictView": {
+        "additionalProperties": false,
+        "properties": {
+          "claimants": {
+            "items": {
+              "$ref": "#/components/schemas/ConflictClaimantView"
+            },
+            "title": "Claimants",
+            "type": "array"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "detected_at": {
+            "format": "date-time",
+            "title": "Detected At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ip": {
+            "title": "Ip",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "resolution_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Action"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subnet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subnet Id"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          }
+        },
+        "required": [
+          "id",
+          "ip",
+          "subnet_id",
+          "platform_id",
+          "tenant",
+          "kind",
+          "severity",
+          "status",
+          "claimants",
+          "detail",
+          "resolution_action",
+          "resolution_note",
+          "resolved_by",
+          "resolved_at",
+          "detected_at"
+        ],
+        "title": "IpamConflictView",
+        "type": "object"
+      },
+      "IpamScanRunView": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "conflicts_detected": {
+            "title": "Conflicts Detected",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ips_reserved": {
+            "title": "Ips Reserved",
+            "type": "integer"
+          },
+          "ips_scanned": {
+            "title": "Ips Scanned",
+            "type": "integer"
+          },
+          "ips_transient": {
+            "title": "Ips Transient",
+            "type": "integer"
+          },
+          "ips_used": {
+            "title": "Ips Used",
+            "type": "integer"
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "platforms_scanned": {
+            "title": "Platforms Scanned",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "subnets_discovered": {
+            "title": "Subnets Discovered",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "platform_id",
+          "actor",
+          "started_at",
+          "completed_at",
+          "platforms_scanned",
+          "subnets_discovered",
+          "ips_scanned",
+          "ips_used",
+          "ips_reserved",
+          "ips_transient",
+          "conflicts_detected"
+        ],
+        "title": "IpamScanRunView",
+        "type": "object"
+      },
+      "IpamSubnetListView": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IpamSubnetView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "IpamSubnetListView",
+        "type": "object"
+      },
+      "IpamSubnetView": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned User"
+          },
+          "auto_discovered": {
+            "title": "Auto Discovered",
+            "type": "boolean"
+          },
+          "child_count": {
+            "title": "Child Count",
+            "type": "integer"
+          },
+          "cidr": {
+            "title": "Cidr",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "critical_threshold_percent": {
+            "title": "Critical Threshold Percent",
+            "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_supernet": {
+            "title": "Is Supernet",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "plane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plane"
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "portgroup_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portgroup Name"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "utilization": {
+            "$ref": "#/components/schemas/SubnetUtilizationView"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          },
+          "warn_threshold_percent": {
+            "title": "Warn Threshold Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cidr",
+          "tenant",
+          "parent_id",
+          "is_supernet",
+          "site",
+          "platform_id",
+          "plane",
+          "vlan_id",
+          "switch_name",
+          "portgroup_name",
+          "gateway",
+          "assigned_user",
+          "tags",
+          "description",
+          "auto_discovered",
+          "warn_threshold_percent",
+          "critical_threshold_percent",
+          "created_at",
+          "updated_at",
+          "created_by",
+          "utilization",
+          "child_count"
+        ],
+        "title": "IpamSubnetView",
+        "type": "object"
+      },
+      "IpamSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "conflict_ips": {
+            "title": "Conflict Ips",
+            "type": "integer"
+          },
+          "dswitches": {
+            "title": "Dswitches",
+            "type": "integer"
+          },
+          "last_scan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IpamScanRunView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_conflicts": {
+            "title": "Open Conflicts",
+            "type": "integer"
+          },
+          "portgroups": {
+            "title": "Portgroups",
+            "type": "integer"
+          },
+          "reserved_ips": {
+            "title": "Reserved Ips",
+            "type": "integer"
+          },
+          "supernet_count": {
+            "title": "Supernet Count",
+            "type": "integer"
+          },
+          "switches": {
+            "title": "Switches",
+            "type": "integer"
+          },
+          "top_utilized": {
+            "items": {
+              "$ref": "#/components/schemas/IpamSubnetView"
+            },
+            "title": "Top Utilized",
+            "type": "array"
+          },
+          "total_subnets": {
+            "title": "Total Subnets",
+            "type": "integer"
+          },
+          "tracked_ips": {
+            "title": "Tracked Ips",
+            "type": "integer"
+          },
+          "transient_ips": {
+            "title": "Transient Ips",
+            "type": "integer"
+          },
+          "used_ips": {
+            "title": "Used Ips",
+            "type": "integer"
+          },
+          "user_range_count": {
+            "title": "User Range Count",
+            "type": "integer"
+          },
+          "vlans": {
+            "title": "Vlans",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_subnets",
+          "supernet_count",
+          "user_range_count",
+          "tracked_ips",
+          "used_ips",
+          "reserved_ips",
+          "transient_ips",
+          "conflict_ips",
+          "open_conflicts",
+          "switches",
+          "dswitches",
+          "portgroups",
+          "vlans",
+          "last_scan",
+          "top_utilized"
+        ],
+        "title": "IpamSummaryView",
+        "type": "object"
+      },
       "IssueCode": {
         "description": "Stable machine-readable codes for the 10 read-only issue rules of amendment A4.4.",
         "enum": [
@@ -7237,6 +8684,39 @@
       "NodeStatusView": {
         "additionalProperties": false,
         "properties": {
+          "current_operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Operation"
+          },
+          "current_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Stage"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
           "failed": {
             "title": "Failed",
             "type": "integer"
@@ -7244,6 +8724,39 @@
           "node": {
             "title": "Node",
             "type": "string"
+          },
+          "node_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Type"
+          },
+          "plane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plane"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
           },
           "state": {
             "description": "pending, running, succeeded or failed.",
@@ -7661,6 +9174,61 @@
           "adapters"
         ],
         "title": "PlanSummary",
+        "type": "object"
+      },
+      "Plane": {
+        "description": "Architecture planes / security zones (plan §3, §11 isolation).",
+        "enum": [
+          "management",
+          "control",
+          "lab_data",
+          "access",
+          "evidence",
+          "external_poc"
+        ],
+        "title": "Plane",
+        "type": "string"
+      },
+      "PlannedSplitBlockView": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cidr": {
+            "title": "Cidr",
+            "type": "string"
+          },
+          "first_usable": {
+            "title": "First Usable",
+            "type": "string"
+          },
+          "last_usable": {
+            "title": "Last Usable",
+            "type": "string"
+          },
+          "overlapping_subnet_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overlapping Subnet Ids",
+            "type": "array"
+          },
+          "usable_hosts": {
+            "title": "Usable Hosts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cidr",
+          "usable_hosts",
+          "first_usable",
+          "last_usable",
+          "overlapping_subnet_ids",
+          "available"
+        ],
+        "title": "PlannedSplitBlockView",
         "type": "object"
       },
       "PlatformAssetSummaryView": {
@@ -10390,6 +11958,25 @@
         "title": "ResolutionView",
         "type": "object"
       },
+      "ResolveConflictBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ConflictResolutionAction"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ResolveConflictBody",
+        "type": "object"
+      },
       "ResolveRequest": {
         "additionalProperties": false,
         "properties": {
@@ -11394,6 +12981,25 @@
           "layout"
         ],
         "title": "SaveLayoutRequest",
+        "type": "object"
+      },
+      "ScanBody": {
+        "additionalProperties": false,
+        "properties": {
+          "platform_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          }
+        },
+        "title": "ScanBody",
         "type": "object"
       },
       "ScenarioList": {
@@ -12985,6 +14591,138 @@
         "title": "SiteCapacityView",
         "type": "object"
       },
+      "SplitSubnetBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name_prefix": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Prefix"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Tags",
+            "type": "array"
+          },
+          "target_prefix": {
+            "maximum": 128.0,
+            "minimum": 1.0,
+            "title": "Target Prefix",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target_prefix"
+        ],
+        "title": "SplitSubnetBody",
+        "type": "object"
+      },
+      "StageProgressView": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "order": {
+            "title": "Order",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "description": "pending, running, succeeded or failed.",
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "title": "Steps",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "stage",
+          "order",
+          "status",
+          "steps",
+          "succeeded",
+          "running",
+          "failed",
+          "pending"
+        ],
+        "title": "StageProgressView",
+        "type": "object"
+      },
       "StatusRequest": {
         "additionalProperties": false,
         "properties": {
@@ -13007,6 +14745,13 @@
       "StatusView": {
         "additionalProperties": false,
         "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentStatusView"
+            },
+            "title": "Components",
+            "type": "array"
+          },
           "instance_id": {
             "title": "Instance Id",
             "type": "string"
@@ -13028,6 +14773,13 @@
               }
             ],
             "title": "Operation In Progress"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageProgressView"
+            },
+            "title": "Stages",
+            "type": "array"
           },
           "state": {
             "title": "State",
@@ -13095,6 +14847,28 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "component_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component Id"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
           "error_code": {
             "anyOf": [
               {
@@ -13106,9 +14880,31 @@
             ],
             "title": "Error Code"
           },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
           "operation": {
             "title": "Operation",
             "type": "string"
+          },
+          "operator_action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Action"
           },
           "stage": {
             "title": "Stage",
@@ -13170,6 +14966,124 @@
           "error_code"
         ],
         "title": "StepView",
+        "type": "object"
+      },
+      "SubnetCalculationView": {
+        "additionalProperties": false,
+        "properties": {
+          "broadcast_address": {
+            "title": "Broadcast Address",
+            "type": "string"
+          },
+          "cidr": {
+            "title": "Cidr",
+            "type": "string"
+          },
+          "first_usable": {
+            "title": "First Usable",
+            "type": "string"
+          },
+          "hostmask": {
+            "title": "Hostmask",
+            "type": "string"
+          },
+          "is_private": {
+            "title": "Is Private",
+            "type": "boolean"
+          },
+          "last_usable": {
+            "title": "Last Usable",
+            "type": "string"
+          },
+          "netmask": {
+            "title": "Netmask",
+            "type": "string"
+          },
+          "network_address": {
+            "title": "Network Address",
+            "type": "string"
+          },
+          "prefix_length": {
+            "title": "Prefix Length",
+            "type": "integer"
+          },
+          "total_addresses": {
+            "title": "Total Addresses",
+            "type": "integer"
+          },
+          "usable_hosts": {
+            "title": "Usable Hosts",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cidr",
+          "version",
+          "network_address",
+          "broadcast_address",
+          "netmask",
+          "hostmask",
+          "prefix_length",
+          "total_addresses",
+          "usable_hosts",
+          "first_usable",
+          "last_usable",
+          "is_private"
+        ],
+        "title": "SubnetCalculationView",
+        "type": "object"
+      },
+      "SubnetUtilizationView": {
+        "additionalProperties": false,
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "integer"
+          },
+          "conflict": {
+            "title": "Conflict",
+            "type": "integer"
+          },
+          "reserved": {
+            "title": "Reserved",
+            "type": "integer"
+          },
+          "threshold_status": {
+            "title": "Threshold Status",
+            "type": "string"
+          },
+          "transient": {
+            "title": "Transient",
+            "type": "integer"
+          },
+          "usable_total": {
+            "title": "Usable Total",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          },
+          "utilization_percent": {
+            "title": "Utilization Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "usable_total",
+          "used",
+          "reserved",
+          "transient",
+          "conflict",
+          "available",
+          "utilization_percent",
+          "threshold_status"
+        ],
+        "title": "SubnetUtilizationView",
         "type": "object"
       },
       "TeardownBody": {
@@ -13763,6 +15677,74 @@
         "title": "TransferRequest",
         "type": "object"
       },
+      "UpdateAddressBody": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned_user": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned User"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IpAddressStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "title": "UpdateAddressBody",
+        "type": "object"
+      },
       "UpdateConnectionRequest": {
         "additionalProperties": false,
         "properties": {
@@ -14132,6 +16114,186 @@
           "value"
         ],
         "title": "UpdateSettingRequest",
+        "type": "object"
+      },
+      "UpdateSubnetBody": {
+        "additionalProperties": false,
+        "properties": {
+          "assigned_user": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned User"
+          },
+          "critical_threshold_percent": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 2.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critical Threshold Percent"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "plane": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Plane"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "platform_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Id"
+          },
+          "portgroup_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portgroup Name"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "switch_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switch Name"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "maximum": 4094.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          },
+          "warn_threshold_percent": {
+            "anyOf": [
+              {
+                "maximum": 99.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warn Threshold Percent"
+          }
+        },
+        "title": "UpdateSubnetBody",
         "type": "object"
       },
       "UpdateUserRequest": {
@@ -15450,6 +17612,277 @@
         "title": "VideoView",
         "type": "object"
       },
+      "VirtualNetworksView": {
+        "additionalProperties": false,
+        "properties": {
+          "distributed_switch_count": {
+            "title": "Distributed Switch Count",
+            "type": "integer"
+          },
+          "portgroup_count": {
+            "title": "Portgroup Count",
+            "type": "integer"
+          },
+          "portgroups": {
+            "items": {
+              "$ref": "#/components/schemas/VirtualPortGroupView"
+            },
+            "title": "Portgroups",
+            "type": "array"
+          },
+          "standard_switch_count": {
+            "title": "Standard Switch Count",
+            "type": "integer"
+          },
+          "switches": {
+            "items": {
+              "$ref": "#/components/schemas/VirtualSwitchView"
+            },
+            "title": "Switches",
+            "type": "array"
+          },
+          "vlan_count": {
+            "title": "Vlan Count",
+            "type": "integer"
+          },
+          "vlans": {
+            "items": {
+              "$ref": "#/components/schemas/VlanSummaryView"
+            },
+            "title": "Vlans",
+            "type": "array"
+          }
+        },
+        "required": [
+          "standard_switch_count",
+          "distributed_switch_count",
+          "portgroup_count",
+          "vlan_count",
+          "switches",
+          "portgroups",
+          "vlans"
+        ],
+        "title": "VirtualNetworksView",
+        "type": "object"
+      },
+      "VirtualPortGroupView": {
+        "additionalProperties": false,
+        "properties": {
+          "connected_vms": {
+            "title": "Connected Vms",
+            "type": "integer"
+          },
+          "datacenter": {
+            "title": "Datacenter",
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "port_count": {
+            "title": "Port Count",
+            "type": "integer"
+          },
+          "reservation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reservation Id"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "subnet_cidr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subnet Cidr"
+          },
+          "subnet_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subnet Id"
+          },
+          "switch_name": {
+            "title": "Switch Name",
+            "type": "string"
+          },
+          "switch_type": {
+            "title": "Switch Type",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "vlan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Id"
+          },
+          "vlan_mode": {
+            "title": "Vlan Mode",
+            "type": "string"
+          },
+          "vlan_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vlan Range"
+          }
+        },
+        "required": [
+          "platform_id",
+          "platform_name",
+          "simulated",
+          "datacenter",
+          "name",
+          "switch_name",
+          "switch_type",
+          "vlan_id",
+          "vlan_range",
+          "vlan_mode",
+          "subnet_cidr",
+          "subnet_id",
+          "port_count",
+          "connected_vms",
+          "hosts",
+          "reservation_id",
+          "tags"
+        ],
+        "title": "VirtualPortGroupView",
+        "type": "object"
+      },
+      "VirtualSwitchView": {
+        "additionalProperties": false,
+        "properties": {
+          "connected_vms": {
+            "title": "Connected Vms",
+            "type": "integer"
+          },
+          "datacenter": {
+            "title": "Datacenter",
+            "type": "string"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "mtu": {
+            "title": "Mtu",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform_id": {
+            "title": "Platform Id",
+            "type": "string"
+          },
+          "platform_name": {
+            "title": "Platform Name",
+            "type": "string"
+          },
+          "portgroup_count": {
+            "title": "Portgroup Count",
+            "type": "integer"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "switch_type": {
+            "title": "Switch Type",
+            "type": "string"
+          },
+          "uplinks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uplinks",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "vlan_ranges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Vlan Ranges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "platform_id",
+          "platform_name",
+          "simulated",
+          "datacenter",
+          "name",
+          "switch_type",
+          "version",
+          "mtu",
+          "uplinks",
+          "hosts",
+          "portgroup_count",
+          "connected_vms",
+          "vlan_ranges"
+        ],
+        "title": "VirtualSwitchView",
+        "type": "object"
+      },
       "VirtualizationAlarmView": {
         "additionalProperties": false,
         "properties": {
@@ -15913,6 +18346,70 @@
         ],
         "title": "Visibility",
         "type": "string"
+      },
+      "VlanSummaryView": {
+        "additionalProperties": false,
+        "properties": {
+          "connected_vms": {
+            "title": "Connected Vms",
+            "type": "integer"
+          },
+          "platform_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Platform Ids",
+            "type": "array"
+          },
+          "portgroups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Portgroups",
+            "type": "array"
+          },
+          "subnets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Subnets",
+            "type": "array"
+          },
+          "switches": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Switches",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "tracked_ips": {
+            "title": "Tracked Ips",
+            "type": "integer"
+          },
+          "vlan_id": {
+            "title": "Vlan Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vlan_id",
+          "platform_ids",
+          "switches",
+          "portgroups",
+          "subnets",
+          "connected_vms",
+          "tracked_ips",
+          "tags"
+        ],
+        "title": "VlanSummaryView",
+        "type": "object"
       },
       "VmList": {
         "additionalProperties": false,
@@ -43810,6 +46307,1718 @@
         ]
       }
     },
+    "/api/v1/virtualization/ipam/addresses": {
+      "get": {
+        "description": "IP Address Tracker & Find IP Address search across virtual assets and reservations.",
+        "operationId": "list_ipam_addresses_api_v1_virtualization_ipam_addresses_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subnet_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subnet Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/IpAddressStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vlan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 4094,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vlan Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "assigned_user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assigned User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reservation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reservation Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamAddressListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "List Ipam Addresses",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/addresses/{address_id}": {
+      "patch": {
+        "description": "Tag, reserve, or annotate a tracked IP address.",
+        "operationId": "update_ipam_address_api_v1_virtualization_ipam_addresses__address_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address_id",
+            "required": true,
+            "schema": {
+              "title": "Address Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAddressBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamAddressView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Update Ipam Address",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/calculator": {
+      "post": {
+        "description": "IP Subnetting & Planning calculator with live overlap checking.",
+        "operationId": "ipam_calculator_api_v1_virtualization_ipam_calculator_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculatorBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculatorResultView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Ipam Calculator",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/conflicts": {
+      "get": {
+        "description": "List detected IP and subnet conflicts.",
+        "operationId": "list_ipam_conflicts_api_v1_virtualization_ipam_conflicts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ConflictStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamConflictListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "List Ipam Conflicts",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/conflicts/{conflict_id}/resolve": {
+      "post": {
+        "description": "Resolve or ignore an IPAM conflict with an audited resolution note.",
+        "operationId": "resolve_ipam_conflict_api_v1_virtualization_ipam_conflicts__conflict_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conflict_id",
+            "required": true,
+            "schema": {
+              "title": "Conflict Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveConflictBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamConflictView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Resolve Ipam Conflict",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/scan": {
+      "post": {
+        "description": "Trigger a read-only IPAM discovery & conflict scan across monitored platforms.",
+        "operationId": "scan_ipam_api_v1_virtualization_ipam_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ScanBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamScanRunView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Scan Ipam",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/subnets": {
+      "get": {
+        "description": "List IPAM supernets, subnets, and user-assigned tagged IP ranges with live utilization.",
+        "operationId": "list_ipam_subnets_api_v1_virtualization_ipam_subnets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plane",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Plane"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plane"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vlan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 4094,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vlan Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "assigned_user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assigned User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_ranges_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "User Ranges Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSubnetListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "List Ipam Subnets",
+        "tags": [
+          "virtualization"
+        ]
+      },
+      "post": {
+        "description": "Create a managed subnet, supernet, or user-assigned tagged IP range.",
+        "operationId": "create_ipam_subnet_api_v1_virtualization_ipam_subnets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSubnetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSubnetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Create Ipam Subnet",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/subnets/{subnet_id}": {
+      "delete": {
+        "description": "Delete an unused IPAM subnet or user IP range (refused if live allocations overlap).",
+        "operationId": "delete_ipam_subnet_api_v1_virtualization_ipam_subnets__subnet_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subnet_id",
+            "required": true,
+            "schema": {
+              "title": "Subnet Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Delete Ipam Subnet",
+        "tags": [
+          "virtualization"
+        ]
+      },
+      "patch": {
+        "description": "Update tags, assigned user, VLAN/portgroup binding, or thresholds on a subnet.",
+        "operationId": "update_ipam_subnet_api_v1_virtualization_ipam_subnets__subnet_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subnet_id",
+            "required": true,
+            "schema": {
+              "title": "Subnet Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSubnetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSubnetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Update Ipam Subnet",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/subnets/{subnet_id}/split": {
+      "post": {
+        "description": "Split a subnet/supernet into child blocks of ``target_prefix``.",
+        "operationId": "split_ipam_subnet_api_v1_virtualization_ipam_subnets__subnet_id__split_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subnet_id",
+            "required": true,
+            "schema": {
+              "title": "Subnet Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSubnetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSubnetListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Split Ipam Subnet",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/summary": {
+      "get": {
+        "description": "SolarWinds-style IPAM overview KPIs, conflict count, and top utilized subnets.",
+        "operationId": "ipam_summary_api_v1_virtualization_ipam_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSummaryView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Ipam Summary",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/user-ranges": {
+      "get": {
+        "description": "List tagged per-user IP ranges used during topology provisioning.",
+        "operationId": "list_user_ip_ranges_api_v1_virtualization_ipam_user_ranges_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tenant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tenant"
+            }
+          },
+          {
+            "in": "query",
+            "name": "site",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plane",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Plane"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Plane"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSubnetListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "List User Ip Ranges",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/ipam/user-ranges/auto-assign": {
+      "post": {
+        "description": "Auto-carve non-overlapping tagged IP ranges for a user from an inventory site's pools.",
+        "operationId": "auto_assign_user_ranges_api_v1_virtualization_ipam_user_ranges_auto_assign_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoAssignUserRangeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpamSubnetListView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "Auto Assign User Ranges",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
     "/api/v1/virtualization/issues": {
       "get": {
         "operationId": "get_virtualization_issues_api_v1_virtualization_issues_get",
@@ -44004,6 +48213,157 @@
           }
         },
         "summary": "Read-only rule-based potential issues with live Settings thresholds (T76 c3)",
+        "tags": [
+          "virtualization"
+        ]
+      }
+    },
+    "/api/v1/virtualization/networks": {
+      "get": {
+        "description": "List monitored vSwitches, Distributed Switches (dSwitches), Port Groups, and VLANs.",
+        "operationId": "list_virtual_networks_api_v1_virtualization_networks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "platform_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "switch_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Switch Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vlan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 4094,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vlan Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualNetworksView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The policy engine denied the action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found (or another tenant's resource)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflicts with the resource state."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request body is over the size limit."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request or document."
+          }
+        },
+        "summary": "List Virtual Networks",
         "tags": [
           "virtualization"
         ]

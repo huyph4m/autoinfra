@@ -12,22 +12,39 @@ import {
 } from '../../../shell'
 import DashboardView from '../DashboardView.vue'
 import ActiveUsersDrawer from '../components/ActiveUsersDrawer.vue'
+import ProvisionedVmsWidget from '../components/ProvisionedVmsWidget.vue'
+import VirtualizationCapacityWidget from '../components/VirtualizationCapacityWidget.vue'
 import VpnSessionsDrawer from '../components/VpnSessionsDrawer.vue'
 import {
   buildTenantQuotaGauges,
+  buildVirtualizationPlatformHref,
+  buildVirtualizationViewAllHref,
   formatCompactCount,
   formatCount,
+  formatCpuMhz,
+  formatDurationSeconds,
   formatMemoryMb,
+  formatPercentValue,
+  formatPlatformKind,
+  formatStorageBytes,
   formatStorageGb,
   formatUtcTimestamp,
   formatWindowSeconds,
+  sortAndFilterProvisionedVms,
 } from '../formatters'
 import dashboardFeature from '../register'
 import {
   createDashboardEventSourceFactory,
   parseSseChunkBuffer,
 } from '../sseClient'
-import type { DashboardEventView, DashboardSummaryView } from '../types'
+import {
+  DASHBOARD_STREAM_EVENT_TYPES,
+  type DashboardEventView,
+  type DashboardProvisionedVmView,
+  type DashboardSummaryView,
+  type ProvisionedVmsSummaryView,
+  type VirtualizationCapacitySummaryView,
+} from '../types'
 import { useDashboardState } from '../useDashboardState'
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -771,5 +788,495 @@ describe('T64 UI rendering: links, drawers, restricted audit, empty state, and 1
     expect(html).toContain('Showing 1–10 of 100')
 
     dash.stop()
+  })
+})
+
+function makeVirtCapacityFixture(
+  overrides: Partial<VirtualizationCapacitySummaryView> = {},
+): VirtualizationCapacitySummaryView {
+  return {
+    status: 'ok',
+    monitoring_enabled: true,
+    has_platforms: true,
+    has_data: true,
+    platforms: [
+      {
+        platform_id: 'vpl_east_01',
+        name: 'lab-east vCenter',
+        kind: 'vcenter',
+        simulated: true,
+        enabled: true,
+        status: 'ok',
+        has_data: true,
+        linked_site: 'east',
+        last_poll_at: '2026-12-05T11:59:00Z',
+        last_good_poll_at: '2026-12-05T11:59:00Z',
+        last_error_code: null,
+        hosts_connected: 2,
+        hosts_total: 3,
+        physical_cores: 96,
+        vms_running: 4,
+        vms_total: 5,
+        cpu_used_mhz: 78_336,
+        cpu_capacity_mhz: 230_400,
+        cpu_usage_percent: 34.0,
+        memory_used_mb: 348_651,
+        memory_capacity_mb: 786_432,
+        memory_usage_percent: 44.3,
+        storage_used_bytes: 10 * 1024 ** 4,
+        storage_capacity_bytes: 28 * 1024 ** 4,
+        storage_free_bytes: 18 * 1024 ** 4,
+        storage_used_percent: 35.7,
+        reserved_vcpu: 12,
+        reserved_cpu_mhz: 28_800,
+        reserved_memory_mb: 24_576,
+        reserved_storage_gb: 160,
+        reserved_storage_bytes: 160 * 1024 ** 3,
+        hosts: [
+          {
+            name: 'esx-01.lab.internal',
+            cluster: 'range-cluster-a',
+            state: 'connected',
+            connection_state: 'connected',
+            power_state: 'powered_on',
+            maintenance_mode: false,
+            physical_cores: 32,
+            cpu_usage_percent: 42.0,
+            memory_usage_percent: 58.0,
+            memory_total_mb: 262_144,
+            memory_used_mb: 152_043,
+            running_vms: 2,
+            total_vms: 2,
+            uptime_seconds: 5_270_400,
+          },
+          {
+            name: 'esx-03.lab.internal',
+            cluster: 'mgmt-cluster-b',
+            state: 'maintenance',
+            connection_state: 'connected',
+            power_state: 'powered_on',
+            maintenance_mode: true,
+            physical_cores: 32,
+            cpu_usage_percent: 0.0,
+            memory_usage_percent: 3.0,
+            memory_total_mb: 262_144,
+            memory_used_mb: 7_864,
+            running_vms: 0,
+            total_vms: 0,
+            uptime_seconds: 1_728_000,
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function makeProvisionedVmsFixture(
+  overrides: Partial<ProvisionedVmsSummaryView> = {},
+): ProvisionedVmsSummaryView {
+  return {
+    may_view: true,
+    status: 'ok',
+    monitoring_enabled: true,
+    has_platforms: true,
+    has_data: true,
+    running: 2,
+    powered_off: 1,
+    suspended: 0,
+    total: 3,
+    counts_by_power_state: { powered_on: 2, powered_off: 1, suspended: 0 },
+    running_vcpu: 12,
+    running_memory_mb: 24_576,
+    running_storage_used_bytes: 60 * 1024 ** 3,
+    running_storage_provisioned_bytes: 140 * 1024 ** 3,
+    items: [
+      {
+        moid: 'vm-acme-short',
+        name: 'acme-waf-01',
+        power_state: 'powered_on',
+        instance_id: 'ins_acme_01',
+        instance_title: 'ACME Active Lab 01',
+        tenant: 'acme',
+        platform_id: 'vpl_east_01',
+        platform_name: 'lab-east vCenter',
+        platform_kind: 'vcenter',
+        simulated: true,
+        folder_path: '/dc-east/vm/cyber-range/res_acme_01',
+        vcpu: 4,
+        memory_mb: 8_192,
+        storage_used_bytes: 15 * 1024 ** 3,
+        storage_provisioned_bytes: 40 * 1024 ** 3,
+        running_seconds: 3_600,
+        powered_on_since: '2026-12-05T11:00:00Z',
+      },
+      {
+        moid: 'vm-globex-long',
+        name: 'globex-db-01',
+        power_state: 'powered_on',
+        instance_id: 'ins_globex_01',
+        instance_title: 'Globex Detection Lab',
+        tenant: 'globex',
+        platform_id: 'vpl_east_01',
+        platform_name: 'lab-east vCenter',
+        platform_kind: 'vcenter',
+        simulated: true,
+        folder_path: '/dc-east/vm/cyber-range/res_globex_01',
+        vcpu: 8,
+        memory_mb: 16_384,
+        storage_used_bytes: 45 * 1024 ** 3,
+        storage_provisioned_bytes: 100 * 1024 ** 3,
+        running_seconds: 7_200,
+        powered_on_since: '2026-12-05T10:00:00Z',
+      },
+      {
+        moid: 'vm-acme-off',
+        name: 'acme-standby-02',
+        power_state: 'powered_off',
+        instance_id: 'ins_acme_01',
+        instance_title: 'ACME Active Lab 01',
+        tenant: 'acme',
+        platform_id: 'vpl_east_01',
+        platform_name: 'lab-east vCenter',
+        platform_kind: 'vcenter',
+        simulated: true,
+        folder_path: '/dc-east/vm/cyber-range/res_acme_01',
+        vcpu: 2,
+        memory_mb: 4_096,
+        storage_used_bytes: 5 * 1024 ** 3,
+        storage_provisioned_bytes: 20 * 1024 ** 3,
+        running_seconds: null,
+        powered_on_since: null,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe('T80 Operations Dashboard virtualization widgets (Criteria 1–6)', () => {
+  it('formats virtualization units, builds filtered /virtualization links, and sorts running VMs by running_seconds desc (Criteria 2 & 3)', () => {
+    expect(DASHBOARD_STREAM_EVENT_TYPES).toContain('virtualization')
+    expect(formatStorageBytes(null)).toBe('—')
+    expect(formatStorageBytes(0)).toBe('0 B')
+    expect(formatStorageBytes(15 * 1024 ** 3)).toBe('15 GB')
+    expect(formatStorageBytes(10 * 1024 ** 4)).toBe('10 TB')
+    expect(formatCpuMhz(78_336)).toBe('78.3 GHz')
+    expect(formatCpuMhz(500)).toBe('500 MHz')
+    expect(formatPercentValue(42.0)).toBe('42%')
+    expect(formatPercentValue(44.34)).toBe('44.3%')
+    expect(formatDurationSeconds(null)).toBe('—')
+    expect(formatDurationSeconds(0)).toBe('0s')
+    expect(formatDurationSeconds(2700)).toBe('45m')
+    expect(formatDurationSeconds(5400)).toBe('1h 30m')
+    expect(formatDurationSeconds(5_270_400)).toBe('61d')
+    expect(formatPlatformKind('vcenter')).toBe('vCenter')
+    expect(formatPlatformKind('simulated')).toBe('Simulated')
+
+    expect(buildVirtualizationPlatformHref('vpl_east_01')).toBe(
+      '/virtualization?platform=vpl_east_01',
+    )
+    expect(buildVirtualizationViewAllHref({ includeInactive: false })).toBe('/virtualization')
+    expect(buildVirtualizationViewAllHref({ includeInactive: true })).toBe(
+      '/virtualization?include_inactive=true',
+    )
+    expect(
+      buildVirtualizationViewAllHref({ tenantFilter: 'globex', includeInactive: false }),
+    ).toBe('/virtualization?tenant=globex')
+    expect(
+      buildVirtualizationViewAllHref({ tenantFilter: 'globex', includeInactive: true }),
+    ).toBe('/virtualization?tenant=globex&include_inactive=true')
+
+    const items: DashboardProvisionedVmView[] = makeProvisionedVmsFixture().items
+    const runningOnly = sortAndFilterProvisionedVms(items, false)
+    expect(runningOnly.map((v) => v.name)).toEqual(['globex-db-01', 'acme-waf-01'])
+
+    const withInactive = sortAndFilterProvisionedVms(items, true)
+    expect(withInactive.map((v) => v.name)).toEqual([
+      'globex-db-01',
+      'acme-waf-01',
+      'acme-standby-02',
+    ])
+  })
+
+  it('renders platform-admin capacity meters + reservation markers and tenant-scoped Provisioned VMs rules (Criteria 1, 2, 3, 5)', async () => {
+    const adminSummary = makeSummaryFixture({
+      scope: { mode: 'platform', tenant: null, available_tenants: ['acme', 'globex'] },
+      virtualization_capacity: makeVirtCapacityFixture(),
+      provisioned_vms: makeProvisionedVmsFixture(),
+    })
+
+    const client = createApiClient({
+      fetchImpl: async () => jsonResponse(200, adminSummary),
+    })
+    const auth = createAuthStore(client)
+    const dash = useDashboardState({
+      client,
+      auth,
+      fetchInstancePreviews: false,
+      createEventSource: () => ({
+        readyState: 1,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        close: () => {},
+      }),
+    })
+    await new Promise((r) => setTimeout(r, 15))
+
+    const adminHtml = await renderWithRouter(DashboardView, { stateOverride: dash })
+    // Widget 1: capacity meters, reservation markers, platform link, Simulated badge, Hosts toggle
+    expect(adminHtml).toContain('data-testid="virt-capacity-widget"')
+    expect(adminHtml).toContain('href="/virtualization"')
+    expect(adminHtml).toContain('href="/virtualization?platform=vpl_east_01"')
+    expect(adminHtml).toContain('lab-east vCenter')
+    expect(adminHtml).toContain('vCenter')
+    expect(adminHtml).toContain('Simulated')
+    expect(adminHtml).toContain('78336 MHz of 230400 MHz')
+    expect(adminHtml).toContain('Reserved 28800 MHz')
+    expect(adminHtml).toContain('348651 MB of 786432 MB')
+    expect(adminHtml).toContain('Reserved 24576 MB')
+    expect(adminHtml).toContain('data-testid="meter-marker"')
+    expect(adminHtml).toContain('Hosts (2)')
+
+    // Widget 2: running totals, switch OFF by default (powered_off excluded), sorted by running time desc, Tenant column visible for admin
+    expect(adminHtml).toContain('data-testid="provisioned-vms-widget"')
+    expect(adminHtml).toContain('2 running')
+    expect(adminHtml).toContain('12 vCPU')
+    expect(adminHtml).toContain('24 GB RAM')
+    expect(adminHtml).toContain('60 GB / 140 GB storage')
+    expect(adminHtml).toContain('data-testid="prov-vms-col-tenant"')
+    expect(adminHtml).toContain('href="/instances/ins_globex_01"')
+    expect(adminHtml).toContain('href="/instances/ins_acme_01"')
+    expect(adminHtml).toContain('/dc-east/vm/cyber-range/res_globex_01')
+    expect(adminHtml).not.toContain('acme-standby-02')
+    expect(adminHtml.indexOf('globex-db-01')).toBeLessThan(adminHtml.indexOf('acme-waf-01'))
+    dash.stop()
+
+    // Non-admin tenant user: NO capacity widget, NO Tenant column in Provisioned VMs widget
+    const tenantSummary = makeSummaryFixture({
+      scope: { mode: 'tenant', tenant: 'acme', available_tenants: ['acme'] },
+      virtualization_capacity: null,
+      provisioned_vms: makeProvisionedVmsFixture({
+        running: 1,
+        total: 2,
+        running_vcpu: 4,
+        running_memory_mb: 8_192,
+        items: makeProvisionedVmsFixture().items.filter((v) => v.tenant === 'acme'),
+      }),
+    })
+    const tenantClient = createApiClient({
+      fetchImpl: async () => jsonResponse(200, tenantSummary),
+    })
+    const tenantDash = useDashboardState({
+      client: tenantClient,
+      auth: createAuthStore(tenantClient),
+      fetchInstancePreviews: false,
+      createEventSource: () => ({
+        readyState: 1,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        close: () => {},
+      }),
+    })
+    await new Promise((r) => setTimeout(r, 15))
+    const tenantHtml = await renderWithRouter(DashboardView, { stateOverride: tenantDash })
+    expect(tenantHtml).not.toContain('data-testid="virt-capacity-widget"')
+    expect(tenantHtml).toContain('data-testid="provisioned-vms-widget"')
+    expect(tenantHtml).not.toContain('data-testid="prov-vms-col-tenant"')
+    expect(tenantHtml).toContain('acme-waf-01')
+    expect(tenantHtml).not.toContain('globex-db-01')
+    tenantDash.stop()
+
+    // Viewer without virtualization.view (`may_view: false`): neither widget rendered
+    const noPermHtml = await renderWithRouter(ProvisionedVmsWidget, {
+      vms: makeProvisionedVmsFixture({ may_view: false, items: [] }),
+      isPlatformAdmin: false,
+    })
+    expect(noPermHtml).not.toContain('data-testid="provisioned-vms-widget"')
+  })
+
+  it('refreshes virtualization figures live on SSE `event: virtualization` without reload (Criterion 4)', async () => {
+    let polledVms = 1
+    let seq = 20
+    type MockStream = EventSourceLike & {
+      emitNamed: (eventType: string, id: string, payload: DashboardEventView) => void
+    }
+    let activeStream: MockStream | null = null
+
+    const client = createApiClient({
+      fetchImpl: async () =>
+        jsonResponse(
+          200,
+          makeSummaryFixture({
+            last_seq: seq,
+            scope: { mode: 'platform', tenant: null, available_tenants: ['acme'] },
+            virtualization_capacity: makeVirtCapacityFixture(),
+            provisioned_vms: makeProvisionedVmsFixture({
+              running: polledVms,
+              total: polledVms,
+            }),
+          }),
+        ),
+    })
+
+    const dash = useDashboardState({
+      client,
+      auth: createAuthStore(client),
+      fetchInstancePreviews: false,
+      createEventSource: () => {
+        const listeners = new Map<string, Set<(ev: MessageEvent) => void>>()
+        const mock: MockStream = {
+          readyState: 1,
+          onopen: null,
+          onmessage: null,
+          onerror: null,
+          addEventListener(type, fn) {
+            const set = listeners.get(type) ?? new Set()
+            set.add(fn)
+            listeners.set(type, set)
+          },
+          removeEventListener(type, fn) {
+            listeners.get(type)?.delete(fn)
+          },
+          close() {},
+          emitNamed(eventType, id, payload) {
+            for (const fn of listeners.get(eventType) ?? []) {
+              fn({ lastEventId: id, data: JSON.stringify(payload) } as MessageEvent)
+            }
+          },
+        }
+        activeStream = mock
+        return mock
+      },
+    })
+
+    await new Promise((r) => setTimeout(r, 15))
+    expect(dash.summary.value?.provisioned_vms?.running).toBe(1)
+
+    polledVms = 3
+    seq = 21
+    activeStream!.emitNamed('virtualization', '21', {
+      seq: 21,
+      at: '2026-12-05T12:02:00Z',
+      kind: 'virtualization',
+      action: 'virtualization.poll',
+      subject_type: 'virtualization_platform',
+      subject_id: 'vpl_east_01',
+      tenant: null,
+      actor: 'system.virtualization',
+    })
+    await new Promise((r) => setTimeout(r, 15))
+    expect(dash.summary.value?.provisioned_vms?.running).toBe(3)
+    expect(dash.lastStreamEvent.value?.action).toBe('virtualization.poll')
+    dash.stop()
+  })
+
+  it('renders explicit no_platforms, monitoring_off, no_data, and stale states without presenting zeros as measurements (Criterion 6)', async () => {
+    // 1. no_platforms
+    const noPlatformsCap = await renderWithRouter(VirtualizationCapacityWidget, {
+      capacity: makeVirtCapacityFixture({
+        status: 'no_platforms',
+        monitoring_enabled: false,
+        has_platforms: false,
+        has_data: false,
+        platforms: [],
+      }),
+    })
+    expect(noPlatformsCap).toContain('data-testid="virt-capacity-no-platforms"')
+    expect(noPlatformsCap).not.toContain('data-testid="meter-bar"')
+
+    const noPlatformsVms = await renderWithRouter(ProvisionedVmsWidget, {
+      vms: makeProvisionedVmsFixture({
+        status: 'no_platforms',
+        monitoring_enabled: false,
+        has_platforms: false,
+        has_data: false,
+        running: null,
+        total: null,
+        items: [],
+      }),
+      isPlatformAdmin: true,
+    })
+    expect(noPlatformsVms).toContain('data-testid="prov-vms-no-platforms"')
+    expect(noPlatformsVms).not.toContain('data-testid="prov-vms-totals"')
+    expect(noPlatformsVms).not.toContain('0 running')
+
+    // 2. monitoring_off + no_data (never renders zero gauges or 0 running)
+    const monOffCap = await renderWithRouter(VirtualizationCapacityWidget, {
+      capacity: makeVirtCapacityFixture({
+        status: 'monitoring_off',
+        monitoring_enabled: false,
+        has_platforms: true,
+        has_data: false,
+        platforms: [
+          {
+            ...makeVirtCapacityFixture().platforms[0],
+            status: 'no_data',
+            has_data: false,
+            last_poll_at: null,
+            last_good_poll_at: null,
+            hosts_connected: null,
+            hosts_total: null,
+            vms_running: null,
+            vms_total: null,
+            cpu_used_mhz: null,
+            cpu_capacity_mhz: null,
+            memory_used_mb: null,
+            memory_capacity_mb: null,
+            storage_used_bytes: null,
+            storage_capacity_bytes: null,
+            hosts: [],
+          },
+        ],
+      }),
+    })
+    expect(monOffCap).toContain('data-testid="virt-capacity-monitoring-off"')
+    expect(monOffCap).toContain('href="/settings/monitoring-polling"')
+    expect(monOffCap).toContain('data-testid="virt-platform-no-data-vpl_east_01"')
+    expect(monOffCap).not.toContain('data-testid="meter-bar"')
+
+    const noDataVms = await renderWithRouter(ProvisionedVmsWidget, {
+      vms: makeProvisionedVmsFixture({
+        status: 'no_data',
+        monitoring_enabled: true,
+        has_platforms: true,
+        has_data: false,
+        running: null,
+        total: null,
+        running_vcpu: null,
+        running_memory_mb: null,
+        running_storage_used_bytes: null,
+        running_storage_provisioned_bytes: null,
+        items: [],
+      }),
+      isPlatformAdmin: true,
+    })
+    expect(noDataVms).toContain('data-testid="prov-vms-no-data"')
+    expect(noDataVms).not.toContain('data-testid="prov-vms-totals"')
+    expect(noDataVms).not.toContain('0 running')
+
+    // 3. stale platform shows last good poll time & error code
+    const staleCap = await renderWithRouter(VirtualizationCapacityWidget, {
+      capacity: makeVirtCapacityFixture({
+        status: 'stale',
+        platforms: [
+          {
+            ...makeVirtCapacityFixture().platforms[0],
+            status: 'stale',
+            last_poll_at: '2026-12-05T12:10:00Z',
+            last_good_poll_at: '2026-12-05T11:50:00Z',
+            last_error_code: 'timeout',
+          },
+        ],
+      }),
+    })
+    expect(staleCap).toContain('data-testid="virt-capacity-stale-notice"')
+    expect(staleCap).toContain('Last good poll: 2026-12-05 11:50:00 UTC')
+    expect(staleCap).toContain('timeout')
   })
 })

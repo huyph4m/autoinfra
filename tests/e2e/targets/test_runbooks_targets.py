@@ -33,6 +33,7 @@ from cyberrange.domain import (
     TimeWindow,
 )
 from cyberrange.instances import LaunchRequest
+from cyberrange.platform_settings import SqliteSettingsStore, StoredSettingInvalidError
 from cyberrange.scenarios import Caller
 
 from .harness import BIG_QUOTA, _esxi_inventory_with_access_pool
@@ -49,6 +50,8 @@ TARGET_RUNBOOKS = (
     "orphan-cleanup.md",
     "credential-rotation.md",
     "backup-and-restore.md",
+    "bad-stored-setting.md",
+    "vcenter-monitoring.md",
 )
 
 
@@ -101,8 +104,19 @@ def test_required_target_runbooks_exist_and_are_indexed() -> None:
     assert "uplink_not_approved" in iac_doc
     assert "route_not_approved" in iac_doc
 
-    assert len(_extract_snippets("cyberrange")) >= 14
-    assert len(_extract_snippets("curl")) >= 16
+    # T86 c5: Revision 3 vCenter monitoring runbook enforces D21 vocabulary and links rotation.
+    vc_mon_doc = (RUNBOOKS_DIR / "vcenter-monitoring.md").read_text(encoding="utf-8")
+    assert "virtualization platform" in vc_mon_doc.lower()
+    assert "(credential-rotation.md)" in vc_mon_doc
+    assert "System.Anonymous" in vc_mon_doc and "System.View" in vc_mon_doc
+    assert "System.Read" in vc_mon_doc
+
+    bad_setting_doc = (RUNBOOKS_DIR / "bad-stored-setting.md").read_text(encoding="utf-8")
+    assert "stored_setting_invalid" in bad_setting_doc
+    assert "cyberrange settings unset" in bad_setting_doc
+
+    assert len(_extract_snippets("cyberrange")) >= 22
+    assert len(_extract_snippets("curl")) >= 28
 
 
 @pytest.mark.parametrize(
@@ -182,6 +196,8 @@ def test_target_runbook_cli_snippets_execute_in_dry_run_mode(
             "TENANT": TENANT,
             "INSTANCE_ID": ticket.instance.id,
             "CONNECTION_ID": conn.id,
+            "SETTING_KEY": "job_workers",
+            "DATA_DIR": str(tmp_path / "offline-settings"),
         }
         rendered = re.sub(
             r"\$(?:\{(\w+)\}|(\w+))",
@@ -311,3 +327,69 @@ def test_backup_and_restore_runbook_roundtrip_on_sqlite_deployment(tmp_path: Pat
     assert s_code == EXIT_OK, s_out.getvalue() + s_err.getvalue()
     listed = json.loads(s_out.getvalue())
     assert [s["id"] for s in listed["scenarios"]] == [scn_id]
+
+
+def test_bad_stored_setting_runbook_offline_recovery_on_sqlite_deployment(
+    tmp_path: Path,
+) -> None:
+    """Dry-run execution of the offline ``cyberrange settings unset`` recovery documented in
+    ``docs/runbooks/bad-stored-setting.md`` against a SQLite deployment halted by an invalid
+    stored setting."""
+    data_dir = tmp_path / "halted_data"
+    data_dir.mkdir(parents=True)
+    env = {
+        "CYBERRANGE_STORAGE": "sqlite",
+        "CYBERRANGE_DATA_DIR": str(data_dir),
+    }
+
+    store = SqliteSettingsStore(data_dir / "settings.db")
+    try:
+        store.seed_raw(
+            "job_workers",
+            (
+                '{"key":"job_workers","value":99999,"revision":1,"change_id":"stg_000001",'
+                '"updated_at":"2026-01-01T00:00:00Z","updated_by":"usr_admin"}'
+            ),
+        )
+    finally:
+        store.close()
+
+    # Step 1 of `bad-stored-setting.md`: start-up and `cyberrange health` fail closed naming key
+    # (`job_workers`) without echoing the bad value (`99999`).
+    with pytest.raises(StoredSettingInvalidError) as exc_info:
+        build_services(Settings.from_env(env), environ=env)
+    assert exc_info.value.code == "stored_setting_invalid"
+    assert exc_info.value.details["key"] == "job_workers"
+    assert "99999" not in str(exc_info.value)
+
+    h_fail_out, h_fail_err = io.StringIO(), io.StringIO()
+    h_fail_code = main(["health"], stdout=h_fail_out, stderr=h_fail_err, environ=env)
+    assert h_fail_code != EXIT_OK
+    assert json.loads(h_fail_out.getvalue())["error"]["code"] == "stored_setting_invalid"
+    assert "99999" not in h_fail_out.getvalue() + h_fail_err.getvalue()
+
+    # Step 2 of `bad-stored-setting.md`: offline `cyberrange settings unset job_workers`.
+    u_out, u_err = io.StringIO(), io.StringIO()
+    u_code = main(
+        ["settings", "unset", "job_workers", "--data-dir", str(data_dir)],
+        stdout=u_out,
+        stderr=u_err,
+        environ=env,
+    )
+    assert u_code == EXIT_OK, u_out.getvalue() + u_err.getvalue()
+    unset_doc = json.loads(u_out.getvalue())
+    assert unset_doc["unset"] is True and unset_doc["effective_value"] == 4
+
+    # Step 3 of `bad-stored-setting.md`: `cyberrange health` and `settings list` succeed cleanly.
+    h_ok_out, h_ok_err = io.StringIO(), io.StringIO()
+    assert main(["health"], stdout=h_ok_out, stderr=h_ok_err, environ=env) == EXIT_OK
+    health_doc = json.loads(h_ok_out.getvalue())
+    assert health_doc["healthy"] is True
+    assert any(c["name"] == "audit_chain" and c["status"] == "ok" for c in health_doc["checks"])
+
+    l_out, l_err = io.StringIO(), io.StringIO()
+    assert (
+        main(["settings", "list", "--source", "settings"], stdout=l_out, stderr=l_err, environ=env)
+        == EXIT_OK
+    )
+    assert json.loads(l_out.getvalue())["settings"] == []

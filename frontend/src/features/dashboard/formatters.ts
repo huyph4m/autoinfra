@@ -1,4 +1,8 @@
-import type { QuotaDimensionsView, TenantCapacityQuotaView } from './types'
+import type {
+  DashboardProvisionedVmView,
+  QuotaDimensionsView,
+  TenantCapacityQuotaView,
+} from './types'
 
 const FULL_INTEGER = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
@@ -66,6 +70,150 @@ export function formatStorageGb(storageGb: number | null | undefined): string {
     return `${Number.isInteger(tb) ? FULL_INTEGER.format(tb) : tb.toFixed(1)} TB`
   }
   return `${FULL_INTEGER.format(Math.round(storageGb))} GB`
+}
+
+function formatScaledUnit(val: number, suffix: string): string {
+  if (Number.isInteger(val)) {
+    return `${FULL_INTEGER.format(val)} ${suffix}`
+  }
+  const rounded = Number(val.toFixed(1))
+  if (Number.isInteger(rounded)) {
+    return `${FULL_INTEGER.format(rounded)} ${suffix}`
+  }
+  return `${rounded.toFixed(1)} ${suffix}`
+}
+
+/** Format storage in bytes to readable B / KB / MB / GB / TB units (`—` when null/unknown). */
+export function formatStorageBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
+    return '—'
+  }
+  if (bytes <= 0) {
+    return '0 B'
+  }
+  const tb = 1024 ** 4
+  const gb = 1024 ** 3
+  const mb = 1024 ** 2
+  const kb = 1024
+  if (bytes >= tb) return formatScaledUnit(bytes / tb, 'TB')
+  if (bytes >= gb) return formatScaledUnit(bytes / gb, 'GB')
+  if (bytes >= mb) return formatScaledUnit(bytes / mb, 'MB')
+  if (bytes >= kb) return formatScaledUnit(bytes / kb, 'KB')
+  return `${FULL_INTEGER.format(Math.round(bytes))} B`
+}
+
+/** Format CPU frequency in MHz to readable MHz / GHz (`—` when null/unknown). */
+export function formatCpuMhz(mhz: number | null | undefined): string {
+  if (mhz === null || mhz === undefined || !Number.isFinite(mhz)) {
+    return '—'
+  }
+  if (mhz <= 0) {
+    return '0 MHz'
+  }
+  if (mhz >= 1000) {
+    return formatScaledUnit(mhz / 1000, 'GHz')
+  }
+  return `${FULL_INTEGER.format(Math.round(mhz))} MHz`
+}
+
+/** Format a percentage measurement cleanly (`42%`, `42.5%`, or `—` when null/unknown). */
+export function formatPercentValue(pct: number | null | undefined): string {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) {
+    return '—'
+  }
+  const rounded = Math.round(Math.max(0, pct) * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`
+}
+
+/** Format host uptime or VM running duration in seconds (`61d`, `2h 15m`, `45m`, `12s`, `0s`, or `—`). */
+export function formatDurationSeconds(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+    return '—'
+  }
+  const total = Math.floor(seconds)
+  if (total === 0) return '0s'
+
+  const days = Math.floor(total / 86_400)
+  const hours = Math.floor((total % 86_400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const secs = total % 60
+
+  if (days > 0) {
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`
+  }
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`
+  }
+  if (minutes > 0) {
+    return secs > 0 ? `${minutes}m ${secs}s` : `${minutes}m`
+  }
+  return `${secs}s`
+}
+
+/** Format platform kind label per Amendment A4.4 / A4.5 and Decision D21. */
+export function formatPlatformKind(kind: string | null | undefined): string {
+  const normalized = String(kind ?? '').trim().toLowerCase()
+  if (normalized === 'vcenter') return 'vCenter'
+  if (normalized === 'simulated') return 'Simulated'
+  return kind?.trim() || 'Platform'
+}
+
+/** Build per-platform Virtualization dashboard link (`/virtualization?platform=<id>`). */
+export function buildVirtualizationPlatformHref(platformId: string): string {
+  return `/virtualization?platform=${encodeURIComponent(platformId)}`
+}
+
+/**
+ * Build Widget 2 "View all" link to `/virtualization` preserving the administrator's active
+ * tenant filter and the "Include powered-off / suspended VMs" toggle state (A4.5, T80 c3).
+ */
+export function buildVirtualizationViewAllHref(opts: {
+  tenantFilter?: string | null
+  includeInactive: boolean
+}): string {
+  const params = new URLSearchParams()
+  const cleanTenant = opts.tenantFilter?.trim()
+  if (cleanTenant) {
+    params.set('tenant', cleanTenant)
+  }
+  if (opts.includeInactive) {
+    params.set('include_inactive', 'true')
+  }
+  const qs = params.toString()
+  return qs ? `/virtualization?${qs}` : '/virtualization'
+}
+
+/**
+ * Filter and sort provisioned VM rows for Widget 2 (A4.5, T80 c3):
+ * - Running (`powered_on`) VMs only by default (`includeInactive = false`).
+ * - Running VMs ordered by `running_seconds` descending (longest first), followed by inactive VMs
+ *   when `includeInactive = true`.
+ */
+export function sortAndFilterProvisionedVms(
+  items: readonly DashboardProvisionedVmView[],
+  includeInactive: boolean,
+): DashboardProvisionedVmView[] {
+  const filtered = includeInactive
+    ? [...items]
+    : items.filter((vm) => vm.power_state === 'powered_on')
+
+  return filtered.sort((a, b) => {
+    const aRunningRank = a.power_state === 'powered_on' ? 0 : 1
+    const bRunningRank = b.power_state === 'powered_on' ? 0 : 1
+    if (aRunningRank !== bRunningRank) {
+      return aRunningRank - bRunningRank
+    }
+    const aSecs = a.running_seconds ?? -1
+    const bSecs = b.running_seconds ?? -1
+    if (bSecs !== aSecs) {
+      return bSecs - aSecs
+    }
+    const byName = a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    if (byName !== 0) {
+      return byName
+    }
+    return a.moid.localeCompare(b.moid)
+  })
 }
 
 export interface QuotaGaugeMetric {

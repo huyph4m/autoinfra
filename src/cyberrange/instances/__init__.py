@@ -20,6 +20,7 @@ from cyberrange.instances.launch import APPROVAL_ACTOR, LaunchGate, preflight
 from cyberrange.instances.models import (
     ARCHIVED,
     LAUNCHING,
+    ComponentStatus,
     EventKind,
     Execution,
     Instance,
@@ -28,6 +29,7 @@ from cyberrange.instances.models import (
     InstanceSummary,
     NodeState,
     NodeStatus,
+    StageProgress,
     StepLine,
     WorkflowRef,
 )
@@ -64,6 +66,7 @@ __all__ = [
     "LAUNCHING",
     "AccessDetails",
     "AddressDetail",
+    "ComponentStatus",
     "ConfirmationRequiredError",
     "ConsoleRef",
     "EventKind",
@@ -98,6 +101,7 @@ __all__ = [
     "RunGuard",
     "SqliteInstanceStore",
     "SqlitePlanStore",
+    "StageProgress",
     "StepLine",
     "SweepReport",
     "SweeperThread",

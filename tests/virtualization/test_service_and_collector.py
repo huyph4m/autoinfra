@@ -161,6 +161,14 @@ def _launch_active_instance(
     services.scenarios.approve(caller, scn.id)
 
     now = clock.now()
+    if not services.ipam.list_subnets(tenant=operator.tenant, assigned_user=operator.id):
+        for inv_site in services.inventory.sites:
+            services.ipam.assign_user_ranges_from_site(
+                actor="test-bootstrap",
+                tenant=operator.tenant,
+                user=operator.id,
+                site=inv_site,
+            )
     ticket = services.instances.launch(
         operator,
         LaunchRequest(

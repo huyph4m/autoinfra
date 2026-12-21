@@ -13,18 +13,27 @@ export const DASHBOARD_STREAM_PATH = '/api/v1/dashboard/stream'
 
 /**
  * Fetch the live operations summary (`GET /api/v1/dashboard`).
- * Only passes `tenant` when explicitly selected by a platform administrator; unknown parameters
- * are never sent because T59 fails closed with `422 unknown_parameter`.
+ * Only passes `tenant` when explicitly selected by a platform administrator, and optional
+ * `include_inactive_vms` when explicitly requested; unknown parameters are never sent because
+ * T59/T77 fail closed with `422 unknown_parameter`.
  */
 export async function fetchDashboardSummary(
   tenant?: string | null,
   client: ApiClient = apiClient,
   signal?: AbortSignal,
+  includeInactiveVms?: boolean,
 ): Promise<DashboardSummaryView> {
   const cleanTenant = tenant?.trim() || undefined
+  const query: Record<string, string | boolean> = {}
+  if (cleanTenant) {
+    query.tenant = cleanTenant
+  }
+  if (includeInactiveVms !== undefined) {
+    query.include_inactive_vms = includeInactiveVms
+  }
   return client.get<DashboardSummaryView>(
     DASHBOARD_SUMMARY_PATH,
-    cleanTenant ? { tenant: cleanTenant } : undefined,
+    Object.keys(query).length > 0 ? query : undefined,
     { signal },
   )
 }

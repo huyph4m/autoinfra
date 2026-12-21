@@ -2,8 +2,17 @@
 
 A blob's name is the SHA-256 of its bytes, so identical content is stored once and any change
 to a stored blob is detectable. The digest is computed while the bytes are written (checksum on
-write) and recomputed in full whenever a blob is opened for serving (verify on read): a blob
-that no longer matches its name is :class:`AssetCorruptError` and is never served.
+write) and recomputed in full when a blob is opened for serving and no verified marker covers
+it (verify on read): a blob that no longer matches its name is :class:`AssetCorruptError` and is
+never served.
+
+A successful full verification leaves an in-process *verified marker* keyed on the digest and the
+open file's ``(size, mtime_ns, ctime_ns, inode, device)``. Later opens (every HTTP range request
+is one) stat the already-open handle and skip the O(size) re-hash only when every field still
+matches; any change to the content, size, timestamps or inode (replaced file) misses the marker
+and forces a full re-hash, so tampering is still detected. ``ctime`` cannot be set by a user
+process, so restoring ``mtime`` after an edit does not hide it. Markers are never persisted: a
+restart verifies each blob once more.
 
 Layout under the configured root: ``blobs/<2 hex>/<64 hex>`` for content and ``staging/<id>``
 for uploads in progress. Names are derived from validated digests and IDs only, never from a
@@ -75,6 +84,14 @@ class FilesystemBlobStore:
         self._blobs.mkdir(parents=True, exist_ok=True)
         self._staging.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._verified: dict[str, tuple[int, int, int, int, int]] = {}
+        self._verified_lock = threading.Lock()
+        self.full_verifications = 0  # full-content hash verifications (observability, tests)
+
+    @staticmethod
+    def _fingerprint(handle: BinaryIO) -> tuple[int, int, int, int, int]:
+        st = os.fstat(handle.fileno())
+        return (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino, st.st_dev)
 
     def _path(self, hex_digest: str) -> Path:
         return self._blobs / hex_digest[:2] / hex_digest
@@ -125,14 +142,24 @@ class FilesystemBlobStore:
             handle = path.open("rb")
         except FileNotFoundError:
             raise AssetNotFoundError("asset not found", details={}) from None
-        hasher = hashlib.sha256()
         try:
+            fingerprint = self._fingerprint(handle)
+            with self._verified_lock:
+                known = self._verified.get(hex_digest)
+            if known == fingerprint:
+                return handle  # unchanged since it was verified in full
+            hasher = hashlib.sha256()
+            self.full_verifications += 1
             for chunk in iter(lambda: handle.read(CHUNK), b""):
                 hasher.update(chunk)
-            if hasher.hexdigest() != hex_digest:
+            if hasher.hexdigest() != hex_digest or self._fingerprint(handle) != fingerprint:
+                with self._verified_lock:
+                    self._verified.pop(hex_digest, None)
                 raise AssetCorruptError(
                     "the stored content no longer matches its checksum", details={}
                 )
+            with self._verified_lock:
+                self._verified[hex_digest] = fingerprint
             handle.seek(0)  # the same open file is served, so what is read is what was hashed
         except BaseException:
             handle.close()
@@ -140,7 +167,10 @@ class FilesystemBlobStore:
         return handle
 
     def delete(self, digest: str) -> None:
-        self._path(_hex(digest)).unlink(missing_ok=True)
+        hex_digest = _hex(digest)
+        with self._verified_lock:
+            self._verified.pop(hex_digest, None)
+        self._path(hex_digest).unlink(missing_ok=True)
 
 
 def read_range(handle: BinaryIO, start: int, end: int) -> Iterator[bytes]:

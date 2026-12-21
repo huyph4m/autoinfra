@@ -58,6 +58,9 @@ class Route:
         path = path.replace("{asset}", _NO_ASSET).replace("{upload}", _NO_ASSET)
         path = path.replace("{setting_key}", "job_workers")
         path = path.replace("{virtualization_platform}", "vpl_000999")
+        path = path.replace("{subnet_id}", "sub_000999")
+        path = path.replace("{address_id}", "ipa_000999")
+        path = path.replace("{conflict_id}", "ipc_000999")
         path = path.replace("{node}", "dut").replace("{number}", "1")
         return path
 
@@ -516,6 +519,57 @@ ROUTES: tuple[Route, ...] = (
     Route(
         "DELETE",
         "/virtualization/platforms/{virtualization_platform}",
+        resource=False,
+    ),
+    # virtualization networking & core IPAM
+    Route("GET", "/virtualization/networks", resource=False),
+    Route("GET", "/virtualization/ipam/summary", resource=False),
+    Route("GET", "/virtualization/ipam/subnets", resource=False),
+    Route(
+        "POST",
+        "/virtualization/ipam/subnets",
+        lambda w: {"name": "Sweep Subnet", "cidr": "10.99.0.0/24"},
+        resource=False,
+    ),
+    Route(
+        "PATCH",
+        "/virtualization/ipam/subnets/{subnet_id}",
+        lambda w: {"description": "updated"},
+        resource=False,
+    ),
+    Route("DELETE", "/virtualization/ipam/subnets/{subnet_id}", resource=False),
+    Route(
+        "POST",
+        "/virtualization/ipam/subnets/{subnet_id}/split",
+        lambda w: {"target_prefix": 25},
+        resource=False,
+    ),
+    Route(
+        "POST",
+        "/virtualization/ipam/calculator",
+        lambda w: {"cidr": "10.99.0.0/24", "split_prefix": 25},
+        resource=False,
+    ),
+    Route("GET", "/virtualization/ipam/addresses", resource=False),
+    Route(
+        "PATCH",
+        "/virtualization/ipam/addresses/{address_id}",
+        lambda w: {"description": "updated"},
+        resource=False,
+    ),
+    Route("POST", "/virtualization/ipam/scan", lambda w: {}, resource=False),
+    Route("GET", "/virtualization/ipam/conflicts", resource=False),
+    Route(
+        "POST",
+        "/virtualization/ipam/conflicts/{conflict_id}/resolve",
+        lambda w: {"action": "acknowledge", "note": "checked"},
+        resource=False,
+    ),
+    Route("GET", "/virtualization/ipam/user-ranges", resource=False),
+    Route(
+        "POST",
+        "/virtualization/ipam/user-ranges/auto-assign",
+        lambda w: {"user": "sweep-user", "tenant": "tenant-a"},
         resource=False,
     ),
 )

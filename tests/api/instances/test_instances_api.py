@@ -379,3 +379,41 @@ def test_the_list_routes_follow_the_shared_contract(env: Env) -> None:
     first = body["items"][0]["id"]
     executions = check_contract(api, AUTHOR, f"/instances/{first}/executions")
     assert executions["total"] >= 1
+
+
+def test_status_exposes_per_component_stage_details_and_enforces_tenant_scope(env: Env) -> None:
+    api = env.api
+    iid = launched(api, approved_scenario(api))["id"]
+    res = api.get(f"/instances/{iid}/status", AUTHOR)
+    assert res.status_code == 200
+    body = res.json()
+
+    # Ordered workflow stages
+    assert body["stages"]
+    assert [s["order"] for s in body["stages"]] == list(range(1, len(body["stages"]) + 1))
+    assert all(s["status"] == "succeeded" for s in body["stages"])
+
+    # Every topology node + non-node readiness component is present with per-stage detail
+    comps = {c["id"]: c for c in body["components"]}
+    node_ids = {n["node"] for n in body["nodes"]}
+    assert node_ids <= set(comps)
+    assert any(c["kind"] == "readiness" for c in body["components"])
+
+    for nid in node_ids:
+        comp = comps[nid]
+        assert comp["kind"] == "node"
+        assert comp["state"] == "succeeded"
+        assert comp["progress_percent"] == 100
+        assert comp["node_type"] is not None
+        assert comp["role"] is not None
+        assert comp["plane"] is not None
+        assert comp["stages"]
+        assert comp["step_ids"]
+
+    # Every timeline step links back to its component_id and family
+    assert body["timeline"]
+    assert all(step["component_id"] in comps for step in body["timeline"])
+    assert all(step["family"] is not None for step in body["timeline"])
+
+    # Tenant scope (Invariant 16): foreign tenant receives 404
+    assert api.get(f"/instances/{iid}/status", OTHER_ADMIN).status_code == 404

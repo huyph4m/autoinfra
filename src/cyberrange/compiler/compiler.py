@@ -51,10 +51,11 @@ Notes for consumers (T13, T16):
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from cyberrange.access import AccessPolicy, RouteMatrix
 from cyberrange.adapters import AdapterRegistry, ConnectionRef, RegisteredAdapter
@@ -88,15 +89,19 @@ from cyberrange.domain import (
     AuditOutcome,
     AuditSink,
     Clock,
+    ConflictError,
     CyberRangeError,
     ExpiryPolicy,
     IdFactory,
     IdPrefix,
+    Plane,
+    PolicyDeniedError,
     RevisionRef,
     TimeWindow,
 )
 from cyberrange.inventory import (
     Allocation,
+    AllocationKind,
     AllocationService,
     Inventory,
     ReservationRecord,
@@ -145,6 +150,37 @@ def _expected_results(
     )
 
 
+@runtime_checkable
+class UserIpRangeSource(Protocol):
+    """Strict per-user tagged IP range resolver enforced during topology compilation."""
+
+    def resolve_subnet_for_user(
+        self,
+        *,
+        tenant: str,
+        user: str,
+        site: str,
+        plane: Plane,
+        prefix_length: int,
+        used_subnets: Sequence[Any],
+        pool_networks: Sequence[Any] = (),
+        max_prefix_length: int | None = None,
+        aliases: Sequence[str] = (),
+    ) -> Any: ...
+
+    def record_provisioned_allocations(
+        self,
+        *,
+        tenant: str,
+        user: str,
+        site: str,
+        reservation_id: str,
+        allocations: Sequence[Allocation],
+        topology: Any,
+        matched_ranges: dict[str, Any],
+    ) -> Any: ...
+
+
 class TopologyCompiler:
     """Compile approved topology revisions into execution plans."""
 
@@ -164,11 +200,15 @@ class TopologyCompiler:
         default_expiry: ExpiryPolicy = DEFAULT_EXPIRY_POLICY,
         site_expiry: Mapping[str, ExpiryPolicy] | None = None,
         connection_resolver: Callable[[str, str], ConnectionRef] | None = None,
+        user_ip_ranges: UserIpRangeSource | None = None,
+        user_alias_resolver: Callable[[str], Sequence[str]] | None = None,
     ) -> None:
         self._definitions = definitions
         self._default_expiry = default_expiry
         self._site_expiry = dict(site_expiry or {})
         self._connection_resolver = connection_resolver
+        self._user_ip_ranges = user_ip_ranges
+        self._user_alias_resolver = user_alias_resolver
         self._route_matrices: RouteMatrixSource = (
             route_matrices if route_matrices is not None else MissingRouteMatrixSource()
         )
@@ -332,10 +372,80 @@ class TopologyCompiler:
                 details={"reservation_id": reservation_id, "state": reservation.state.value},
             )
         try:
-            self._allocations.allocate(
-                reservation_id, planner.allocation_requests(topology), actor=actor
-            )
+            alloc_reqs = planner.allocation_requests(topology)
+            matched_user_ranges: dict[str, Any] = {}
+            target_user = owner or actor
+            if self._user_ip_ranges is not None:
+                aliases = (
+                    tuple(self._user_alias_resolver(target_user))
+                    if self._user_alias_resolver is not None
+                    else ()
+                )
+                existing_for_res = {
+                    (a.kind, a.purpose): a
+                    for a in self._allocations.list(reservation_id=reservation_id)
+                }
+                live_site_subnets = [
+                    ipaddress.ip_network(a.value, strict=False)
+                    for a in self._allocations.list(site=site.name, kind=AllocationKind.SUBNET)
+                ]
+                for req in alloc_reqs:
+                    if req.get("kind") != "subnet":
+                        continue
+                    purpose = str(req["purpose"])
+                    prior = existing_for_res.get((AllocationKind.SUBNET, purpose))
+                    if prior is not None:
+                        req["subnet"] = prior.value
+                        continue
+                    req_plane = Plane(str(req["plane"]))
+                    req_prefix = int(req["prefix_length"])
+                    matching_pools = [
+                        pool
+                        for pool in site.network.ip_pools
+                        if pool.plane is req_plane and pool.serves(topology.tenant)
+                    ]
+                    pool_nets = [pool.network for pool in matching_pools]
+                    max_pool_prefix = (
+                        max(pool.prefix_bounds[1] for pool in matching_pools)
+                        if matching_pools
+                        else req_prefix
+                    )
+                    try:
+                        resolved_range = self._user_ip_ranges.resolve_subnet_for_user(
+                            tenant=topology.tenant,
+                            user=target_user,
+                            site=site.name,
+                            plane=req_plane,
+                            prefix_length=req_prefix,
+                            used_subnets=live_site_subnets,
+                            pool_networks=pool_nets,
+                            max_prefix_length=max_pool_prefix,
+                            aliases=aliases,
+                        )
+                    except (PolicyDeniedError, ConflictError) as range_exc:
+                        raise CompilationError(
+                            range_exc.message,
+                            code=range_exc.code,
+                            source_revision_id=revision.id,
+                            details=dict(range_exc.details),
+                        ) from range_exc
+                    req["subnet"] = str(resolved_range.subnet)
+                    req["prefix_length"] = resolved_range.subnet.prefixlen
+                    live_site_subnets.append(resolved_range.subnet)
+                    matched_user_ranges[purpose] = resolved_range.user_range
+
+            self._allocations.allocate(reservation_id, alloc_reqs, actor=actor)
             live_allocations = self._allocations.list(reservation_id=reservation_id)
+            if self._user_ip_ranges is not None and matched_user_ranges:
+                self._user_ip_ranges.record_provisioned_allocations(
+                    tenant=topology.tenant,
+                    user=target_user,
+                    site=site.name,
+                    reservation_id=reservation_id,
+                    allocations=live_allocations,
+                    topology=topology,
+                    matched_ranges=matched_user_ranges,
+                )
             matrices = self._resolve_matrices(revision, topology, site, reservation, window)
             resolved_grants = (
                 self._resolve_grants(revision, topology, reservation, window, grants)
