@@ -11,11 +11,13 @@ const props = withDefaults(
     expandedIds: string[]
     simulated?: boolean
     loadingHostId?: string | null
+    title?: string
   }>(),
   {
     selectedId: '',
     simulated: false,
     loadingHostId: null,
+    title: 'Assets',
   },
 )
 
@@ -28,7 +30,7 @@ const emit = defineEmits<{
 const headingId = `cr-virt-tree-h-${useId()}`
 
 const anySimulated = computed(
-  () => props.simulated || props.rawNodes.some((n) => n.simulated),
+  () => props.simulated || (props.rawNodes.length > 0 && props.rawNodes.every((n) => n.simulated)),
 )
 </script>
 
@@ -41,13 +43,11 @@ const anySimulated = computed(
     <div class="cr-virt-panel-head">
       <div class="cr-virt-panel-title-wrap">
         <ShellIcon name="host" :size="16" />
-        <h2 :id="headingId" class="cr-virt-panel-title">Assets</h2>
+        <h2 :id="headingId" class="cr-virt-panel-title">{{ title }}</h2>
         <StatusBadge
           v-if="anySimulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-tree-simulated-badge"
         />
       </div>

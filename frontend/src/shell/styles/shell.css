@@ -1950,6 +1950,8 @@ html[data-theme='dark'] .cr-status-badge.is-solid.cr-tone-neutral {
 .cr-kit-meter-track { position: relative; height: 12px; margin: 6px 0; }
 .cr-kit-meter-svg { display: block; width: 100%; height: 12px; overflow: visible; }
 .cr-kit-meter-bg { fill: var(--cr-neutral-bg); stroke: var(--cr-neutral-border); stroke-width: 1; }
+.cr-kit-meter-hatch { fill: var(--cr-status-sim-solid); opacity: 0.6; }
+.cr-kit-meter.is-sim .cr-kit-meter-bg { fill: var(--cr-status-sim-bg); stroke: var(--cr-status-sim-border); }
 .cr-kit-meter-fill-svg { fill: var(--cr-success-ink); }
 .cr-kit-meter.is-warning .cr-kit-meter-fill-svg { fill: var(--cr-warning-ink); }
 .cr-kit-meter.is-danger .cr-kit-meter-fill-svg { fill: var(--cr-danger); }

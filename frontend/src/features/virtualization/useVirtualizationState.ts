@@ -124,6 +124,7 @@ export interface VirtualizationState {
   effectiveScope: ComputedRef<VirtualizationScopeFilter>
   activeScopeLabel: ComputedRef<string>
   isSimulatedScope: ComputedRef<boolean>
+  simulatedScope: ComputedRef<'none' | 'all' | 'mixed'>
   degradedPlatforms: ComputedRef<CapacityPlatformItem[]>
 
   // Table & panel pagination / sub-filters
@@ -305,12 +306,19 @@ export function useVirtualizationState(
     ),
   )
 
-  const isSimulatedScope = computed<boolean>(() => {
-    if (summary.value?.simulated) return true
-    if (capacityPlatforms.value.some((p) => p.simulated)) return true
-    if ((vmsPage.value?.items ?? []).some((v) => v.simulated)) return true
-    return false
+  // UX-006 / §9.9: "Simulated" is per object. A view is simulated only when every platform in
+  // scope is; a mix of simulated and real objects gets a legend, never a page-wide label.
+  const simulatedScope = computed<'none' | 'all' | 'mixed'>(() => {
+    const flags = capacityPlatforms.value.map((p) => p.simulated)
+    if (flags.length === 0) {
+      const vmFlags = (vmsPage.value?.items ?? []).map((v) => v.simulated)
+      if (vmFlags.length > 0) flags.push(...vmFlags)
+      else return summary.value?.simulated ? 'all' : 'none'
+    }
+    if (flags.every(Boolean)) return 'all'
+    return flags.some(Boolean) ? 'mixed' : 'none'
   })
+  const isSimulatedScope = computed<boolean>(() => simulatedScope.value === 'all')
 
   const knownTenants = computed<string[]>(() => {
     const set = new Set<string>(observedTenants.value)
@@ -1028,6 +1036,7 @@ export function useVirtualizationState(
     effectiveScope,
     activeScopeLabel,
     isSimulatedScope,
+    simulatedScope,
     degradedPlatforms,
     vmSort,
     vmLimit,

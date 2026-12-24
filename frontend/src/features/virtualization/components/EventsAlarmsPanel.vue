@@ -38,9 +38,8 @@ const offset = computed(() => props.eventsPage?.offset ?? 0)
 
 const anySimulated = computed(() => {
   if (props.simulated) return true
-  if (alarms.value.some((a) => a.simulated)) return true
-  if (items.value.some((e) => e.simulated)) return true
-  return false
+  const all = [...alarms.value, ...items.value]
+  return all.length > 0 && all.every((e) => e.simulated)
 })
 
 function levelTone(lvl: string): BadgeTone {
@@ -66,10 +65,8 @@ function toggleLevel(target: EventLevel) {
         <h2 :id="headingId" class="cr-virt-panel-title">Events &amp; alarms</h2>
         <StatusBadge
           v-if="anySimulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-events-simulated-badge"
         />
       </div>
@@ -131,10 +128,8 @@ function toggleLevel(target: EventLevel) {
             <span class="cr-virt-subtle-note">{{ a.platform_name }}</span>
             <StatusBadge
               v-if="a.simulated"
-              status="info"
-              tone="info"
+              status="simulated"
               label="Simulated"
-              :dot="false"
             />
           </div>
           <div class="cr-virt-event-msg">{{ a.name }}</div>
@@ -179,10 +174,8 @@ function toggleLevel(target: EventLevel) {
           <span class="cr-virt-subtle-note">{{ ev.platform_name }}</span>
           <StatusBadge
             v-if="ev.simulated"
-            status="info"
-            tone="info"
+            status="simulated"
             label="Simulated"
-            :dot="false"
           />
         </div>
         <div class="cr-virt-event-msg">{{ ev.message }}</div>

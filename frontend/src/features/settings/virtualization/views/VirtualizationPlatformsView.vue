@@ -533,13 +533,12 @@ async function confirmDeletePlatform() {
                 <div class="cr-virt-name-cell">
                   <div class="cr-virt-name-line">
                     <strong :data-testid="`virt-row-name-${p.id}`">{{ p.name }}</strong>
-                    <span
+                    <StatusBadge
                       v-if="p.simulated"
-                      class="cr-status-badge cr-tone-info"
+                      status="simulated"
+                      label="Simulated"
                       :data-testid="`virt-simulated-badge-${p.id}`"
-                    >
-                      Simulated
-                    </span>
+                    />
                   </div>
                   <span class="cr-virt-sub">
                     <template v-if="p.source === 'inventory_site'">
