@@ -2,7 +2,7 @@ import { registerMessages } from '../../shell/i18n/strings'
 import { defineFeature } from '../../shell/registry'
 
 registerMessages('en', {
-  'dashboard.title': 'Operations Dashboard',
+  'dashboard.title': 'Home',
   'dashboard.subtitlePlatform': 'Real-time operational command center across all tenants.',
   'dashboard.subtitleTenant': 'Real-time operational command center for tenant {tenant}.',
   'dashboard.tenantFilterLabel': 'Tenant scope',

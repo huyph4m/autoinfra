@@ -1,0 +1,393 @@
+/*
+ * Home (UX-AUDIT S-04, export 04-home): Direction C panel grid. Loaded after the legacy
+ * dashboard block so existing `cr-dash-*` panels adopt the same flat, hairline panel look.
+ */
+
+.cr-dash-root {
+  gap: var(--cr-space-4);
+  max-width: none;
+}
+
+/* Page header */
+.cr-home-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cr-space-4);
+  flex-wrap: wrap;
+}
+.cr-home-titles h1 {
+  margin: 0;
+  font-size: var(--cr-fs-2xl);
+  line-height: var(--cr-lh-2xl);
+  font-weight: 600;
+}
+.cr-home-sub {
+  margin: 2px 0 0;
+  color: var(--cr-text-secondary);
+}
+.cr-home-meta {
+  display: flex;
+  gap: var(--cr-space-3);
+  margin: 2px 0 0;
+  color: var(--cr-text-tertiary);
+  font-size: var(--cr-fs-sm);
+}
+.cr-home-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-3);
+  flex-wrap: wrap;
+}
+.cr-home-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cr-text-tertiary);
+}
+.cr-home-filter .cr-select {
+  width: auto;
+  min-width: 180px;
+  height: var(--cr-control-h);
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-sm);
+  background-color: var(--cr-surface-sunken);
+  color: var(--cr-text-primary);
+}
+
+/* Grid */
+.cr-home-grid {
+  display: grid;
+  gap: var(--cr-space-4);
+  align-items: stretch;
+}
+.cr-home-grid-top {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.75fr);
+}
+.cr-home-grid-top:has(> :nth-child(2):last-child) {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.cr-home-grid-mid {
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 0.6fr);
+}
+.cr-home-grid-mid.is-no-chart {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+@media (max-width: 1279px) {
+  .cr-home-grid-top,
+  .cr-home-grid-mid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.cr-home-section-title {
+  margin: var(--cr-space-2) 0 0;
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-fs-lg);
+  font-weight: 600;
+}
+
+/* Lists inside panels */
+.cr-home-empty {
+  margin: 0;
+  padding: var(--cr-panel-pad);
+  color: var(--cr-text-tertiary);
+}
+.cr-home-empty.is-inset {
+  padding: 0;
+}
+.cr-home-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cr-home-list > li + li {
+  border-top: 1px solid var(--cr-border-subtle);
+}
+.cr-home-row {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-3);
+  padding: 10px var(--cr-panel-pad);
+  color: var(--cr-text-primary);
+  text-decoration: none;
+}
+a.cr-home-row:hover {
+  background: var(--cr-surface-hover);
+}
+.cr-home-row > svg {
+  color: var(--cr-text-tertiary);
+}
+.cr-home-row-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-sunken);
+  color: var(--cr-text-secondary);
+  flex: none;
+}
+.cr-home-row-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.cr-home-row-title {
+  font-weight: 500;
+  color: var(--cr-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-home-row-sub {
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-home-row-meta {
+  color: var(--cr-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cr-home-link {
+  color: var(--cr-text-link);
+  text-decoration: none;
+  font-weight: 500;
+}
+.cr-home-link:hover {
+  text-decoration: underline;
+}
+.cr-home-plain {
+  text-decoration: none;
+}
+.cr-home-gap {
+  margin-left: 8px;
+}
+
+/* Ranges by state */
+.cr-home-ranges-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cr-space-3);
+}
+.cr-home-big {
+  font-size: var(--cr-fs-2xl);
+  line-height: var(--cr-lh-2xl);
+  font-weight: 600;
+}
+.cr-home-warn {
+  color: var(--cr-status-warning-fg);
+}
+.cr-home-stack {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 10px 0 12px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--cr-surface-sunken);
+}
+.cr-home-stack-seg {
+  min-width: 4px;
+}
+.cr-home-stack-seg.is-empty {
+  flex-grow: 1;
+}
+.cr-home-stack-seg.is-success,
+.cr-home-swatch.is-success {
+  background: var(--cr-status-success-solid);
+}
+.cr-home-stack-seg.is-info,
+.cr-home-swatch.is-info {
+  background: var(--cr-status-info-solid);
+}
+.cr-home-stack-seg.is-neutral,
+.cr-home-swatch.is-neutral {
+  background: var(--cr-status-neutral-solid);
+}
+.cr-home-stack-seg.is-warning,
+.cr-home-swatch.is-warning {
+  background: var(--cr-status-warning-solid);
+}
+.cr-home-stack-seg.is-danger,
+.cr-home-swatch.is-danger {
+  background: var(--cr-status-danger-solid);
+}
+.cr-home-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px var(--cr-space-6);
+  list-style: none;
+  margin: 0;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--cr-border-subtle);
+}
+.cr-home-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cr-home-legend .cr-num {
+  margin-left: auto;
+}
+.cr-home-legend-label {
+  color: var(--cr-text-primary);
+  text-decoration: none;
+}
+.cr-home-legend-label:hover {
+  text-decoration: underline;
+}
+.cr-home-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.cr-home-expiring {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0 0;
+}
+.cr-home-expiring li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+.cr-home-expiring li > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-home-expiring li > .cr-status-badge {
+  overflow: visible;
+}
+.cr-home-expiring .cr-status-badge {
+  margin-left: auto;
+}
+
+/* Platform health */
+.cr-home-health {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px var(--cr-panel-pad);
+}
+.cr-home-health-top,
+.cr-home-health-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cr-home-health-top {
+  justify-content: space-between;
+}
+
+/* Capacity meters (§9.8 thresholds) */
+.cr-home-meters {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-4);
+}
+.cr-home-meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cr-home-meter-head .cr-num {
+  font-weight: 500;
+}
+.cr-home-meter {
+  height: 6px;
+  border-radius: 2px;
+  background: var(--cr-surface-sunken);
+  overflow: hidden;
+}
+.cr-home-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+.cr-home-meter-fill.is-neutral {
+  background: var(--cr-status-neutral-solid);
+}
+.cr-home-meter-fill.is-warning {
+  background: var(--cr-status-warning-solid);
+}
+.cr-home-meter-fill.is-danger {
+  background: var(--cr-status-danger-solid);
+}
+
+/* Chart panel: the panel title already names the chart. */
+.cr-home-chart .cr-kit-chart-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.cr-home-chart .cr-kit-chart-svg {
+  max-height: 210px;
+}
+
+/* Jobs */
+.cr-home-job-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.cr-home-job-icon.is-danger {
+  color: var(--cr-status-danger-fg);
+}
+.cr-home-job-icon.is-success {
+  color: var(--cr-status-success-fg);
+}
+.cr-home-job-icon.is-info {
+  color: var(--cr-status-info-fg);
+}
+
+/* Runs table inside a flush panel */
+.cr-home-runs .cr-table th:first-child,
+.cr-home-runs .cr-table td:first-child {
+  padding-left: var(--cr-panel-pad);
+}
+.cr-home-runs .cr-table td {
+  white-space: nowrap;
+}
+
+/* Existing detail panels adopt the Direction C panel look. */
+.cr-dash-root .cr-card {
+  border-radius: var(--cr-radius-md);
+  box-shadow: none;
+}
+.cr-dash-root .cr-dash-section-title {
+  font-size: var(--cr-fs-lg);
+  font-weight: 600;
+}
+.cr-dash-root .cr-dash-section-desc {
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+}
+.cr-dash-root .cr-dash-figure {
+  font-size: var(--cr-fs-2xl);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.cr-dash-root .cr-dash-kpi-grid {
+  gap: var(--cr-space-4);
+}
+.cr-dash-root .cr-dash-tile {
+  gap: var(--cr-space-2);
+}

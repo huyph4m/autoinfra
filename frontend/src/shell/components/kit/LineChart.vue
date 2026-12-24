@@ -75,8 +75,8 @@ const summary = computed(() => {
       </g>
       <text v-else :x="width / 2" :y="height / 2" text-anchor="middle" class="cr-kit-axis-empty" data-testid="chart-empty">No data</text>
       <g v-for="p in paths" :key="p.id" :data-series="p.id">
-        <path v-if="p.d" :d="p.d" fill="none" :stroke="p.color" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
-        <circle v-for="(dot, i) in p.dots" :key="i" :cx="dot.x" :cy="dot.y" r="3" :fill="p.color" />
+        <path v-if="p.d" :d="p.d" fill="none" :style="{ stroke: p.color }" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+        <circle v-for="(dot, i) in p.dots" :key="i" :cx="dot.x" :cy="dot.y" r="2.5" :style="{ fill: p.color }" />
       </g>
     </svg>
     <ul class="cr-kit-legend" role="list" data-testid="chart-legend">
