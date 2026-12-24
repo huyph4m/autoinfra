@@ -128,7 +128,16 @@ export {
   useToasts,
 } from './composables/toasts'
 
-export { type ShellTheme, applyTheme, toggleTheme, useTheme } from './composables/theme'
+export {
+  type ShellDensity,
+  type ShellTheme,
+  type ThemePreference,
+  applyDensity,
+  applyTheme,
+  resolveTheme,
+  toggleTheme,
+  useTheme,
+} from './composables/theme'
 
 export {
   type DataTableColumn,
@@ -149,6 +158,8 @@ export { default as ErrorBanner } from './components/ErrorBanner.vue'
 export { default as LoadingState } from './components/LoadingState.vue'
 export { default as ModalDialog } from './components/ModalDialog.vue'
 export { default as SchemaForm } from './components/SchemaForm.vue'
+export { default as Icon } from './components/Icon.vue'
+export { ICON_PATHS, hasIcon, resolveIconPath } from './icons/iconPaths'
 export { default as ShellIcon } from './components/ShellIcon.vue'
 export { default as ShellLayout } from './components/ShellLayout.vue'
 export { default as SlideDrawer } from './components/SlideDrawer.vue'
