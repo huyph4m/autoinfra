@@ -48,7 +48,7 @@ const localExpanded = ref<Set<string>>(new Set())
 const localClientPages = ref<Record<string, { offset: number; limit: number }>>({})
 
 const anySimulated = computed(
-  () => props.simulated || props.platforms.some((p) => p.simulated),
+  () => props.simulated || (props.platforms.length > 0 && props.platforms.every((p) => p.simulated)),
 )
 
 function isExpanded(platformId: string): boolean {
@@ -155,10 +155,8 @@ function changeHostPage(platform: CapacityPlatformItem, nextOffset: number, next
         <h2 :id="headingId" class="cr-virt-panel-title">Virtualization capacity</h2>
         <StatusBadge
           v-if="anySimulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-capacity-simulated-badge"
         />
       </div>
@@ -191,13 +189,11 @@ function changeHostPage(platform: CapacityPlatformItem, nextOffset: number, next
               :tone="statusTone(p.status)"
               :data-testid="`capacity-status-${p.platform_id}`"
             />
-            <span class="cr-virt-kind-tag">{{ formatPlatformKindLabel(p.kind) }}</span>
+            <span v-if="!p.simulated" class="cr-virt-kind-tag">{{ formatPlatformKindLabel(p.kind) }}</span>
             <StatusBadge
               v-if="p.simulated"
-              status="info"
-              tone="info"
+              status="simulated"
               label="Simulated"
-              :dot="false"
               :data-testid="`capacity-simulated-${p.platform_id}`"
             />
           </div>
@@ -249,9 +245,9 @@ function changeHostPage(platform: CapacityPlatformItem, nextOffset: number, next
 
         <template v-else>
           <div class="cr-virt-meters-grid">
-            <MeterBar v-bind="buildPlatformCapacityMeters(p).cpu" />
-            <MeterBar v-bind="buildPlatformCapacityMeters(p).memory" />
-            <MeterBar v-bind="buildPlatformCapacityMeters(p).storage" />
+            <MeterBar v-bind="buildPlatformCapacityMeters(p).cpu" :simulated="p.simulated" />
+            <MeterBar v-bind="buildPlatformCapacityMeters(p).memory" :simulated="p.simulated" />
+            <MeterBar v-bind="buildPlatformCapacityMeters(p).storage" :simulated="p.simulated" />
           </div>
 
           <div class="cr-virt-cap-counts" :data-testid="`capacity-counts-${p.platform_id}`">

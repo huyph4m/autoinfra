@@ -27,7 +27,8 @@ const totalIssues = computed(() => props.issues?.total_issues ?? 0)
 
 const anySimulated = computed(() => {
   if (props.simulated) return true
-  return (props.issues?.items ?? []).some((i) => i.simulated)
+  const items = props.issues?.items ?? []
+  return items.length > 0 && items.every((i) => i.simulated)
 })
 
 function severityTone(sev: string): BadgeTone {
@@ -59,10 +60,8 @@ function isExpanded(code: string): boolean {
         />
         <StatusBadge
           v-if="anySimulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-issues-simulated-badge"
         />
       </div>
@@ -134,10 +133,8 @@ function isExpanded(code: string): boolean {
                 <span class="cr-virt-subtle-note">{{ item.platform_name }}</span>
                 <StatusBadge
                   v-if="item.simulated"
-                  status="info"
-                  tone="info"
+                  status="simulated"
                   label="Simulated"
-                  :dot="false"
                 />
                 <RouterLink
                   v-if="item.instance_id"

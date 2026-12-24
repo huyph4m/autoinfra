@@ -241,6 +241,7 @@ test.describe('T60 Scenarios, Templates Gallery, Revisions Diff & Role-Gated App
     await assertAccessible(page)
 
     // Sign out and sign in as `operator` (`range_operator` holds `topology.approve`)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, OPERATOR_LOGIN, USER_PASS)
     await page.goto(`/scenarios/${scenarioId}`)
@@ -289,6 +290,7 @@ test.describe('T60 Scenarios, Templates Gallery, Revisions Diff & Role-Gated App
     await assertAccessible(page)
 
     // Criterion 5: `outsider` in `globex` sees neither `acme` scenario in list nor by address
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, OUTSIDER_LOGIN, USER_PASS)
     await page.goto('/scenarios')

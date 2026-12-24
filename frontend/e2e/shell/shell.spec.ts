@@ -105,6 +105,7 @@ test.describe('T49 web application shell, sign-in, RBAC guards, and accessibilit
     await expect(page.getByTestId('shell-home-view')).toBeVisible()
     await assertAccessible(page)
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await expect(page).toHaveURL(/\/sign-in$/)
     await expect(page.getByTestId('signed-out-banner')).toBeVisible()
@@ -158,13 +159,16 @@ test.describe('T49 web application shell, sign-in, RBAC guards, and accessibilit
     // Keyboard navigation: skip link + rail toggle + theme toggle
     await page.keyboard.press('Tab')
     await expect(page.getByTestId('skip-to-main')).toBeFocused()
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
     // Open self-service password change -> submitting requires ConfirmDialog first
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('open-change-password').click()
     await expect(page.getByTestId('change-password-dialog')).toBeVisible()
     await assertAccessible(page)

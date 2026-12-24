@@ -47,7 +47,8 @@ export function clearToasts(): void {
 export function pushToast(message: string, options: PushToastOptions = {}): number {
   const id = nextToastId++
   const tone = options.tone ?? 'info'
-  const durationMs = options.durationMs ?? (tone === 'error' ? 7000 : 4500)
+  // Toast v2 (§8.6, UX-021): errors and warnings persist until dismissed; others auto-dismiss.
+  const durationMs = options.durationMs ?? (tone === 'error' || tone === 'warning' ? 0 : 5000)
   const item: ToastItem = {
     id,
     tone,

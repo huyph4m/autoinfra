@@ -128,6 +128,7 @@ test.describe('T79 Virtualization Dashboard Screen', () => {
     await expect(page.getByTestId('forbidden-permissions')).toContainText('virtualization.view')
     await assertAccessible(page)
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await expect(page).toHaveURL(/\/sign-in$/)
 
@@ -298,9 +299,11 @@ test.describe('T79 Virtualization Dashboard Screen', () => {
 
     // Criterion 7: Accessibility in both Light and Dark themes
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
@@ -493,6 +496,7 @@ test.describe('T79 Virtualization Dashboard Screen', () => {
       await expect(page.getByTestId('virt-vms-panel')).toContainText('ACME Provisioned Lab 01')
 
       // Criterion 5 (Invariant 16): Sign in as non-admin tenant user `operator` (`acme`)
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('shell-sign-out').click()
       await expect(page).toHaveURL(/\/sign-in$/)
       await signInViaUi(page, OPERATOR_LOGIN, USER_PASS)
@@ -516,12 +520,15 @@ test.describe('T79 Virtualization Dashboard Screen', () => {
 
       // Accessibility check in both themes on tenant restricted view
       await assertAccessible(page)
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('theme-toggle').click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
       await assertAccessible(page)
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('theme-toggle').click()
 
       // Cross-tenant check: `outsider` in `globex` with `virtualization.view` sees 0 VMs and zero `acme` data!
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('shell-sign-out').click()
       await expect(page).toHaveURL(/\/sign-in$/)
       await signInViaUi(page, OUTSIDER_LOGIN, USER_PASS)

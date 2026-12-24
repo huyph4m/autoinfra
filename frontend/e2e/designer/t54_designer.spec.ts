@@ -299,6 +299,7 @@ test.describe('T54 — Designer inside the shell on node definitions & Scenario 
     await page.getByTestId('submit').click()
     await expect(page.getByTestId('revision-tag')).toHaveText('In review')
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, OPERATOR_LOGIN)
     await page.goto(`/designer/${scnId}`)
@@ -311,6 +312,7 @@ test.describe('T54 — Designer inside the shell on node definitions & Scenario 
     await page.keyboard.press('Escape')
 
     // Sign back in as scenario owner `author` (`Right.EDIT`) -> editing approved scenario starts a new draft, diff against r1 shows exact change
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, AUTHOR_LOGIN)
     await page.goto(`/designer/${scnId}`)
@@ -570,6 +572,7 @@ test.describe('T54 — Designer inside the shell on node definitions & Scenario 
     await page.keyboard.press('Escape')
 
     // Switch to dark theme and re-run WCAG contrast & accessibility audit
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)

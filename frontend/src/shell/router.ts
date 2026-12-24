@@ -57,10 +57,14 @@ export function buildShellRoutes(
         component: ShellHomeView,
         meta: { title: 'Overview' },
       })
+      // Landing is resolved in `beforeEnter`, which runs after the global guard has awaited
+      // `auth.initialize()`, so permissions are known (UX-030).
       builtInRoutes.push({
         path: '/',
         name: 'shell-root',
-        redirect: () => {
+        component: ShellHomeView,
+        meta: { title: 'Home' },
+        beforeEnter: () => {
           const reqPerms = dashboardRoute.meta?.requiredPermissions
           const mode = dashboardRoute.meta?.permissionMode ?? 'all'
           if (auth.hasPermissions(reqPerms, mode)) {
@@ -154,6 +158,13 @@ export function createShellRouter(options: CreateShellRouterOptions = {}): {
     }
 
     return true
+  })
+
+  // `document.title` for every route (§6.4); the shell refines it with object names.
+  router.afterEach((to) => {
+    if (typeof document === 'undefined') return
+    const title = typeof to.meta?.title === 'string' && to.meta.title ? to.meta.title : null
+    document.title = title ? `${title} — AutoInfra` : 'AutoInfra'
   })
 
   const unsubscribeExpiry = auth.onSessionExpired((returnPath) => {

@@ -84,7 +84,7 @@ const managedId = `cr-virt-vms-mgd-${useId()}`
 const pageSizeId = `cr-virt-vms-ps-${useId()}`
 
 const anySimulated = computed(
-  () => props.simulated || props.items.some((v) => v.simulated),
+  () => props.simulated || (props.items.length > 0 && props.items.every((v) => v.simulated)),
 )
 
 const hasPrev = computed(() => props.offset > 0)
@@ -120,10 +120,8 @@ function toggleSort(field: string) {
         <h2 :id="headingId" class="cr-virt-panel-title">Provisioned VMs</h2>
         <StatusBadge
           v-if="anySimulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-vms-simulated-badge"
         />
       </div>
@@ -424,10 +422,8 @@ function toggleSort(field: string) {
                 <span>{{ row.platform_name }}</span>
                 <StatusBadge
                   v-if="row.simulated"
-                  status="info"
-                  tone="info"
+                  status="simulated"
                   label="Simulated"
-                  :dot="false"
                 />
               </div>
             </td>

@@ -286,10 +286,12 @@ async function assertAccessible(page: Page) {
 
 async function assertAccessibleInBothThemes(page: Page) {
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
   const toggledTheme = await page.locator('html').getAttribute('data-theme')
   expect(toggledTheme).toBeTruthy()
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
 }
 

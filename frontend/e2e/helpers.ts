@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 export const IDENTITY = {
   principal: 'designer-user',
@@ -14,12 +14,14 @@ export const HEADERS = {
   'X-Test-Projects': IDENTITY.projects,
 }
 
-/** Open the designer on the test-header harness (`:8765`); collect requests that leave the origin. */
+/** Open the designer on the test-header harness (port from playwright.config.ts); collect requests that leave the origin. */
 export async function openDesigner(page: Page, subpath = ''): Promise<{ external: string[] }> {
   const external: string[] = []
+  // The harness port is per worktree (playwright.config.ts), so compare against the project baseURL.
+  const appOrigin = new URL(test.info().project.use.baseURL ?? 'http://127.0.0.1:8765').origin
   page.on('request', (req) => {
     const url = new URL(req.url())
-    if (!['data:', 'blob:'].includes(url.protocol) && url.origin !== 'http://127.0.0.1:8765') {
+    if (!['data:', 'blob:'].includes(url.protocol) && url.origin !== appOrigin) {
       external.push(req.url())
     }
   })

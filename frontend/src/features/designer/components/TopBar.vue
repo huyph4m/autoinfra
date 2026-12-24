@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { authStore } from '../../../shell/auth/store'
 import { counts } from '../model/diagnostics'
 import { useDesigner } from '../state/designer'
+import { designerMode, outlineOpen, setDesignerMode, toggleOutline } from '../state/mode'
 import Icon from './Icon.vue'
 
+/**
+ * Canvas toolbar (UX-AUDIT §8.8 CanvasToolbar, Direction C export 06): one bar with name, save
+ * state, the Edit / Live switch, history and the state-following primary action (UX-023).
+ */
 const d = useDesigner()
 
 const tag = computed(() => {
@@ -52,6 +56,15 @@ const tag = computed(() => {
 
 const c = computed(() => counts(d.diagnostics))
 
+// Primary follows state: unsaved → Save draft, saved draft → Submit for review, approved → Launch.
+const primary = computed<'save' | 'submit' | 'launch'>(() => {
+  if (d.dirty || !d.scenario) return 'save'
+  if (d.scenario.status === 'approved' && d.launchGate.enabled) return 'launch'
+  return 'submit'
+})
+
+const hasLiveRange = computed(() => Boolean(d.activeInstance))
+
 function rename(e: Event) {
   const v = (e.target as HTMLInputElement).value.trim()
   if (v && v !== d.meta.name) d.setName(v)
@@ -60,120 +73,86 @@ function rename(e: Event) {
 </script>
 
 <template>
-  <header class="topbar" data-testid="topbar">
-    <div class="brand" title="Scenario Designer" aria-hidden="true">
-      <Icon name="grid" :size="20" />
+  <header class="topbar dsg-toolbar" data-testid="topbar">
+    <div class="dsg-toolbar-left">
+      <button
+        type="button"
+        class="icon-btn"
+        :aria-pressed="outlineOpen"
+        :aria-label="outlineOpen ? 'Hide outline' : 'Show outline'"
+        :title="outlineOpen ? 'Hide outline' : 'Show outline'"
+        data-testid="toggle-outline"
+        @click="toggleOutline()"
+      >
+        <Icon name="panel-left" :size="18" />
+      </button>
+      <input
+        class="name"
+        :value="d.meta.name"
+        aria-label="Scenario name"
+        data-testid="topology-name"
+        @change="rename"
+      />
+      <span
+        class="status"
+        :class="tag.cls"
+        data-testid="revision-tag"
+        :data-scenario-id="d.scenario?.id ?? undefined"
+        :data-version="d.scenario?.version ?? undefined"
+        :title="tag.title"
+      >
+        {{ tag.text }}
+      </span>
+      <span
+        v-if="d.scenario"
+        class="status st-version"
+        data-testid="scenario-version-pill"
+        :title="`Scenario ${d.scenario.id} · content v${d.scenario.version} · layout v${d.scenario.layout_version}`"
+      >
+        v{{ d.scenario.version }}
+      </span>
+      <span v-if="d.dirty" class="dirty" title="Unsaved changes" data-testid="dirty">
+        <span class="dirty-dot" aria-hidden="true" /> Unsaved changes
+      </span>
+      <span v-else-if="d.scenario" class="dsg-saved" data-testid="saved-state">
+        <Icon name="check" :size="14" /> Saved
+      </span>
+      <span
+        v-if="d.rangeState && designerMode === 'edit'"
+        class="status st-live"
+        data-testid="range-state"
+        title="State of the instance provisioned from this scenario"
+      >
+        instance: {{ d.rangeState }}
+      </span>
     </div>
-    <input
-      class="name"
-      :value="d.meta.name"
-      aria-label="Scenario name"
-      data-testid="topology-name"
-      @change="rename"
-    />
-    <span
-      class="status"
-      :class="tag.cls"
-      data-testid="revision-tag"
-      :data-scenario-id="d.scenario?.id ?? undefined"
-      :data-version="d.scenario?.version ?? undefined"
-      :title="tag.title"
-    >
-      {{ tag.text }}
-    </span>
-    <span
-      v-if="d.scenario"
-      class="status"
-      data-testid="scenario-version-pill"
-      :title="`Scenario ${d.scenario.id} · content v${d.scenario.version} · layout v${d.scenario.layout_version}`"
-    >
-      v{{ d.scenario.version }}
-    </span>
-    <span v-if="d.dirty" class="dirty" title="Unsaved changes" data-testid="dirty">
-      ● unsaved
-    </span>
-    <span
-      v-if="d.rangeState"
-      class="status st-live"
-      data-testid="range-state"
-      title="State of the instance provisioned from this scenario"
-    >
-      instance: {{ d.rangeState }}
-    </span>
-    <span class="spacer" />
-    <div class="group">
+
+    <div class="dsg-mode cr-segmented" role="radiogroup" aria-label="Designer mode" data-testid="designer-mode">
       <button
         type="button"
-        class="btn"
-        title="Add node (N or Tab)"
-        data-testid="add-node"
-        @click="d.toggleCreator()"
+        role="radio"
+        :aria-checked="designerMode === 'edit'"
+        :tabindex="designerMode === 'edit' ? 0 : -1"
+        data-testid="mode-edit"
+        @click="setDesignerMode('edit')"
       >
-        <Icon name="plus" :size="16" /> Add node
+        <Icon name="edit" :size="16" /> Edit
       </button>
       <button
         type="button"
-        class="btn"
-        title="Connect two nodes (C)"
-        aria-label="Connect nodes"
-        data-testid="connect-nodes"
-        :disabled="d.topoNodes.length < 2"
-        @click="d.openDialog('connect')"
+        role="radio"
+        :aria-checked="designerMode === 'live'"
+        :tabindex="designerMode === 'live' ? 0 : -1"
+        :disabled="!hasLiveRange"
+        :title="hasLiveRange ? 'Runtime state and range controls' : 'Launch a range from this scenario to see it live'"
+        data-testid="mode-live"
+        @click="setDesignerMode('live')"
       >
-        <Icon name="network" :size="16" /> <span class="lbl">Connect</span>
-      </button>
-      <button
-        type="button"
-        class="btn"
-        title="Add a sticky note"
-        aria-label="Add note"
-        data-testid="add-note"
-        @click="d.addNote()"
-      >
-        <Icon name="note" :size="16" /> <span class="lbl">Note</span>
-      </button>
-      <button
-        type="button"
-        class="btn"
-        title="Templates"
-        aria-label="Templates"
-        data-testid="open-templates"
-        @click="d.openDialog('templates')"
-      >
-        <Icon name="grid" :size="16" /> <span class="lbl">Templates</span>
-      </button>
-      <button
-        type="button"
-        class="btn"
-        title="Open a scenario"
-        aria-label="Open a scenario"
-        data-testid="open-topology"
-        @click="d.openDialog('open')"
-      >
-        <Icon name="open" :size="16" /> <span class="lbl">Open</span>
-      </button>
-      <button
-        type="button"
-        class="btn"
-        title="Revisions and diff"
-        aria-label="Revisions"
-        data-testid="open-revisions"
-        @click="d.openDialog('revisions')"
-      >
-        <Icon name="history" :size="16" /> <span class="lbl">Revisions</span>
-      </button>
-      <button
-        type="button"
-        class="btn"
-        title="Import / export YAML, JSON, or scenario package"
-        aria-label="Import or export"
-        data-testid="open-import"
-        @click="d.openDialog('import')"
-      >
-        <Icon name="file" :size="16" /> <span class="lbl">Import / export</span>
+        <Icon name="live" :size="16" /> Live
       </button>
     </div>
-    <div class="group">
+
+    <div class="dsg-toolbar-right">
       <button
         type="button"
         class="icon-btn"
@@ -196,54 +175,59 @@ function rename(e: Event) {
       >
         <Icon name="redo" />
       </button>
+      <span class="dsg-sep" aria-hidden="true" />
       <button
         type="button"
-        class="icon-btn"
-        title="Fit view (1)"
-        aria-label="Fit view"
-        data-testid="fit-view"
-        @click="d.viewport?.fit()"
-      >
-        <Icon name="fit" />
-      </button>
-    </div>
-    <div class="group">
-      <button
-        type="button"
-        class="btn"
+        class="btn btn-quiet btn-icon-only"
         :class="{ on: d.problemsOpen }"
+        :aria-pressed="d.problemsOpen"
+        title="Problems"
         data-testid="toggle-problems"
         @click="d.problemsOpen = !d.problemsOpen"
       >
-        <Icon name="alert" :size="16" /> Problems
+        <Icon name="alert" :size="16" />
+        <span class="cr-sr-only">Problems</span>
         <span v-if="c.error" class="badge b-error">{{ c.error }}</span>
         <span v-if="c.warning" class="badge b-warning">{{ c.warning }}</span>
       </button>
       <button
         type="button"
-        class="btn"
+        class="btn btn-quiet btn-icon-only"
         :class="{ on: d.executionsOpen }"
+        :aria-pressed="d.executionsOpen"
         title="Executions history and step timelines"
         data-testid="toggle-executions"
         @click="d.toggleExecutions()"
       >
-        <Icon name="list" :size="16" /> Executions
+        <Icon name="list" :size="16" />
+        <span class="cr-sr-only">Executions</span>
         <span v-if="d.scenarioExecutions.length > 0" class="badge b-exec-count" data-testid="executions-count">
           {{ d.scenarioExecutions.length }}
         </span>
       </button>
       <button
         type="button"
-        class="btn"
+        class="btn btn-quiet"
         :disabled="d.validating"
         data-testid="validate"
         @click="d.validate()"
       >
-        <Icon name="check" :size="16" /> Validate
+        <Icon name="check-circle" :size="16" /> Validate
       </button>
       <button
         type="button"
+        class="btn btn-quiet"
+        title="Revisions and diff"
+        data-testid="open-revisions"
+        @click="d.openDialog('revisions')"
+      >
+        <Icon name="history" :size="16" /> Revisions
+      </button>
+      <span class="dsg-sep" aria-hidden="true" />
+      <button
+        type="button"
         class="btn"
+        :class="{ primary: primary === 'save' }"
         :disabled="d.saving"
         data-testid="save"
         @click="d.save()"
@@ -263,12 +247,13 @@ function rename(e: Event) {
       <button
         v-else
         type="button"
-        class="btn primary"
+        class="btn"
+        :class="{ primary: primary === 'submit' }"
         :disabled="d.saving || d.validating"
         data-testid="submit"
         @click="d.submitForReview()"
       >
-        <Icon name="play" :size="14" /> Submit for review
+        <Icon name="arrow-right" :size="16" /> Submit for review
       </button>
       <span
         class="launch-gate-wrap"
@@ -278,36 +263,16 @@ function rename(e: Event) {
         <button
           type="button"
           class="btn launch-btn"
+          :class="{ primary: primary === 'launch' }"
           :disabled="!d.launchGate.enabled || d.opBusy"
           :title="d.launchGate.reason"
           :data-disabled-reason="!d.launchGate.enabled ? d.launchGate.reason : undefined"
           data-testid="open-launch"
           @click="d.openLaunchDialog()"
         >
-          <Icon name="rocket" :size="15" /> Launch
+          <Icon name="rocket" :size="16" /> Launch
         </button>
       </span>
     </div>
-    <button
-      type="button"
-      class="icon-btn"
-      title="Keyboard shortcuts (?)"
-      aria-label="Keyboard shortcuts"
-      data-testid="open-shortcuts"
-      @click="d.openDialog('shortcuts')"
-    >
-      <Icon name="keyboard" />
-    </button>
-    <button
-      v-if="authStore.state.nonProductionHeaderMode && !authStore.isAuthenticated.value"
-      type="button"
-      class="icon-btn"
-      title="Identity"
-      aria-label="Identity"
-      data-testid="identity"
-      @click="d.openDialog('identity')"
-    >
-      <Icon name="user" />
-    </button>
   </header>
 </template>

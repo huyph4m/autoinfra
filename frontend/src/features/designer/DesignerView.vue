@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import './designer.css'
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import './designer-c.css'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authStore } from '../../shell/auth/store'
 import Canvas from './components/Canvas.vue'
+import CanvasToolbar from './components/CanvasToolbar.vue'
 import ConnectDialog from './components/ConnectDialog.vue'
 import ExecutionsDrawer from './components/ExecutionsDrawer.vue'
 import IdentityDialog from './components/IdentityDialog.vue'
@@ -14,6 +16,7 @@ import LinkDetails from './components/LinkDetails.vue'
 import NodeCreator from './components/NodeCreator.vue'
 import NodeDetails from './components/NodeDetails.vue'
 import OpenDialog from './components/OpenDialog.vue'
+import OutlinePanel from './components/OutlinePanel.vue'
 import ProblemsDrawer from './components/ProblemsDrawer.vue'
 import RevisionsDialog from './components/RevisionsDialog.vue'
 import ShortcutsDialog from './components/ShortcutsDialog.vue'
@@ -21,6 +24,8 @@ import TemplatesGallery from './components/TemplatesGallery.vue'
 import Toasts from './components/Toasts.vue'
 import TopBar from './components/TopBar.vue'
 import { setDesignerRouteSync, useDesigner } from './state/designer'
+import { designerMode, modeChosen, outlineOpen, setDesignerMode, syncOutlineForContent } from './state/mode'
+import { usePageObject } from '../../shell/navigation/breadcrumbs'
 
 const d = useDesigner()
 const route = useRoute()
@@ -219,14 +224,48 @@ watch(
 
 watch(
   () => d.scenario?.id,
-  () => void d.refreshLive(),
+  () => {
+    modeChosen.value = false
+    void d.refreshLive()
+  },
 )
+
+watch(
+  () => [d.scenario?.id ?? null, d.legacyRevision?.id ?? null] as const,
+  () => syncOutlineForContent(d.topoNodes.length > 0),
+  { immediate: true },
+)
+
+// Live mode follows the launched range unless the user picked a mode (UX-013, A3 item 4).
+watch(
+  () => d.activeInstance?.id ?? null,
+  (id) => {
+    if (id && !modeChosen.value) setDesignerMode('live', false)
+    if (!id) setDesignerMode('edit', false)
+  },
+  { immediate: true },
+)
+
+if (route.query.mode === 'live') setDesignerMode('live')
+
+const showExecutionBar = computed(
+  () => designerMode.value === 'live' || (!d.activeInstance && Boolean(d.runtimeError)),
+)
+
+usePageObject(() => ({
+  trail: [
+    { label: 'Scenarios', to: '/scenarios' },
+    ...(d.scenario ? [{ label: d.meta.name || d.scenario.title, to: `/scenarios/${d.scenario.id}` }] : []),
+  ],
+  title: 'Designer',
+  tab: designerMode.value === 'live' ? 'Live' : undefined,
+}))
 </script>
 
 <template>
-  <div class="app designer-root" data-testid="designer-root">
+  <div class="app designer-root" :class="`is-${designerMode}`" data-testid="designer-root">
     <TopBar />
-    <InstanceExecutionBar />
+    <InstanceExecutionBar v-if="showExecutionBar" />
 
     <!-- Optimistic Concurrency Version Conflict Banner (T47 / T54 Criterion 2) -->
     <div
@@ -265,8 +304,12 @@ watch(
     </div>
 
     <div class="workspace">
+      <OutlinePanel v-if="outlineOpen" />
       <div class="main">
-        <Canvas />
+        <div class="dsg-canvas-area">
+          <Canvas />
+          <CanvasToolbar />
+        </div>
         <ProblemsDrawer v-if="d.problemsOpen" />
       </div>
       <NodeCreator v-if="d.panel === 'creator'" />

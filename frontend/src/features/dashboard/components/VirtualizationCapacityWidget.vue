@@ -224,10 +224,8 @@ function hostStateTone(state: string): BadgeTone {
               </span>
               <StatusBadge
                 v-if="platform.simulated"
-                status="info"
-                tone="info"
+                status="simulated"
                 label="Simulated"
-                :dot="false"
                 :data-testid="`virt-platform-simulated-${platform.platform_id}`"
               />
               <span
@@ -287,6 +285,7 @@ function hostStateTone(state: string): BadgeTone {
                 :data-testid="`virt-meter-cpu-${platform.platform_id}`"
               >
                 <MeterBar
+                  :simulated="platform.simulated"
                   label="CPU"
                   :used="platform.cpu_used_mhz"
                   :capacity="platform.cpu_capacity_mhz"
@@ -308,6 +307,7 @@ function hostStateTone(state: string): BadgeTone {
                 :data-testid="`virt-meter-memory-${platform.platform_id}`"
               >
                 <MeterBar
+                  :simulated="platform.simulated"
                   label="Memory"
                   :used="platform.memory_used_mb"
                   :capacity="platform.memory_capacity_mb"
@@ -332,6 +332,7 @@ function hostStateTone(state: string): BadgeTone {
                 :data-testid="`virt-meter-storage-${platform.platform_id}`"
               >
                 <MeterBar
+                  :simulated="platform.simulated"
                   label="Storage"
                   :used="platform.storage_used_bytes"
                   :capacity="platform.storage_capacity_bytes"

@@ -295,10 +295,8 @@ function powerStateMeta(powerState: string): {
                   <span>{{ row.platform_name }}</span>
                   <StatusBadge
                     v-if="row.simulated"
-                    status="info"
-                    tone="info"
+                    status="simulated"
                     label="Simulated"
-                    :dot="false"
                     :data-testid="`prov-vm-simulated-${row.moid}`"
                   />
                 </div>

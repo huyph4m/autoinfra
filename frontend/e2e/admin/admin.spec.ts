@@ -95,6 +95,7 @@ async function signInViaUi(page: Page, login: string, password: string) {
 }
 
 async function signOutViaUi(page: Page) {
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('shell-sign-out').click()
   await expect(page).toHaveURL(/\/sign-in$/)
 }
@@ -149,9 +150,11 @@ test.describe('T63 Administration Suite (Users, Roles, Connections, Health, Defi
     await assertAccessible(page)
 
     // Dark-mode WCAG check on Users screen
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
 
     // 1. Disabling the sole platform administrator is confirmed then blocked with clear reason
@@ -299,6 +302,10 @@ test.describe('T63 Administration Suite (Users, Roles, Connections, Health, Defi
     await expect(page.getByTestId('nav-item-admin-health')).toHaveCount(0)
     await expect(page.getByTestId('nav-item-admin-definitions')).toHaveCount(0)
     await expect(page.getByTestId('nav-item-admin-vpn')).toHaveCount(0)
+    // Rail v2 consolidated items (UX-AUDIT §6.2) stay hidden without their permissions too.
+    await expect(page.getByTestId('nav-item-users-roles')).toHaveCount(0)
+    await expect(page.getByTestId('nav-item-integrations')).toHaveCount(0)
+    await expect(page.getByTestId('nav-item-catalog')).toHaveCount(0)
     await expect(page.getByTestId('nav-item-designer')).toHaveCount(0)
     await expect(page.getByTestId('nav-item-dashboard')).toHaveCount(0)
 

@@ -79,8 +79,10 @@ async function assertAccessible(page: Page) {
 
 async function assertAccessibleInBothThemes(page: Page) {
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
 }
 
@@ -696,6 +698,7 @@ test.describe('T78 Add-a-Virtualization-Platform Wizard & Platform Management Sc
         await expect(page).toHaveURL(/\/forbidden/)
       }
 
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('shell-sign-out').click()
       await expect(page).toHaveURL(/\/sign-in/)
     }

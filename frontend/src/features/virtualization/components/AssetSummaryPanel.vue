@@ -31,10 +31,8 @@ const headingId = `cr-virt-summary-h-${useId()}`
         <h2 :id="headingId" class="cr-virt-panel-title">Asset summary</h2>
         <StatusBadge
           v-if="simulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-summary-simulated-badge"
         />
       </div>
@@ -112,10 +110,8 @@ const headingId = `cr-virt-summary-h-${useId()}`
           <h3 class="cr-virt-summary-group-title">{{ group.label }}</h3>
           <StatusBadge
             v-if="group.simulated"
-            status="info"
-            tone="info"
+            status="simulated"
             label="Simulated"
-            :dot="false"
             :data-testid="`asset-summary-type-simulated-${group.kind}`"
           />
         </div>

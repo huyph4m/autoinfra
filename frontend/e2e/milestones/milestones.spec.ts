@@ -53,6 +53,7 @@ async function signInViaUi(page: Page, login: string, password = USER_PASS) {
 }
 
 async function signOutViaUi(page: Page) {
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('shell-sign-out').click()
   await expect(page.getByTestId('sign-in-view')).toBeVisible()
 }

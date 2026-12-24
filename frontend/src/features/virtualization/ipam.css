@@ -1,0 +1,431 @@
+/* Virtualization › IPAM — Direction C (export 10). Global, prefixed `cr-ipam-*`. */
+
+.cr-ipam-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-4);
+  min-width: 0;
+}
+
+/* Command row: pill sub-tabs left, verbs right */
+.cr-ipam-commandrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2) var(--cr-space-4);
+  padding-bottom: var(--cr-space-2);
+  border-bottom: 1px solid var(--cr-border-subtle);
+}
+.cr-ipam-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-1);
+}
+.cr-subtab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--cr-control-h-sm);
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--cr-radius-sm);
+  background: transparent;
+  color: var(--cr-text-secondary);
+  font: inherit;
+  font-size: var(--cr-fs-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+.cr-subtab-btn:hover {
+  background: var(--cr-surface-hover);
+  color: var(--cr-text-primary);
+}
+.cr-subtab-btn:focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 2px;
+}
+.cr-subtab-btn.is-active {
+  background: var(--cr-accent-subtle);
+  color: var(--cr-text-primary);
+  font-weight: 600;
+}
+.cr-subtab-count {
+  font-size: var(--cr-fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--cr-text-secondary);
+}
+.cr-subtab-count.is-alert {
+  color: var(--cr-status-danger-fg);
+  font-weight: 600;
+}
+.cr-ipam-verbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-1);
+}
+
+/* Find + compact summary strip */
+.cr-ipam-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-2) var(--cr-space-6);
+}
+.cr-ipam-find-form {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  flex: 0 1 420px;
+  min-width: 260px;
+  color: var(--cr-text-tertiary);
+}
+.cr-ipam-find-form .cr-input {
+  flex: 1;
+  min-width: 0;
+}
+.cr-ipam-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-1) var(--cr-space-6);
+  margin: 0;
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+}
+.cr-ipam-kpis > div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.cr-ipam-kpis dt {
+  color: var(--cr-text-tertiary);
+}
+.cr-ipam-kpis dt::after {
+  content: ':';
+}
+.cr-ipam-kpis dd {
+  margin: 0;
+}
+.cr-ipam-kpis .cr-num {
+  color: var(--cr-text-primary);
+  font-weight: 600;
+}
+.cr-ipam-kpis .is-alert .cr-num {
+  color: var(--cr-status-danger-fg);
+}
+
+/* Subnets panel */
+.cr-ipam-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-1) 0;
+}
+.cr-ipam-filter .cr-input {
+  width: 200px;
+  min-height: var(--cr-control-h-sm);
+}
+.cr-ipam-filter .cr-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+  white-space: nowrap;
+}
+.cr-ipam-table td {
+  vertical-align: middle;
+}
+.cr-ipam-table tr.is-selected td {
+  background: var(--cr-accent-subtle);
+}
+.cr-ipam-table tr.is-selected td:first-child {
+  box-shadow: inset 2px 0 0 var(--cr-accent);
+}
+.cr-ipam-cidr {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cr-text-link);
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-fs-md);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cr-ipam-cidr:hover {
+  text-decoration: underline;
+}
+.cr-ipam-cidr:focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.cr-ipam-name {
+  display: block;
+  max-width: 200px;
+  overflow-wrap: anywhere;
+  color: var(--cr-text-primary);
+}
+.cr-ipam-table th,
+.cr-ipam-table td {
+  padding-left: var(--cr-space-2);
+  padding-right: var(--cr-space-2);
+}
+.cr-ipam-table th:first-child,
+.cr-ipam-table td:first-child {
+  padding-left: var(--cr-space-4);
+}
+.cr-ipam-user {
+  display: block;
+  max-width: 200px;
+  margin-top: 2px;
+}
+.cr-ipam-user .cr-status-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cr-ipam-util-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+}
+.cr-ipam-util {
+  display: flex;
+  flex: none;
+  width: 88px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--cr-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--cr-border-subtle);
+}
+.cr-ipam-util > span {
+  display: block;
+  height: 100%;
+}
+.cr-ipam-util .is-used {
+  background: var(--cr-viz-2);
+}
+.cr-ipam-util .is-reserved {
+  background: var(--cr-viz-5);
+}
+.cr-ipam-util .is-transient {
+  background: var(--cr-viz-3);
+}
+.cr-ipam-util .is-conflict {
+  background: var(--cr-status-danger-solid);
+}
+/* §9.9: simulated measures are hatched violet beyond the measured fill. */
+.cr-ipam-util.is-sim {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--cr-status-sim-solid) 0 2px,
+    transparent 2px 5px
+  );
+  background-color: var(--cr-status-sim-bg);
+}
+.cr-ipam-util-text {
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-fs-sm);
+  white-space: nowrap;
+}
+
+/* Lower row: address map + conflicts and holds */
+.cr-ipam-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr);
+  gap: var(--cr-space-4);
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .cr-ipam-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cr-ipam-muted {
+  margin: 0;
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-fs-sm);
+}
+.cr-ipam-map-layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--cr-space-5);
+  align-items: start;
+}
+.cr-ipam-map-note {
+  max-width: calc(16 * 14px + 15 * 3px);
+  margin-top: var(--cr-space-2);
+}
+@media (max-width: 760px) {
+  .cr-ipam-map-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cr-ipam-map {
+  display: grid;
+  grid-template-columns: repeat(16, 14px);
+  gap: 3px;
+}
+.cr-ipam-cell {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--cr-border-default);
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+}
+.cr-ipam-cell.is-used,
+.cr-ipam-swatch.is-used {
+  background: var(--cr-viz-2);
+  border-color: var(--cr-viz-2);
+}
+.cr-ipam-cell.is-reserved,
+.cr-ipam-swatch.is-reserved {
+  background: var(--cr-viz-5);
+  border-color: var(--cr-viz-5);
+}
+.cr-ipam-cell.is-transient,
+.cr-ipam-swatch.is-transient {
+  background: var(--cr-viz-3);
+  border-color: var(--cr-viz-3);
+}
+.cr-ipam-cell.is-conflict,
+.cr-ipam-swatch.is-conflict {
+  background: var(--cr-status-danger-solid);
+  border-color: var(--cr-status-danger-solid);
+}
+.cr-ipam-cell.is-network,
+.cr-ipam-swatch.is-network {
+  background: var(--cr-viz-8);
+  border-color: var(--cr-viz-8);
+}
+.cr-ipam-map.is-sim .cr-ipam-cell.is-used {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--cr-status-sim-solid) 0 2px,
+    transparent 2px 4px
+  );
+}
+.cr-ipam-cell:hover {
+  border-color: var(--cr-text-secondary);
+}
+.cr-ipam-cell.is-active {
+  outline: 2px solid var(--cr-text-primary);
+  outline-offset: 1px;
+}
+.cr-ipam-cell:focus-visible {
+  outline: 2px solid var(--cr-focus-ring);
+  outline-offset: 1px;
+}
+.cr-ipam-map-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-4);
+  min-width: 0;
+}
+.cr-ipam-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 var(--cr-space-3);
+  list-style: none;
+  border-bottom: 1px solid var(--cr-border-subtle);
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+}
+.cr-ipam-legend li {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--cr-space-2);
+}
+.cr-ipam-legend .cr-num {
+  color: var(--cr-text-primary);
+}
+.cr-ipam-swatch {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--cr-border-default);
+  border-radius: 2px;
+}
+.cr-ipam-selected-head {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  margin: 0 0 var(--cr-space-2);
+  font-size: var(--cr-fs-lg);
+  font-weight: 600;
+  color: var(--cr-text-primary);
+}
+.cr-ipam-selected .cr-property-grid {
+  grid-template-columns: 90px minmax(0, 1fr);
+  font-size: var(--cr-fs-sm);
+}
+
+/* Conflicts and holds */
+.cr-ipam-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  margin-bottom: var(--cr-space-3);
+  padding: var(--cr-space-3);
+  border: 1px solid var(--cr-status-danger-border);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-status-danger-bg);
+}
+.cr-ipam-conflict-head {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  margin: 0;
+  color: var(--cr-status-danger-fg);
+  font-weight: 600;
+}
+.cr-ipam-conflict-time {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+}
+.cr-ipam-conflict-body {
+  margin: 0;
+  color: var(--cr-text-primary);
+  font-size: var(--cr-fs-sm);
+}
+.cr-ipam-subhead {
+  margin: var(--cr-space-3) 0 var(--cr-space-2);
+  font-size: var(--cr-fs-sm);
+  font-weight: 600;
+  color: var(--cr-text-secondary);
+}
+.cr-ipam-holds {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cr-ipam-holds li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--cr-space-3);
+  padding: var(--cr-space-2) 0;
+  border-bottom: 1px solid var(--cr-border-subtle);
+  font-size: var(--cr-fs-sm);
+}
+.cr-ipam-holds li:last-child {
+  border-bottom: 0;
+}
+.cr-ipam-hold-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cr-text-secondary);
+  text-align: right;
+}

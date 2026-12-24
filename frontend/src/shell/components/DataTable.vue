@@ -36,6 +36,8 @@ const props = withDefaults(
     emptyDescription?: string
     caption?: string
     pageSizeOptions?: readonly number[]
+    /** Row key of the selected row (inspector binding); highlights it with the selected surface. */
+    selectedKey?: string
   }>(),
   {
     total: undefined,
@@ -54,6 +56,7 @@ const props = withDefaults(
     emptyDescription: undefined,
     caption: 'Workspace records table',
     pageSizeOptions: () => [10, 25, 50, 100],
+    selectedKey: undefined,
   },
 )
 
@@ -153,6 +156,15 @@ function resolveKey(row: T, index: number): string {
   return v !== undefined && v !== null ? String(v) : String(index)
 }
 
+// DataTable v2 (UX-020): clickable rows are focusable and open with Enter or Space.
+function onRowKeydown(event: KeyboardEvent, row: T) {
+  if (!props.clickableRows || event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    emit('row-click', row)
+  }
+}
+
 function sortIconFor(key: string): string {
   const parsed = parseSortToken(props.sort)
   if (!parsed || parsed.key !== key) return 'sort'
@@ -181,11 +193,11 @@ function sortIconFor(key: string): string {
         />
       </div>
 
-      <div v-if="$slots.filters" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+      <div v-if="$slots.filters" class="cr-cluster">
         <slot name="filters" />
       </div>
 
-      <div v-if="$slots['toolbar-actions']" style="margin-left: auto; display: flex; gap: 8px">
+      <div v-if="$slots['toolbar-actions']" class="cr-cluster" style="margin-left: auto">
         <slot name="toolbar-actions" />
       </div>
     </div>
@@ -232,7 +244,7 @@ function sortIconFor(key: string): string {
               </button>
               <span v-else>{{ col.label }}</span>
             </th>
-            <th v-if="$slots['row-actions']" scope="col" style="text-align: right">
+            <th v-if="$slots['row-actions']" scope="col" class="cr-col-actions">
               Actions
             </th>
           </tr>
@@ -241,9 +253,11 @@ function sortIconFor(key: string): string {
           <tr
             v-for="(row, idx) in displayedItems"
             :key="resolveKey(row, idx)"
-            :class="{ clickable: props.clickableRows }"
+            :class="{ clickable: props.clickableRows, 'is-selected': props.selectedKey !== undefined && resolveKey(row, idx) === props.selectedKey }"
+            :tabindex="props.clickableRows ? 0 : undefined"
             data-testid="data-table-row"
             @click="props.clickableRows ? emit('row-click', row) : undefined"
+            @keydown="onRowKeydown($event, row)"
           >
             <td
               v-for="col in props.columns"
@@ -254,7 +268,7 @@ function sortIconFor(key: string): string {
                 {{ readCellValue(row, col) ?? '—' }}
               </slot>
             </td>
-            <td v-if="$slots['row-actions']" style="text-align: right; white-space: nowrap" @click.stop>
+            <td v-if="$slots['row-actions']" class="cr-col-actions" @click.stop @keydown.stop>
               <slot name="row-actions" :row="row" />
             </td>
           </tr>
@@ -265,12 +279,11 @@ function sortIconFor(key: string): string {
     <div class="cr-table-footer" data-testid="data-table-footer">
       <span data-testid="data-table-summary">{{ showingRange }}</span>
       <div class="cr-pagination-controls">
-        <label :for="pageSizeId" style="margin: 0; flex-direction: row; align-items: center; gap: 6px; font-size: 12.5px">
+        <label :for="pageSizeId">
           <span>{{ t('table.pageSize') }}</span>
           <select
             :id="pageSizeId"
             :value="props.limit"
-            style="padding: 3px 6px; font-size: 12.5px; border-radius: 6px"
             data-testid="data-table-limit"
             @change="onPageSizeChange"
           >

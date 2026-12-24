@@ -8,8 +8,8 @@ import { applyTheme, useTheme } from './shell/composables/theme'
 import { SHELL_FEATURES_KEY, createShellRouter } from './shell/router'
 import './styles.css'
 
-const { theme } = useTheme()
-applyTheme(theme.value)
+const { preference } = useTheme()
+applyTheme(preference.value)
 
 const { router, features } = createShellRouter()
 

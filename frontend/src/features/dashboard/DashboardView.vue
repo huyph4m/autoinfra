@@ -1,16 +1,29 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   DataTable,
   EmptyState,
   ErrorBanner,
+  Icon,
+  LiveIndicator,
   LoadingState,
   ShellIcon,
   StatusBadge,
+  formatClock,
   t,
+  useAuth,
+  useApprovals,
   type DataTableColumn,
 } from '../../shell'
+import HomeCapacityPanel from './components/home/HomeCapacityPanel.vue'
+import HomeDecisionsPanel from './components/home/HomeDecisionsPanel.vue'
+import HomeJobsPanel from './components/home/HomeJobsPanel.vue'
+import HomePlatformHealthPanel from './components/home/HomePlatformHealthPanel.vue'
+import HomeRangesPanel from './components/home/HomeRangesPanel.vue'
+import HomeRunsPanel from './components/home/HomeRunsPanel.vue'
+import HomeUtilizationPanel from './components/home/HomeUtilizationPanel.vue'
+import type { UtilizationRange } from '../virtualization/types'
 import ActiveUsersDrawer from './components/ActiveUsersDrawer.vue'
 import CapacityQuotaPanel from './components/CapacityQuotaPanel.vue'
 import DashboardKpiGrid from './components/DashboardKpiGrid.vue'
@@ -82,25 +95,64 @@ async function onTenantFilterChange(event: Event) {
   }
 }
 
-const streamBadge = computed(() => {
-  const st = dash.stream.state.value
-  if (st === 'open' || st === 'connecting' || st === 'reconnecting') {
-    return { status: 'active', tone: 'success' as const, label: 'Live stream active' }
-  }
-  if (st === 'error') {
-    return { status: 'degraded', tone: 'warning' as const, label: 'Stream reconnecting' }
-  }
-  return { status: 'neutral', tone: 'neutral' as const, label: 'Stream idle' }
+// Direction C Home (export 04): live indicator, time range, decisions and platform truth.
+const auth = useAuth()
+const approvals = useApprovals()
+const nowMs = ref(Date.now())
+let clock: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  clock = setInterval(() => (nowMs.value = Date.now()), 30_000)
+})
+onBeforeUnmount(() => {
+  if (clock) clearInterval(clock)
 })
 
-const subtitleText = computed(() => {
-  const s = summary.value
-  if (!s) return t('dashboard.subtitlePlatform')
-  if (s.scope.mode === 'platform' && !s.scope.tenant) {
-    return t('dashboard.subtitlePlatform')
-  }
-  return t('dashboard.subtitleTenant', { tenant: s.scope.tenant ?? 'tenant' })
+const timeRange = ref<UtilizationRange>('24h')
+const TIME_RANGES: { value: UtilizationRange; label: string }[] = [
+  { value: '1h', label: '1 h' },
+  { value: '24h', label: '24 h' },
+  { value: '7d', label: '7 d' },
+  { value: '30d', label: '30 d' },
+]
+
+const liveState = computed<'live' | 'reconnecting' | 'idle'>(() => {
+  const st = dash.stream.state.value
+  if (st === 'open' || st === 'connecting' || st === 'reconnecting') return 'live'
+  if (st === 'error') return 'reconnecting'
+  return 'idle'
 })
+const updatedClock = computed(() => (summary.value ? formatClock(summary.value.generated_at, true) : '—'))
+const liveLabel = computed(() =>
+  liveState.value === 'live' ? `Live · updated ${updatedClock.value}` : liveState.value === 'reconnecting' ? 'Reconnecting…' : `Updated ${updatedClock.value}`,
+)
+const panelLiveLabel = computed(() =>
+  liveState.value === 'live' && summary.value ? `Live · ${formatClock(summary.value.generated_at)}` : liveLabel.value,
+)
+
+const platformList = computed(() => summary.value?.virtualization_capacity?.platforms ?? null)
+const platformSummaryText = computed(() => {
+  const list = platformList.value
+  if (!list || list.length === 0) return null
+  const sim = list.filter((p) => p.simulated).length
+  const live = list.length - sim
+  const parts: string[] = []
+  if (live) parts.push(`${live} live ${live === 1 ? 'platform' : 'platforms'}`)
+  if (sim) parts.push(`${sim} simulated`)
+  return parts.join(', ')
+})
+const scopeText = computed(() => {
+  const s = summary.value
+  if (!s) return null
+  if (s.scope.mode === 'platform' && !s.scope.tenant) return 'all tenants'
+  return `tenant ${s.scope.tenant}`
+})
+const homeSubtitle = computed(() =>
+  ['Operations overview', scopeText.value, platformSummaryText.value].filter(Boolean).join(' · '),
+)
+const canLaunch = computed(() => auth.hasPermission('reservation.create') && auth.hasPermission('range.provision'))
+const canSeeUtilization = computed(
+  () => auth.hasPermission('virtualization.view') && Boolean(summary.value?.virtualization_capacity),
+)
 
 // Client-side pagination states for dashboard tables (keeps DOM bounded even at 10,000+ records)
 const integSearch = ref('')
@@ -189,46 +241,36 @@ function focusOrphansSection() {
 
 <template>
   <div class="cr-dash-root" data-testid="dashboard-view">
-    <header class="cr-page-header cr-dash-header">
-      <div>
-        <div class="cr-dash-title-row">
-          <h1>{{ t('dashboard.title') }}</h1>
-          <StatusBadge
-            :status="streamBadge.status"
-            :tone="streamBadge.tone"
-            :label="streamBadge.label"
-            data-testid="dashboard-stream-status"
-          />
-          <StatusBadge
-            v-if="summary"
-            status="info"
-            tone="info"
-            :label="
-              summary.scope.mode === 'platform' && !summary.scope.tenant
-                ? 'Scope: Platform'
-                : `Tenant: ${summary.scope.tenant}`
-            "
-            :dot="false"
+    <header class="cr-home-header">
+      <div class="cr-home-titles">
+        <h1>{{ t('dashboard.title') }}</h1>
+        <p class="cr-home-sub">{{ homeSubtitle }}</p>
+        <p v-if="summary" class="cr-home-meta">
+          <span
+            class="cr-home-scope"
             data-testid="dashboard-scope-badge"
-          />
-        </div>
-        <p>{{ subtitleText }}</p>
-        <p v-if="summary" class="cr-dash-generated" data-testid="dashboard-generated-at">
-          Snapshot at {{ formatUtcTimestamp(summary.generated_at) }} · seq #{{ formatCount(summary.last_seq) }}
+          >{{
+            summary.scope.mode === 'platform' && !summary.scope.tenant
+              ? 'Scope: Platform'
+              : `Tenant: ${summary.scope.tenant}`
+          }}</span>
+          <span data-testid="dashboard-generated-at">
+            Snapshot {{ formatUtcTimestamp(summary.generated_at) }} · seq #{{ formatCount(summary.last_seq) }}
+          </span>
         </p>
       </div>
 
-      <div class="cr-dash-controls">
+      <div class="cr-home-controls">
+        <LiveIndicator :state="liveState" :label="liveLabel" test-id="dashboard-stream-status" />
+
         <!-- Platform-administrator-only tenant filter (Criterion 4) -->
         <div
           v-if="dash.showTenantFilter.value"
-          class="cr-dash-filter-box"
+          class="cr-home-filter"
           data-testid="dashboard-tenant-filter-wrap"
         >
-          <label :for="tenantSelectId" class="cr-dash-filter-label">
-            <ShellIcon name="filter" :size="14" />
-            <span>{{ t('dashboard.tenantFilterLabel') }}</span>
-          </label>
+          <label :for="tenantSelectId" class="cr-sr-only">{{ t('dashboard.tenantFilterLabel') }}</label>
+          <Icon name="filter" :size="16" />
           <select
             :id="tenantSelectId"
             class="cr-select cr-dash-tenant-select"
@@ -247,16 +289,41 @@ function focusOrphansSection() {
           </select>
         </div>
 
+        <div class="cr-segmented" role="radiogroup" aria-label="Time range" data-testid="home-time-range">
+          <button
+            v-for="r in TIME_RANGES"
+            :key="r.value"
+            type="button"
+            role="radio"
+            :aria-checked="timeRange === r.value"
+            :tabindex="timeRange === r.value ? 0 : -1"
+            @click="timeRange = r.value"
+          >
+            {{ r.label }}
+          </button>
+        </div>
+
         <button
           type="button"
-          class="cr-btn cr-btn-sm"
+          class="cr-btn cr-btn-ghost cr-btn-icon"
           :disabled="dash.loading.value || dash.refreshing.value"
+          :aria-label="dash.refreshing.value ? 'Refreshing…' : 'Refresh'"
+          :title="dash.refreshing.value ? 'Refreshing…' : 'Refresh'"
           data-testid="dashboard-refresh-btn"
           @click="dash.loadSummary()"
         >
-          <ShellIcon name="refresh" :size="15" />
-          <span>{{ dash.refreshing.value ? 'Refreshing…' : 'Refresh' }}</span>
+          <Icon name="refresh" :size="16" :spin="dash.refreshing.value" />
         </button>
+
+        <RouterLink
+          v-if="canLaunch"
+          to="/scenarios?status=approved"
+          class="cr-btn cr-btn-primary"
+          data-testid="home-launch-range"
+        >
+          <Icon name="rocket" :size="16" />
+          Launch range
+        </RouterLink>
       </div>
     </header>
 
@@ -327,6 +394,31 @@ function focusOrphansSection() {
           </template>
         </EmptyState>
       </div>
+
+      <!-- Direction C panel grid (export 04) -->
+      <div class="cr-home-grid cr-home-grid-top">
+        <HomeDecisionsPanel v-if="approvals.canSee.value" :now-ms="nowMs" />
+        <HomeRangesPanel
+          :instances="summary.instances"
+          :expiring="dash.expiringInstances.value"
+          :now-ms="nowMs"
+          :live-label="panelLiveLabel"
+          :live-state="liveState"
+        />
+        <HomePlatformHealthPanel :platforms="platformList" :integrations="summary.integrations.items" />
+      </div>
+      <div class="cr-home-grid cr-home-grid-mid" :class="{ 'is-no-chart': !canSeeUtilization }">
+        <HomeCapacityPanel
+          :sites="summary.capacity_and_quota.sites"
+          :live-label="panelLiveLabel"
+          :live-state="liveState"
+        />
+        <HomeUtilizationPanel v-if="canSeeUtilization" :range="timeRange" />
+        <HomeJobsPanel :now-ms="nowMs" />
+      </div>
+      <HomeRunsPanel class="cr-home-runs" />
+
+      <h2 class="cr-home-section-title">Operations detail</h2>
 
       <!-- KPI Summary Cards -->
       <DashboardKpiGrid
@@ -1574,3 +1666,5 @@ function focusOrphansSection() {
   transform: translateX(16px);
 }
 </style>
+
+<style src="./home.css"></style>

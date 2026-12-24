@@ -3,13 +3,17 @@ import { computed, onMounted, ref, useId, watch } from 'vue'
 import {
   EmptyState,
   ErrorBanner,
+  Icon,
   LoadingState,
   ModalDialog,
-  ShellIcon,
+  OverflowMenu,
   StatusBadge,
+  formatClock,
   useConfirm,
   useToasts,
 } from '../../../shell'
+import type { BadgeTone, OverflowAction } from '../../../shell'
+import IpamAddressMap from './IpamAddressMap.vue'
 import { formatUtcTimestamp } from '../formatters'
 import {
   autoAssignUserIpRanges,
@@ -43,13 +47,21 @@ const props = withDefaults(
     canManage: boolean
     activeTenant?: string | null
     initialSubnetId?: string | null
+    /** Platform display names by id, for the Platform column and conflict claimants. */
+    platformNames?: Readonly<Record<string, string>>
+    /** Simulated platforms: their subnets' bars and map are hatched (§9.9 `sim`). */
+    simulatedPlatformIds?: readonly string[]
   }>(),
   {
     platformId: null,
     activeTenant: null,
     initialSubnetId: null,
+    platformNames: () => ({}),
+    simulatedPlatformIds: () => [],
   },
 )
+
+const emit = defineEmits<{ 'open-conflicts': [count: number] }>()
 
 type IpamSubTab = 'subnets' | 'tracker' | 'planner' | 'conflicts'
 
@@ -170,6 +182,7 @@ async function loadAll() {
       }),
     ])
     summary.value = sumRes
+    emit('open-conflicts', sumRes.open_conflicts)
     subnets.value = subRes.items
     addresses.value = addrRes.items
     addressesTotal.value = addrRes.total
@@ -433,6 +446,130 @@ async function onSubmitResolveConflict() {
   }
 }
 
+// Direction C (export 10): selected subnet drives the address map and the holds list.
+const selectedSubnetId = ref<string | null>(props.initialSubnetId)
+const selectedSubnet = computed(() => subnets.value.find((s) => s.id === selectedSubnetId.value) ?? null)
+const mapAddresses = ref<IpamAddressView[]>([])
+const mapLoading = ref(false)
+const MAP_PAGE = 200
+
+function selectSubnet(id: string) {
+  selectedSubnetId.value = id
+}
+
+async function loadMap(id: string | null) {
+  if (!id) {
+    mapAddresses.value = []
+    return
+  }
+  mapLoading.value = true
+  try {
+    const first = await fetchIpamAddresses({ platform_id: props.platformId, subnet_id: id, limit: MAP_PAGE })
+    let items = first.items
+    if (first.total > MAP_PAGE) {
+      const second = await fetchIpamAddresses({
+        platform_id: props.platformId,
+        subnet_id: id,
+        limit: MAP_PAGE,
+        offset: MAP_PAGE,
+      })
+      items = [...items, ...second.items]
+    }
+    if (selectedSubnetId.value === id) mapAddresses.value = items
+  } catch (err: unknown) {
+    toasts.fromError(err, 'Failed to load the address map.')
+  } finally {
+    mapLoading.value = false
+  }
+}
+
+watch(subnets, (list) => {
+  if (list.some((s) => s.id === selectedSubnetId.value)) {
+    void loadMap(selectedSubnetId.value)
+    return
+  }
+  const preferred =
+    list.find((s) => !s.is_supernet && s.utilization.used > 0) ?? list.find((s) => !s.is_supernet) ?? list[0]
+  selectedSubnetId.value = preferred?.id ?? null
+})
+
+watch(selectedSubnetId, (id) => {
+  void loadMap(id)
+})
+
+const openConflicts = computed(() => conflicts.value.filter((c) => c.status === 'open'))
+
+const holds = computed(() =>
+  mapAddresses.value
+    .filter((a) => a.status === 'reserved' || a.status === 'transient')
+    .slice(0, 6)
+    .map((a) => ({
+      key: a.id,
+      what: a.ip,
+      who: a.reservation_id ?? a.assigned_user ?? a.hostname ?? a.description ?? '',
+      status: a.status,
+      label: a.status === 'reserved' ? 'Reserved' : 'Transient',
+    })),
+)
+
+function isSimulatedSubnet(sub: IpamSubnetView): boolean {
+  return Boolean(sub.platform_id && props.simulatedPlatformIds.includes(sub.platform_id))
+}
+
+type Segment = 'used' | 'reserved' | 'transient' | 'conflict'
+
+function segPct(sub: IpamSubnetView, seg: Segment): string {
+  const total = sub.utilization.usable_total
+  if (!total) return '0%'
+  return `${Math.min(100, (sub.utilization[seg] / total) * 100).toFixed(2)}%`
+}
+
+function utilLabel(sub: IpamSubnetView): string {
+  const u = sub.utilization
+  const sim = isSimulatedSubnet(sub) ? ' Simulated platform.' : ''
+  return `${u.utilization_percent}% utilised: ${u.used} used, ${u.reserved} reserved, ${u.transient} transient, ${u.conflict} in conflict, ${u.available} available of ${u.usable_total} usable.${sim}`
+}
+
+const PLANE_LABELS: Record<string, string> = {
+  management: 'Management',
+  control: 'Control',
+  lab_data: 'Lab data',
+  access: 'Access',
+  evidence: 'Evidence',
+}
+
+function planeLabel(plane: string | null): string {
+  if (!plane) return '—'
+  return PLANE_LABELS[plane] ?? plane
+}
+
+function subnetStatus(sub: IpamSubnetView): { status: string; tone?: BadgeTone; label: string } {
+  if (sub.utilization.conflict > 0) return { status: 'conflict', label: 'Conflict' }
+  if (sub.assigned_user) return { status: 'reserved', label: 'Assigned' }
+  if (sub.utilization.threshold_status === 'critical') return { status: 'critical', tone: 'danger', label: 'Critical' }
+  if (sub.utilization.threshold_status === 'warning') return { status: 'warning', label: 'Warning' }
+  return { status: 'healthy', label: 'Healthy' }
+}
+
+function subnetActions(sub: IpamSubnetView): OverflowAction[] {
+  const actions: OverflowAction[] = [{ id: 'addresses', label: 'Show addresses', icon: 'list' }]
+  if (props.canManage) {
+    actions.push({ id: 'edit', label: 'Tag or edit…', icon: 'edit', testId: `ipam-edit-subnet-${sub.cidr}` })
+    if (!sub.assigned_user) {
+      actions.push({ id: 'split', label: 'Split…', icon: 'split', testId: `ipam-split-subnet-${sub.cidr}` })
+    }
+    actions.push({ id: 'delete', label: 'Delete subnet…', icon: 'trash', danger: true, disabled: busy.value })
+  }
+  return actions
+}
+
+function onSubnetAction(sub: IpamSubnetView, id: string) {
+  if (id === 'addresses') inspectSubnetAddresses(sub.id)
+  else if (id === 'edit') openEditSubnetModal(sub)
+  else if (id === 'split') openSplitModal(sub)
+  else if (id === 'delete') void onDeleteSubnet(sub)
+}
+
 function inspectSubnetAddresses(subnetId: string) {
   addressSubnetFilter.value = subnetId
   activeSubTab.value = 'tracker'
@@ -465,329 +602,332 @@ const openConflictCount = computed(() => summary.value?.open_conflicts ?? 0)
 
 <template>
   <div class="cr-ipam-root" data-testid="ipam-workspace-panel">
-    <!-- Top SolarWinds-style Find IP Bar & Scan Actions -->
-    <section class="cr-card cr-ipam-topbar" aria-label="IPAM quick finder and scanner">
-      <form class="cr-ipam-find-form" @submit.prevent="onQuickFind">
-        <label :for="findIpId" class="cr-sr-only">Find IP address, MAC, VM, switch, VLAN, tag, or user</label>
+    <!-- Sub-tabs on the left, verbs on the right (Direction C command row) -->
+    <div class="cr-ipam-commandrow">
+      <div class="cr-ipam-subtabs" role="tablist" aria-label="IPAM views">
+        <button
+          type="button"
+          role="tab"
+          class="cr-subtab-btn"
+          :class="{ 'is-active': activeSubTab === 'subnets' }"
+          :aria-selected="activeSubTab === 'subnets'"
+          :tabindex="activeSubTab === 'subnets' ? 0 : -1"
+          data-testid="ipam-tab-subnets"
+          @click="activeSubTab = 'subnets'"
+        >
+          Subnets <span class="cr-subtab-count">{{ subnets.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="cr-subtab-btn"
+          :class="{ 'is-active': activeSubTab === 'tracker' }"
+          :aria-selected="activeSubTab === 'tracker'"
+          :tabindex="activeSubTab === 'tracker' ? 0 : -1"
+          data-testid="ipam-tab-tracker"
+          @click="activeSubTab = 'tracker'"
+        >
+          Addresses <span class="cr-subtab-count">{{ addressesTotal }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="cr-subtab-btn"
+          :class="{ 'is-active': activeSubTab === 'planner' }"
+          :aria-selected="activeSubTab === 'planner'"
+          :tabindex="activeSubTab === 'planner' ? 0 : -1"
+          data-testid="ipam-tab-planner"
+          @click="activeSubTab = 'planner'"
+        >
+          Planner
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="cr-subtab-btn"
+          :class="{ 'is-active': activeSubTab === 'conflicts' }"
+          :aria-selected="activeSubTab === 'conflicts'"
+          :tabindex="activeSubTab === 'conflicts' ? 0 : -1"
+          data-testid="ipam-tab-conflicts"
+          @click="activeSubTab = 'conflicts'"
+        >
+          Conflicts
+          <span class="cr-subtab-count" :class="{ 'is-alert': openConflictCount > 0 }">{{ openConflictCount }}</span>
+        </button>
+      </div>
+
+      <div class="cr-ipam-verbs" role="toolbar" aria-label="IPAM actions">
+        <button
+          v-if="canManage"
+          type="button"
+          class="cr-btn cr-btn-ghost"
+          data-testid="ipam-create-subnet-btn"
+          @click="openCreateSubnetModal()"
+        >
+          <Icon name="plus" :size="16" />
+          New subnet
+        </button>
+        <button
+          v-if="canManage && selectedSubnet && !selectedSubnet.assigned_user"
+          type="button"
+          class="cr-btn cr-btn-ghost"
+          data-testid="ipam-split-selected-btn"
+          @click="openSplitModal(selectedSubnet)"
+        >
+          <Icon name="split" :size="16" />
+          Split
+        </button>
+        <button
+          v-if="canManage"
+          type="button"
+          class="cr-btn cr-btn-ghost"
+          data-testid="ipam-auto-assign-btn"
+          @click="autoAssignOpen = true"
+        >
+          <Icon name="wand" :size="16" />
+          Auto-assign
+        </button>
+        <button
+          v-if="canManage"
+          type="button"
+          class="cr-btn cr-btn-ghost"
+          :disabled="scanning"
+          data-testid="ipam-scan-btn"
+          @click="onScanNow"
+        >
+          <Icon name="scan" :size="16" :spin="scanning" />
+          {{ scanning ? 'Scanning…' : 'Scan now' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Find + compact summary (replaces KPI tiles; numbers keep their hooks) -->
+    <div class="cr-ipam-summary-row">
+      <form class="cr-ipam-find-form" role="search" @submit.prevent="onQuickFind">
+        <label :for="findIpId" class="cr-sr-only">Find an IP address, MAC, VM, host, switch, port group, VLAN, tag or user</label>
+        <Icon name="search" :size="16" />
         <input
           :id="findIpId"
           v-model="quickFindQuery"
           type="search"
           class="cr-input"
-          placeholder="Find IP address, MAC, VM, ESXi host, switch, port group, VLAN, tag, or user…"
+          placeholder="Find IP, MAC, VM, port group, VLAN, tag or user…"
           data-testid="ipam-find-input"
         />
-        <button type="submit" class="cr-btn cr-btn-primary cr-btn-sm" data-testid="ipam-find-btn">
-          <ShellIcon name="search" :size="14" />
-          <span>Find IP</span>
-        </button>
+        <button type="submit" class="cr-btn cr-btn-sm" data-testid="ipam-find-btn">Find</button>
       </form>
-
-      <div class="cr-ipam-top-actions">
-        <button
-          v-if="canManage"
-          type="button"
-          class="cr-btn cr-btn-sm"
-          :disabled="scanning"
-          data-testid="ipam-scan-btn"
-          @click="onScanNow"
-        >
-          <ShellIcon name="refresh" :size="14" />
-          <span>{{ scanning ? 'Scanning…' : 'Scan Virtual Networks' }}</span>
-        </button>
-        <button
-          v-if="canManage"
-          type="button"
-          class="cr-btn cr-btn-sm"
-          data-testid="ipam-auto-assign-btn"
-          @click="autoAssignOpen = true"
-        >
-          Auto-Assign User Range
-        </button>
-        <button
-          v-if="canManage"
-          type="button"
-          class="cr-btn cr-btn-primary cr-btn-sm"
-          data-testid="ipam-create-subnet-btn"
-          @click="openCreateSubnetModal()"
-        >
-          + Subnet / User Range
-        </button>
-      </div>
-    </section>
-
-    <!-- IPAM Overview KPI Cards -->
-    <div class="cr-ipam-kpis" data-testid="ipam-kpi-row">
-      <div class="cr-card cr-kpi-card">
-        <span class="cr-kpi-label">Managed Subnets</span>
-        <strong class="cr-kpi-val" data-testid="ipam-kpi-subnets">
-          {{ summary?.total_subnets ?? 0 }}
-        </strong>
-        <span class="cr-kpi-sub">{{ summary?.supernet_count ?? 0 }} supernets</span>
-      </div>
-      <div class="cr-card cr-kpi-card">
-        <span class="cr-kpi-label">User-Tagged Provisioning Ranges</span>
-        <strong class="cr-kpi-val" data-testid="ipam-kpi-user-ranges">
-          {{ summary?.user_range_count ?? 0 }}
-        </strong>
-        <span class="cr-kpi-sub">Strictly enforced on launch</span>
-      </div>
-      <div class="cr-card cr-kpi-card">
-        <span class="cr-kpi-label">Tracked IPs</span>
-        <strong class="cr-kpi-val" data-testid="ipam-kpi-tracked">
-          {{ summary?.tracked_ips ?? 0 }}
-        </strong>
-        <span class="cr-kpi-sub">
-          {{ summary?.used_ips ?? 0 }} used · {{ summary?.reserved_ips ?? 0 }} reserved · {{ summary?.transient_ips ?? 0 }} transient
-        </span>
-      </div>
-      <div class="cr-card cr-kpi-card" :class="{ 'is-alert': openConflictCount > 0 }">
-        <span class="cr-kpi-label">Open IP Conflicts</span>
-        <strong class="cr-kpi-val" data-testid="ipam-kpi-conflicts">
-          {{ openConflictCount }}
-        </strong>
-        <span class="cr-kpi-sub">
-          {{ summary?.last_scan ? `Last scan: ${formatUtcTimestamp(summary.last_scan.completed_at)}` : 'Not scanned yet' }}
-        </span>
-      </div>
+      <dl class="cr-ipam-kpis" data-testid="ipam-kpi-row">
+        <div>
+          <dt>Subnets</dt>
+          <dd><span class="cr-num" data-testid="ipam-kpi-subnets">{{ summary?.total_subnets ?? 0 }}</span> · {{ summary?.supernet_count ?? 0 }} supernets</dd>
+        </div>
+        <div>
+          <dt>User ranges</dt>
+          <dd><span class="cr-num" data-testid="ipam-kpi-user-ranges">{{ summary?.user_range_count ?? 0 }}</span></dd>
+        </div>
+        <div>
+          <dt>Tracked IPs</dt>
+          <dd>
+            <span class="cr-num" data-testid="ipam-kpi-tracked">{{ summary?.tracked_ips ?? 0 }}</span>
+            · {{ summary?.used_ips ?? 0 }} used · {{ summary?.reserved_ips ?? 0 }} reserved · {{ summary?.transient_ips ?? 0 }} transient
+          </dd>
+        </div>
+        <div :class="{ 'is-alert': openConflictCount > 0 }">
+          <dt>Open conflicts</dt>
+          <dd><span class="cr-num" data-testid="ipam-kpi-conflicts">{{ openConflictCount }}</span></dd>
+        </div>
+        <div>
+          <dt>Last scan</dt>
+          <dd>{{ summary?.last_scan ? formatUtcTimestamp(summary.last_scan.completed_at) : 'Not scanned yet' }}</dd>
+        </div>
+      </dl>
     </div>
 
     <ErrorBanner v-if="error" :error="error" retryable @retry="loadAll" />
 
-    <!-- Sub-tab bar -->
-    <div class="cr-ipam-subtabs" role="tablist" aria-label="IPAM views">
-      <button
-        type="button"
-        role="tab"
-        class="cr-subtab-btn"
-        :class="{ 'is-active': activeSubTab === 'subnets' }"
-        :aria-selected="activeSubTab === 'subnets'"
-        data-testid="ipam-tab-subnets"
-        @click="activeSubTab = 'subnets'"
-      >
-        Subnets &amp; User IP Ranges ({{ subnets.length }})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="cr-subtab-btn"
-        :class="{ 'is-active': activeSubTab === 'tracker' }"
-        :aria-selected="activeSubTab === 'tracker'"
-        data-testid="ipam-tab-tracker"
-        @click="activeSubTab = 'tracker'"
-      >
-        IP Address Tracker ({{ addressesTotal }})
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="cr-subtab-btn"
-        :class="{ 'is-active': activeSubTab === 'planner' }"
-        :aria-selected="activeSubTab === 'planner'"
-        data-testid="ipam-tab-planner"
-        @click="activeSubTab = 'planner'"
-      >
-        Subnetting &amp; IP Planner
-      </button>
-      <button
-        type="button"
-        role="tab"
-        class="cr-subtab-btn"
-        :class="{ 'is-active': activeSubTab === 'conflicts' }"
-        :aria-selected="activeSubTab === 'conflicts'"
-        data-testid="ipam-tab-conflicts"
-        @click="activeSubTab = 'conflicts'"
-      >
-        IP Conflicts ({{ openConflictCount }})
-      </button>
-    </div>
-
     <LoadingState v-if="loading && !summary" label="Loading IPAM workspace…" />
 
     <!-- SUB-TAB 1: Subnets & User-Tagged Ranges -->
-    <section
-      v-else-if="activeSubTab === 'subnets'"
-      class="cr-card"
-      aria-label="IPAM subnets and user ranges"
-      data-testid="ipam-subnets-section"
-    >
-      <form class="cr-filter-row" @submit.prevent="loadAll">
-        <div class="cr-filter-field">
-          <label :for="subSearchId" class="cr-field-label">Search subnets / users / CIDR</label>
-          <input
-            :id="subSearchId"
-            v-model="subnetSearch"
-            type="search"
-            class="cr-input"
-            placeholder="Filter by CIDR, name, user, VLAN…"
-            data-testid="ipam-subnet-search"
-          />
-        </div>
-        <div class="cr-filter-field">
-          <label :for="subTagId" class="cr-field-label">Tag filter</label>
-          <input
-            :id="subTagId"
-            v-model="subnetTagFilter"
-            type="text"
-            class="cr-input"
-            placeholder="e.g. team:ops, plane:lab_data"
-            data-testid="ipam-subnet-tag-filter"
-          />
-        </div>
-        <label class="cr-check-label">
-          <input
-            v-model="userRangesOnly"
-            type="checkbox"
-            data-testid="ipam-user-ranges-only"
-            @change="loadAll"
-          />
-          <span>User-assigned ranges only</span>
-        </label>
-        <button type="submit" class="cr-btn cr-btn-sm">Apply</button>
-      </form>
+    <template v-else-if="activeSubTab === 'subnets'">
+      <section
+        class="cr-panel"
+        aria-labelledby="cr-ipam-subnets-heading"
+        data-testid="ipam-subnets-section"
+      >
+        <header class="cr-panel-head">
+          <h2 id="cr-ipam-subnets-heading" class="cr-panel-title">Subnets · {{ platformId ? platformNames[platformId] ?? platformId : 'all platforms' }}</h2>
+          <form class="cr-ipam-filter" @submit.prevent="loadAll">
+            <label :for="subSearchId" class="cr-sr-only">Search subnets, users or CIDR</label>
+            <input
+              :id="subSearchId"
+              v-model="subnetSearch"
+              type="search"
+              class="cr-input"
+              placeholder="Filter CIDR, name, user, VLAN"
+              data-testid="ipam-subnet-search"
+            />
+            <label :for="subTagId" class="cr-sr-only">Tag filter</label>
+            <input
+              :id="subTagId"
+              v-model="subnetTagFilter"
+              type="text"
+              class="cr-input"
+              placeholder="Tag, e.g. team:ops"
+              data-testid="ipam-subnet-tag-filter"
+            />
+            <label class="cr-checkbox-row">
+              <input
+                v-model="userRangesOnly"
+                type="checkbox"
+                data-testid="ipam-user-ranges-only"
+                @change="loadAll"
+              />
+              <span>User ranges only</span>
+            </label>
+            <button type="submit" class="cr-btn cr-btn-sm">Apply</button>
+          </form>
+        </header>
 
-      <EmptyState
-        v-if="subnets.length === 0"
-        title="No IPAM subnets match"
-        description="Create a subnet or assign a tagged IP range to a user so they can provision topology components."
-        icon="virtualization"
-      />
+        <EmptyState
+          v-if="subnets.length === 0"
+          title="No subnets match"
+          description="Create a subnet or assign a tagged range to a user so they can provision topology components."
+          icon="subnet"
+        />
 
-      <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Subnets and user ranges table">
-        <table class="cr-table" data-testid="ipam-subnets-table">
-          <caption>IPAM subnets, supernets, and user-assigned provisioning ranges</caption>
-          <thead>
-            <tr>
-              <th scope="col">CIDR / Name</th>
-              <th scope="col">Assigned User (Provisioning)</th>
-              <th scope="col">Plane / Site / VLAN</th>
-              <th scope="col">Utilization</th>
-              <th scope="col">Tags</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="sub in subnets"
-              :key="sub.id"
-              :data-testid="`ipam-subnet-row-${sub.cidr}`"
-            >
-              <td>
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+        <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Subnets table">
+          <table class="cr-table cr-ipam-table" data-testid="ipam-subnets-table">
+            <caption>IPAM subnets, supernets and user-assigned provisioning ranges</caption>
+            <thead>
+              <tr>
+                <th scope="col">Subnet</th>
+                <th scope="col">Name</th>
+                <th scope="col">VLAN</th>
+                <th scope="col">Platform</th>
+                <th scope="col">Plane</th>
+                <th scope="col">Utilisation</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="cr-col-actions"><span class="cr-sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="sub in subnets"
+                :key="sub.id"
+                :class="{ 'is-selected': sub.id === selectedSubnetId }"
+                :data-testid="`ipam-subnet-row-${sub.cidr}`"
+              >
+                <td>
                   <button
                     type="button"
-                    class="cr-link-btn"
-                    @click="inspectSubnetAddresses(sub.id)"
-                  >
-                    <code>{{ sub.cidr }}</code>
-                  </button>
-                  <StatusBadge
-                    v-if="sub.is_supernet"
-                    status="info"
-                    tone="info"
-                    label="Supernet"
-                  />
-                  <StatusBadge
-                    v-if="sub.auto_discovered"
-                    status="neutral"
-                    tone="neutral"
-                    label="Discovered"
-                  />
-                </div>
-                <div style="font-size: 12px; color: var(--cr-ink-secondary)">{{ sub.name }}</div>
-              </td>
-              <td>
-                <template v-if="sub.assigned_user">
-                  <StatusBadge
-                    status="active"
-                    tone="success"
-                    :label="sub.assigned_user"
-                    :data-testid="`subnet-user-${sub.cidr}`"
-                  />
-                  <div v-if="sub.tenant" style="font-size: 11px; color: var(--cr-ink-muted); margin-top: 2px">
-                    tenant: <code>{{ sub.tenant }}</code>
-                  </div>
-                </template>
-                <span v-else style="color: var(--cr-ink-muted)">Shared / Unassigned</span>
-              </td>
-              <td>
-                <div style="font-size: 12px">
-                  <code v-if="sub.plane">{{ sub.plane }}</code>
-                  <span v-if="sub.site"> · {{ sub.site }}</span>
-                </div>
-                <div style="font-size: 11.5px; color: var(--cr-ink-muted)">
-                  <template v-if="sub.vlan_id !== null">VLAN {{ sub.vlan_id }}</template>
-                  <template v-if="sub.portgroup_name"> · {{ sub.portgroup_name }}</template>
-                </div>
-              </td>
-              <td style="min-width: 150px">
-                <div style="display: flex; justify-content: space-between; font-size: 11.5px; font-family: var(--cr-mono)">
-                  <span>{{ sub.utilization.utilization_percent }}%</span>
-                  <span>{{ sub.utilization.used + sub.utilization.reserved }} / {{ sub.utilization.usable_total }}</span>
-                </div>
-                <div class="cr-util-track" aria-hidden="true">
+                    class="cr-ipam-cidr"
+                    :aria-pressed="sub.id === selectedSubnetId"
+                    :aria-label="`Show address map for ${sub.cidr}`"
+                    @click="selectSubnet(sub.id)"
+                  >{{ sub.cidr }}</button>
+                </td>
+                <td>
+                  <span class="cr-ipam-name">{{ sub.name }}</span>
+                  <span v-if="sub.assigned_user" class="cr-ipam-user">
+                    <StatusBadge
+                      status="active"
+                      tone="neutral"
+                      :label="sub.assigned_user"
+                      icon="user"
+                      :data-testid="`subnet-user-${sub.cidr}`"
+                    />
+                  </span>
+                  <StatusBadge v-if="sub.is_supernet" status="info" tone="info" label="Supernet" />
+                </td>
+                <td class="cr-num">{{ sub.vlan_id ?? '—' }}</td>
+                <td>{{ (sub.platform_id && platformNames[sub.platform_id]) || sub.site || '—' }}</td>
+                <td>{{ planeLabel(sub.plane) }}</td>
+                <td>
+                  <div class="cr-ipam-util-cell">
                   <div
-                    class="cr-util-fill"
-                    :class="`is-${sub.utilization.threshold_status}`"
-                    :style="{ width: `${Math.min(100, sub.utilization.utilization_percent)}%` }"
-                  />
-                </div>
-                <div style="font-size: 11px; color: var(--cr-ink-muted)">
-                  {{ sub.utilization.available }} free
-                  <template v-if="sub.utilization.conflict > 0">
-                    · <strong style="color: var(--cr-danger-ink)">{{ sub.utilization.conflict }} conflict</strong>
-                  </template>
-                </div>
-              </td>
-              <td>
-                <div style="display: flex; flex-wrap: wrap; gap: 4px">
-                  <span v-for="tg in sub.tags" :key="tg" class="cr-tag-chip">{{ tg }}</span>
-                  <span v-if="sub.tags.length === 0" style="color: var(--cr-ink-muted)">—</span>
-                </div>
-              </td>
-              <td>
-                <div style="display: flex; flex-wrap: wrap; gap: 4px">
-                  <button
-                    type="button"
-                    class="cr-btn cr-btn-sm"
-                    @click="inspectSubnetAddresses(sub.id)"
+                    class="cr-ipam-util"
+                    :class="{ 'is-sim': isSimulatedSubnet(sub) }"
+                    role="img"
+                    :aria-label="utilLabel(sub)"
                   >
-                    IPs
-                  </button>
-                  <template v-if="canManage">
-                    <button
-                      type="button"
-                      class="cr-btn cr-btn-sm"
-                      :data-testid="`ipam-edit-subnet-${sub.cidr}`"
-                      @click="openEditSubnetModal(sub)"
-                    >
-                      Tag / Edit
-                    </button>
-                    <button
-                      v-if="!sub.assigned_user"
-                      type="button"
-                      class="cr-btn cr-btn-sm"
-                      :data-testid="`ipam-split-subnet-${sub.cidr}`"
-                      @click="openSplitModal(sub)"
-                    >
-                      Split
-                    </button>
-                    <button
-                      type="button"
-                      class="cr-btn cr-btn-sm cr-btn-danger"
-                      :disabled="busy"
-                      @click="onDeleteSubnet(sub)"
-                    >
-                      Delete
-                    </button>
-                  </template>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+                    <span class="is-used" :style="{ width: segPct(sub, 'used') }" />
+                    <span class="is-reserved" :style="{ width: segPct(sub, 'reserved') }" />
+                    <span class="is-transient" :style="{ width: segPct(sub, 'transient') }" />
+                    <span class="is-conflict" :style="{ width: segPct(sub, 'conflict') }" />
+                  </div>
+                  <span class="cr-num cr-ipam-util-text">
+                    {{ sub.utilization.used + sub.utilization.reserved + sub.utilization.transient }} / {{ sub.utilization.usable_total }} · {{ Math.round(sub.utilization.utilization_percent) }} %
+                  </span>
+                  </div>
+                </td>
+                <td>
+                  <StatusBadge :status="subnetStatus(sub).status" :tone="subnetStatus(sub).tone" :label="subnetStatus(sub).label" />
+                </td>
+                <td class="cr-col-actions">
+                  <OverflowMenu
+                    :label="`Actions for ${sub.cidr}`"
+                    :actions="subnetActions(sub)"
+                    @select="(id) => onSubnetAction(sub, id)"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="cr-ipam-lower">
+        <IpamAddressMap
+          :subnet="selectedSubnet"
+          :addresses="mapAddresses"
+          :loading="mapLoading"
+          :simulated="selectedSubnet ? isSimulatedSubnet(selectedSubnet) : false"
+        />
+
+        <section class="cr-panel" aria-labelledby="cr-ipam-holds-heading" data-testid="ipam-conflicts-holds">
+          <header class="cr-panel-head">
+            <h2 id="cr-ipam-holds-heading" class="cr-panel-title">Conflicts and holds</h2>
+          </header>
+          <div class="cr-panel-body">
+            <p v-if="openConflicts.length === 0" class="cr-ipam-muted">No open address conflicts.</p>
+            <article
+              v-for="conf in openConflicts.slice(0, 2)"
+              :key="conf.id"
+              class="cr-ipam-conflict"
+              :data-testid="`ipam-conflict-summary-${conf.id}`"
+            >
+              <p class="cr-ipam-conflict-head">
+                <Icon name="x-circle" :size="16" />
+                <span class="cr-mono">{{ conf.ip }}</span>
+                <span class="cr-ipam-conflict-time">detected {{ formatClock(conf.detected_at) }}</span>
+              </p>
+              <p class="cr-ipam-conflict-body">
+                Claimed by
+                <template v-for="(c, i) in conf.claimants" :key="`${c.asset_id}-${i}`">
+                  <strong>{{ c.asset_name }}</strong><template v-if="c.platform_id"> on {{ platformNames[c.platform_id] ?? c.platform_id }}</template><template v-if="i < conf.claimants.length - 1"> and by </template>
+                </template>.
+                <span v-if="conf.detail"> {{ conf.detail }}</span>
+              </p>
+              <div v-if="canManage" class="cr-cluster">
+                <button type="button" class="cr-btn cr-btn-sm" @click="openResolveConflictModal(conf)">
+                  <Icon name="wrench" :size="14" />
+                  Resolve…
+                </button>
+              </div>
+            </article>
+            <h3 class="cr-ipam-subhead">Holds</h3>
+            <p v-if="holds.length === 0" class="cr-ipam-muted">No reserved or transient addresses in this subnet.</p>
+            <ul v-else class="cr-ipam-holds">
+              <li v-for="h in holds" :key="h.key">
+                <span class="cr-mono">{{ h.what }}</span>
+                <span class="cr-ipam-hold-who">{{ h.who }}</span>
+                <StatusBadge :status="h.status" :label="h.label" />
+              </li>
+            </ul>
+          </div>
+        </section>
       </div>
-    </section>
+    </template>
 
     <!-- SUB-TAB 2: IP Address Tracker -->
     <section
@@ -1363,93 +1503,6 @@ const openConflictCount = computed(() => summary.value?.open_conflicts ?? 0)
 </template>
 
 <style scoped>
-.cr-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-.cr-ipam-root {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.cr-ipam-topbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.cr-ipam-find-form {
-  display: flex;
-  flex: 1 1 320px;
-  gap: 8px;
-}
-.cr-ipam-top-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.cr-ipam-kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 12px;
-}
-.cr-kpi-card {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
-}
-.cr-kpi-card.is-alert {
-  border-color: var(--cr-danger-border);
-}
-.cr-kpi-label {
-  font-size: 12px;
-  color: var(--cr-ink-secondary);
-  font-weight: 600;
-}
-.cr-kpi-val {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--cr-ink);
-  font-family: var(--cr-mono);
-}
-.cr-kpi-sub {
-  font-size: 11.5px;
-  color: var(--cr-ink-muted);
-}
-.cr-ipam-subtabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.cr-subtab-btn {
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--cr-border);
-  background: var(--cr-surface);
-  color: var(--cr-ink-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.cr-subtab-btn:hover {
-  background: var(--cr-surface-hover);
-  color: var(--cr-ink);
-}
-.cr-subtab-btn:focus-visible {
-  outline: 2px solid var(--cr-focus-ring);
-  outline-offset: 2px;
-}
-.cr-subtab-btn.is-active {
-  background: var(--cr-primary);
-  border-color: var(--cr-primary);
-  color: var(--cr-primary-ink);
-}
 .cr-filter-row {
   display: flex;
   flex-wrap: wrap;
@@ -1481,25 +1534,6 @@ const openConflictCount = computed(() => summary.value?.open_conflicts ?? 0)
   font-weight: 700;
   margin: 0 0 8px;
   color: var(--cr-ink);
-}
-.cr-util-track {
-  width: 100%;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--cr-neutral-bg);
-  overflow: hidden;
-  margin: 3px 0;
-}
-.cr-util-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--cr-success-ink);
-}
-.cr-util-fill.is-warning {
-  background: var(--cr-warning-ink);
-}
-.cr-util-fill.is-critical {
-  background: var(--cr-danger-ink);
 }
 .cr-tag-chip {
   font-size: 11px;
@@ -1567,3 +1601,4 @@ const openConflictCount = computed(() => summary.value?.open_conflicts ?? 0)
   gap: 10px 14px;
 }
 </style>
+<style src="../ipam.css"></style>

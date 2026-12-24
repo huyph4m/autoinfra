@@ -307,7 +307,17 @@ export interface ChartSeries {
   unit?: string
 }
 
-export const SERIES_COLORS = ['#1849a9', '#c73724', '#115e38', '#734c00', '#6b3fa0', '#0b6b73'] as const
+/** Data-visualisation slots (§9.8, §9.13): themed through `--cr-viz-1…8`. */
+export const SERIES_COLORS = [
+  'var(--cr-viz-1)',
+  'var(--cr-viz-2)',
+  'var(--cr-viz-3)',
+  'var(--cr-viz-4)',
+  'var(--cr-viz-5)',
+  'var(--cr-viz-6)',
+  'var(--cr-viz-7)',
+  'var(--cr-viz-8)',
+] as const
 
 export function niceCeil(v: number): number {
   if (!Number.isFinite(v) || v <= 0) return 1

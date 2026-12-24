@@ -29,10 +29,8 @@ const anySimulated = computed(() => {
   if (props.simulated) return true
   const u = props.utilization
   if (!u) return false
-  return (
-    u.cpu_series.some((s) => s.simulated) ||
-    u.memory_series.some((s) => s.simulated)
-  )
+  const series = [...u.cpu_series, ...u.memory_series]
+  return series.length > 0 && series.every((s) => s.simulated)
 })
 
 const granularityLabel = computed(() => {
@@ -60,10 +58,8 @@ const subjectLabel = computed(() => {
         <h2 :id="headingId" class="cr-virt-panel-title">Utilization</h2>
         <StatusBadge
           v-if="anySimulated"
-          status="info"
-          tone="info"
+          status="simulated"
           label="Simulated"
-          :dot="false"
           data-testid="virt-utilization-simulated-badge"
         />
       </div>

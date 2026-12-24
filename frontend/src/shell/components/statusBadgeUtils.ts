@@ -1,4 +1,4 @@
-import type { BadgeTone } from './statusMeta'
+import type { BadgeEmphasis, BadgeTone, StatusMeta } from './statusMeta'
 
-export type { BadgeTone }
-export { formatBadgeLabel, resolveBadgeTone } from './statusMeta'
+export type { BadgeEmphasis, BadgeTone, StatusMeta }
+export { formatBadgeLabel, formatStatusSentence, resolveBadgeTone, resolveStatusMeta } from './statusMeta'

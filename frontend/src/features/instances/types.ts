@@ -333,3 +333,16 @@ export interface InstanceListQuery extends ListParams {
 
 export type InstanceListResponse = ListResponse<InstanceView>
 export type ExecutionListResponse = ListResponse<ExecutionView>
+
+/** Minimal run fields shown on a range (`GET /runs`, filtered client-side by range). */
+export interface RangeRunRow {
+  id: string
+  state: string
+  range_id: string | null
+  reservation_id: string
+  test_case: { test_case_id?: string }
+  approvals: unknown[]
+  approval_required_roles: string[]
+  result: { validity?: string } | null
+  created_at: string
+}

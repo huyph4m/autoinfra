@@ -34,10 +34,12 @@ async function assertAccessible(page: Page) {
 
 async function assertAccessibleInBothThemes(page: Page) {
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
   const toggledTheme = await page.locator('html').getAttribute('data-theme')
   expect(toggledTheme).toBeTruthy()
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
 }
 
@@ -215,6 +217,7 @@ test.describe('T62 & T83 Knowledge Center UI/UX, Library Refresh, 3-Step Scenari
     await expect(page).toHaveURL(/\/forbidden/)
     await expect(page.getByTestId('forbidden-view')).toBeVisible()
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
 
     // 2. Sign in as `author`, navigate to Knowledge Center via left rail, and publish approved scenario via 3-step wizard
@@ -226,6 +229,7 @@ test.describe('T62 & T83 Knowledge Center UI/UX, Library Refresh, 3-Step Scenari
     await assertEveryFormControlProgrammaticallyLabeled(page)
 
     // Open `+ New` SplitButton in dark theme first to verify WCAG in dark mode, then switch back to light mode and check WCAG!
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.getByTestId('split-primary').click()
@@ -233,6 +237,7 @@ test.describe('T62 & T83 Knowledge Center UI/UX, Library Refresh, 3-Step Scenari
     await expect(page.getByTestId('wizard-heading')).toContainText('Step 1 of 3: Source')
     await assertAccessible(page)
     await page.getByTestId('wizard-cancel').click()
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
 
     await page.getByTestId('split-primary').click()
