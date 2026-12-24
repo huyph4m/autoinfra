@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   EmptyState,
@@ -7,9 +7,11 @@ import {
   LoadingState,
   ShellIcon,
   StatusBadge,
+  formatClock,
   t,
   useAuth,
 } from '../../shell'
+import { fetchIpamSummary } from './ipamApi'
 import AssetSummaryPanel from './components/AssetSummaryPanel.vue'
 import AssetsTreePanel from './components/AssetsTreePanel.vue'
 import EventsAlarmsPanel from './components/EventsAlarmsPanel.vue'
@@ -45,8 +47,57 @@ const router = useRouter()
 const auth = useAuth()
 
 type VirtWorkspaceTab = 'overview' | 'networks' | 'ipam'
-const activeWorkspaceTab = ref<VirtWorkspaceTab>('overview')
+const WORKSPACE_TABS: readonly VirtWorkspaceTab[] = ['overview', 'networks', 'ipam']
+
+function parseTab(raw: unknown): VirtWorkspaceTab {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return WORKSPACE_TABS.includes(value as VirtWorkspaceTab) ? (value as VirtWorkspaceTab) : 'overview'
+}
+
+// Tab state lives in `?tab=` so IPAM and Networks are linkable and survive reloads (export 10, §6).
+const activeWorkspaceTab = ref<VirtWorkspaceTab>(parseTab(route.query.tab))
 const ipamFocusedSubnetId = ref<string | null>(null)
+const ipamOpenConflicts = ref<number | null>(null)
+
+function tabQuery(tab: VirtWorkspaceTab): Record<string, string> {
+  return tab === 'overview' ? {} : { tab }
+}
+
+function selectWorkspaceTab(tab: VirtWorkspaceTab) {
+  activeWorkspaceTab.value = tab
+}
+
+watch(activeWorkspaceTab, (tab) => {
+  if (props.stateOverride || parseTab(route.query.tab) === tab) return
+  const query = { ...route.query }
+  delete query.tab
+  void router.replace({ path: route.path, query: { ...query, ...tabQuery(tab) } })
+})
+
+watch(
+  () => route.query.tab,
+  (raw) => {
+    const tab = parseTab(raw)
+    if (tab !== activeWorkspaceTab.value) activeWorkspaceTab.value = tab
+  },
+)
+
+function onWorkspaceTabKeydown(event: KeyboardEvent) {
+  const tabs = visibleWorkspaceTabs.value
+  const idx = tabs.indexOf(activeWorkspaceTab.value)
+  let next = -1
+  if (event.key === 'ArrowRight') next = (idx + 1) % tabs.length
+  else if (event.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = tabs.length - 1
+  if (next < 0) return
+  event.preventDefault()
+  activeWorkspaceTab.value = tabs[next]
+  const target = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
+    `[data-testid="virt-tab-${tabs[next]}"]`,
+  )
+  target?.focus()
+}
 
 function onInspectSubnetFromNetworks(subnetId: string) {
   ipamFocusedSubnetId.value = subnetId
@@ -77,27 +128,72 @@ const showAdminPanels = computed(
   () => Boolean(summary.value && summary.value.scope === 'platform' && virt.isPlatformAdmin.value),
 )
 
+const visibleWorkspaceTabs = computed<VirtWorkspaceTab[]>(() =>
+  showAdminPanels.value ? ['overview', 'networks', 'ipam'] : ['overview', 'ipam'],
+)
+
+const platformNames = computed<Record<string, string>>(() =>
+  Object.fromEntries(virt.platforms.value.map((p) => [p.id, p.name])),
+)
+const simulatedPlatformIds = computed(() => virt.platforms.value.filter((p) => p.simulated).map((p) => p.id))
+
+async function loadIpamConflictCount() {
+  if (!summary.value?.has_platforms) return
+  try {
+    const res = await fetchIpamSummary({ platform_id: virt.selectedPlatformId.value || null })
+    ipamOpenConflicts.value = res.open_conflicts
+  } catch {
+    // The count is a hint on the tab; the IPAM panel reports its own load errors.
+    ipamOpenConflicts.value = null
+  }
+}
+
+watch(
+  () => [summary.value?.has_platforms, virt.selectedPlatformId.value] as const,
+  () => {
+    if (!props.stateOverride) void loadIpamConflictCount()
+  },
+)
+onMounted(() => {
+  if (!props.stateOverride) void loadIpamConflictCount()
+})
+
 const settingsHref = computed(() =>
   virt.canManageVirtualizationSettings.value
     ? '/settings/virtualization'
     : '/settings/monitoring-polling',
 )
 
-const streamBadge = computed(() => {
+const lastPollAt = computed(() =>
+  virt.capacityPlatforms.value.reduce<string | null>(
+    (acc, p) => (p.last_poll_at && (!acc || p.last_poll_at > acc) ? p.last_poll_at : acc),
+    null,
+  ),
+)
+
+const streamIndicator = computed(() => {
   const st = virt.stream.state.value
-  if (st === 'open' || st === 'connecting' || st === 'reconnecting') {
-    return { status: 'active', tone: 'success' as const, label: 'Live stream active' }
-  }
-  if (st === 'error') {
-    return { status: 'degraded', tone: 'warning' as const, label: 'Stream reconnecting' }
-  }
-  return { status: 'neutral', tone: 'neutral' as const, label: 'Stream idle' }
+  const polled = lastPollAt.value ? ` · polled ${formatClock(lastPollAt.value)}` : ''
+  if (st === 'open') return { cls: '', text: `Live${polled}` }
+  if (st === 'connecting' || st === 'reconnecting') return { cls: 'is-reconnecting', text: `Connecting${polled}` }
+  if (st === 'error') return { cls: 'is-stale', text: `Reconnecting${polled}` }
+  return { cls: 'is-paused', text: `Updates paused${polled}` }
 })
+
+const scopeLabel = computed(() =>
+  summary.value?.scope === 'platform' && !virt.selectedTenant.value
+    ? 'Scope: Platform'
+    : `Tenant: ${virt.selectedTenant.value || summary.value?.tenant}`,
+)
 
 const subtitleText = computed(() => {
   const s = summary.value
   if (!s) return t('virtualization.subtitlePlatform')
   if (s.scope === 'platform') {
+    const n = virt.platforms.value.length
+    if (n > 0) {
+      return `Read-only monitoring of ${n} ${n === 1 ? 'platform' : 'platforms'} · IP address management for lab networks`
+    }
     return t('virtualization.subtitlePlatform')
   }
   return t('virtualization.subtitleTenant', { tenant: s.tenant ?? 'tenant' })
@@ -108,7 +204,7 @@ async function syncUrl(mode: 'push' | 'replace' = 'push') {
   const nextParsed = virt.urlQueryState.value
   const currentParsed = parseVirtualizationQuery(route.query)
   if (queriesEqual(currentParsed, nextParsed)) return
-  const query = buildVirtualizationQuery(nextParsed)
+  const query = { ...buildVirtualizationQuery(nextParsed), ...tabQuery(activeWorkspaceTab.value) }
   if (mode === 'push') {
     await router.push({ path: route.path, query })
   } else {
@@ -176,43 +272,35 @@ async function onVmSearchChange(q: string) {
 <template>
   <div class="cr-virt-root" data-testid="virtualization-view">
     <header class="cr-page-header cr-virt-header">
-      <div>
+      <div class="cr-virt-heading">
         <div class="cr-virt-title-row">
           <h1>{{ t('virtualization.title') }}</h1>
           <StatusBadge
-            :status="streamBadge.status"
-            :tone="streamBadge.tone"
-            :label="streamBadge.label"
-            data-testid="virt-stream-status"
-          />
-          <StatusBadge
             v-if="summary"
-            status="info"
-            tone="info"
-            :label="
-              summary.scope === 'platform' && !virt.selectedTenant.value
-                ? 'Scope: Platform'
-                : `Tenant: ${virt.selectedTenant.value || summary.tenant}`
-            "
+            status="neutral"
+            tone="neutral"
+            :label="scopeLabel"
             :dot="false"
             data-testid="virt-scope-badge"
           />
-          <StatusBadge
-            v-if="virt.isSimulatedScope.value"
-            status="info"
-            tone="info"
-            label="Simulated"
-            :dot="false"
-            data-testid="virt-header-simulated-badge"
-          />
         </div>
-        <p>{{ subtitleText }}</p>
+        <p class="cr-virt-subtitle">{{ subtitleText }}</p>
       </div>
 
       <div class="cr-virt-toolbar" data-testid="virt-toolbar">
+        <span class="cr-live" :class="streamIndicator.cls" role="status" data-testid="virt-stream-status">
+          <span class="cr-live-dot" aria-hidden="true" />{{ streamIndicator.text }}
+        </span>
+        <span
+          v-if="virt.simulatedScope.value === 'mixed'"
+          class="cr-sim-legend"
+          data-testid="virt-header-simulated-badge"
+        >
+          <span class="cr-sim-swatch cr-hatch" aria-hidden="true" />Simulated objects are marked
+        </span>
         <template v-if="showAdminPanels">
           <div class="cr-virt-inline-field">
-            <label :for="platformFilterId">Platform</label>
+            <label :for="platformFilterId">Platforms</label>
             <select
               :id="platformFilterId"
               class="cr-select cr-virt-select"
@@ -220,7 +308,7 @@ async function onVmSearchChange(q: string) {
               data-testid="virt-platform-filter"
               @change="onPlatformChange(($event.target as HTMLSelectElement).value)"
             >
-              <option value="">All</option>
+              <option value="">All ({{ virt.platforms.value.length }})</option>
               <option v-for="p in virt.platforms.value" :key="p.id" :value="p.id">
                 {{ p.name }}{{ p.simulated ? ' (Simulated)' : '' }}
               </option>
@@ -247,6 +335,7 @@ async function onVmSearchChange(q: string) {
           </div>
 
           <div
+            v-if="activeWorkspaceTab === 'overview'"
             class="cr-virt-range-group"
             role="group"
             aria-label="Utilization time range"
@@ -269,7 +358,7 @@ async function onVmSearchChange(q: string) {
           <button
             v-if="virt.canManage.value"
             type="button"
-            class="cr-btn cr-btn-primary cr-btn-sm"
+            class="cr-btn cr-btn-sm"
             :disabled="virt.pollingNow.value || !summary?.has_platforms"
             data-testid="virt-poll-now-btn"
             @click="virt.pollNow()"
@@ -484,48 +573,68 @@ async function onVmSearchChange(q: string) {
         </button>
       </div>
 
-      <!-- Workspace Tab Switcher: Overview & Capacity | Virtual Networks | IPAM & IP Tagging -->
-      <div
-        v-if="summary.has_platforms"
-        class="cr-virt-workspace-tabs"
-        role="tablist"
-        aria-label="Virtualization monitoring sections"
-        data-testid="virt-workspace-tabs"
-      >
-        <button
-          type="button"
-          role="tab"
-          class="cr-virt-wtab"
-          :class="{ 'is-active': activeWorkspaceTab === 'overview' }"
-          :aria-selected="activeWorkspaceTab === 'overview'"
-          data-testid="virt-tab-overview"
-          @click="activeWorkspaceTab = 'overview'"
+      <!-- Workspace tabs (export 10): Overview | Networks | IPAM (open conflicts) | Platforms → settings -->
+      <div v-if="summary.has_platforms" class="cr-virt-tabs-row">
+        <div
+          class="cr-virt-workspace-tabs"
+          role="tablist"
+          aria-label="Virtualization monitoring sections"
+          data-testid="virt-workspace-tabs"
+          @keydown="onWorkspaceTabKeydown"
         >
-          Overview &amp; Capacity
-        </button>
-        <button
-          v-if="showAdminPanels"
-          type="button"
-          role="tab"
-          class="cr-virt-wtab"
-          :class="{ 'is-active': activeWorkspaceTab === 'networks' }"
-          :aria-selected="activeWorkspaceTab === 'networks'"
-          data-testid="virt-tab-networks"
-          @click="activeWorkspaceTab = 'networks'"
+          <button
+            type="button"
+            role="tab"
+            class="cr-virt-wtab"
+            :class="{ 'is-active': activeWorkspaceTab === 'overview' }"
+            :aria-selected="activeWorkspaceTab === 'overview'"
+            :tabindex="activeWorkspaceTab === 'overview' ? 0 : -1"
+            data-testid="virt-tab-overview"
+            @click="selectWorkspaceTab('overview')"
+          >
+            Overview
+          </button>
+          <button
+            v-if="showAdminPanels"
+            type="button"
+            role="tab"
+            class="cr-virt-wtab"
+            :class="{ 'is-active': activeWorkspaceTab === 'networks' }"
+            :aria-selected="activeWorkspaceTab === 'networks'"
+            :tabindex="activeWorkspaceTab === 'networks' ? 0 : -1"
+            data-testid="virt-tab-networks"
+            @click="selectWorkspaceTab('networks')"
+          >
+            Networks
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="cr-virt-wtab"
+            :class="{ 'is-active': activeWorkspaceTab === 'ipam' }"
+            :aria-selected="activeWorkspaceTab === 'ipam'"
+            :tabindex="activeWorkspaceTab === 'ipam' ? 0 : -1"
+            data-testid="virt-tab-ipam"
+            @click="selectWorkspaceTab('ipam')"
+          >
+            IPAM
+            <span
+              v-if="ipamOpenConflicts"
+              class="cr-virt-wtab-count is-alert"
+              :aria-label="`${ipamOpenConflicts} open ${ipamOpenConflicts === 1 ? 'conflict' : 'conflicts'}`"
+            >{{ ipamOpenConflicts }}</span>
+          </button>
+        </div>
+        <RouterLink
+          v-if="showAdminPanels && virt.canManageVirtualizationSettings.value"
+          to="/settings/virtualization"
+          class="cr-virt-wtab cr-virt-wtab-link"
+          data-testid="virt-tab-platforms"
         >
-          Virtual Networks (vSwitch / dSwitch / VLAN)
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="cr-virt-wtab"
-          :class="{ 'is-active': activeWorkspaceTab === 'ipam' }"
-          :aria-selected="activeWorkspaceTab === 'ipam'"
-          data-testid="virt-tab-ipam"
-          @click="activeWorkspaceTab = 'ipam'"
-        >
-          IPAM &amp; User IP Ranges
-        </button>
+          Platforms
+          <span class="cr-virt-wtab-count">{{ virt.platforms.value.length }}</span>
+          <ShellIcon name="arrow-right" :size="14" />
+        </RouterLink>
       </div>
 
       <!-- Virtual Networks Tab (vSwitch, dSwitch, Port Groups, VLANs) -->
@@ -537,14 +646,35 @@ async function onVmSearchChange(q: string) {
       />
 
       <!-- IPAM & User IP Ranges Tab (SolarWinds-style Core IPAM) -->
-      <IpamWorkspacePanel
+      <div
         v-else-if="summary.has_platforms && activeWorkspaceTab === 'ipam'"
-        :platform-id="virt.selectedPlatformId.value || null"
-        :is-platform-admin="showAdminPanels"
-        :can-manage="virt.canManage.value"
-        :active-tenant="auth.state.activeTenant"
-        :initial-subnet-id="ipamFocusedSubnetId"
-      />
+        class="cr-virt-ipam-layout"
+        :class="{ 'has-inventory': showAdminPanels }"
+      >
+        <AssetsTreePanel
+          v-if="showAdminPanels"
+          :nodes="virt.kitTreeNodes.value"
+          :raw-nodes="virt.treeNodes.value"
+          :selected-id="virt.selectedNodeId.value"
+          :expanded-ids="virt.expandedTreeIds.value"
+          :simulated="virt.isSimulatedScope.value"
+          :loading-host-id="virt.hostVmsLoadingId.value"
+          title="Inventory"
+          @select="onTreeSelect"
+          @clear="onClearTreeSelection"
+          @update:expanded-ids="virt.expandedTreeIds.value = $event"
+        />
+        <IpamWorkspacePanel
+          :platform-id="virt.selectedPlatformId.value || null"
+          :is-platform-admin="showAdminPanels"
+          :can-manage="virt.canManage.value"
+          :active-tenant="auth.state.activeTenant"
+          :initial-subnet-id="ipamFocusedSubnetId"
+          :platform-names="platformNames"
+          :simulated-platform-ids="simulatedPlatformIds"
+          @open-conflicts="ipamOpenConflicts = $event"
+        />
+      </div>
 
       <!-- Overview & Capacity Tab (default, preserves all A4.4 test IDs & layout) -->
       <template v-else>
@@ -665,79 +795,145 @@ async function onVmSearchChange(q: string) {
   gap: 16px;
 }
 
+.cr-virt-tabs-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--cr-space-1);
+  border-bottom: 1px solid var(--cr-border-subtle);
+}
+
 .cr-virt-workspace-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  border-bottom: 1px solid var(--cr-border);
-  padding-bottom: 10px;
+  gap: 0;
 }
 
 .cr-virt-wtab {
-  padding: 7px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--cr-border);
-  background: var(--cr-surface);
-  color: var(--cr-ink-secondary);
-  font-size: 13px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--cr-text-secondary);
+  font: inherit;
+  font-size: var(--cr-fs-md);
+  font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .cr-virt-wtab:hover {
-  background: var(--cr-surface-hover);
-  color: var(--cr-ink);
+  color: var(--cr-text-primary);
 }
 
 .cr-virt-wtab:focus-visible {
   outline: 2px solid var(--cr-focus-ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .cr-virt-wtab.is-active {
-  background: var(--cr-primary);
-  border-color: var(--cr-primary);
-  color: var(--cr-primary-ink);
+  color: var(--cr-text-primary);
+  font-weight: 600;
+  border-bottom-color: var(--cr-accent);
+}
+
+.cr-virt-wtab-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--cr-surface-sunken);
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-fs-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.cr-virt-wtab-count.is-alert {
+  background: var(--cr-status-danger-bg);
+  color: var(--cr-status-danger-fg);
+  font-weight: 600;
 }
 
 .cr-virt-header {
+  display: flex;
   flex-wrap: wrap;
-  margin-bottom: 4px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cr-space-3) var(--cr-space-6);
+  margin-bottom: 0;
 }
 
 .cr-virt-title-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 4px;
+  gap: var(--cr-space-3);
 }
 
 .cr-virt-title-row h1 {
   margin: 0;
 }
 
+.cr-virt-subtitle {
+  margin: var(--cr-space-1) 0 0;
+  color: var(--cr-text-secondary);
+}
+
 .cr-virt-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--cr-space-2) var(--cr-space-3);
+}
+
+.cr-sim-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cr-text-secondary);
+  font-size: var(--cr-fs-sm);
+}
+
+.cr-sim-swatch {
+  width: 14px;
+  height: 10px;
+  border: 1px solid var(--cr-status-sim-border);
+  border-radius: 2px;
+  background-color: var(--cr-status-sim-bg);
 }
 
 .cr-virt-inline-field {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--cr-ink);
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
 }
 
 .cr-virt-inline-field label {
   white-space: nowrap;
   margin: 0;
-  color: var(--cr-ink);
-  font-weight: 600;
+  color: var(--cr-text-secondary);
+  font-weight: 500;
+}
+
+.cr-virt-ipam-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cr-space-4);
+  align-items: start;
+}
+
+.cr-virt-ipam-layout.has-inventory {
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+@media (max-width: 1100px) {
+  .cr-virt-ipam-layout.has-inventory {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .cr-virt-select {
@@ -776,8 +972,8 @@ async function onVmSearchChange(q: string) {
 }
 
 .cr-virt-range-btn.is-active {
-  background: var(--cr-primary);
-  color: var(--cr-primary-ink);
+  background: var(--cr-accent-subtle);
+  color: var(--cr-text-primary);
 }
 
 .cr-virt-banner {
