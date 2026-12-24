@@ -136,6 +136,10 @@ export function useOverlay(options: OverlayOptions): void {
     syncInert()
     const root = options.element.value
     if (!root) return
+    // Later layers always stack above earlier ones, whatever their DOM order (teleport anchors).
+    const layer = (root.closest('.cr-overlay-root') as HTMLElement | null) ?? root
+    const baseZ = Number.parseInt(getComputedStyle(layer).zIndex, 10)
+    if (Number.isFinite(baseZ) && options.modal !== false) layer.style.zIndex = String(baseZ + stack.length)
     const target = options.initialFocus?.() ?? (options.modal === false ? null : defaultInitialFocus(root))
     ;(target ?? root).focus({ preventScroll: true })
   }

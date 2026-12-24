@@ -117,6 +117,12 @@ html[data-density='compact'] {
   }
 }
 
+html.cr-theme-switching *,
+html.cr-theme-switching *::before,
+html.cr-theme-switching *::after {
+  transition: none !important;
+}
+
 /* Base document */
 html {
   font-family: var(--cr-font-sans);
@@ -491,7 +497,6 @@ html[data-theme='dark'] .cr-brand-mark {
   text-decoration: none;
   font-size: var(--cr-fs-md);
   font-weight: 500;
-  transition: background var(--cr-dur-fast) var(--cr-ease-standard);
 }
 .cr-nav-link svg {
   color: var(--cr-text-secondary);
@@ -777,9 +782,6 @@ html[data-theme='dark'] .cr-brand-mark {
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none;
-  transition:
-    background var(--cr-dur-fast) var(--cr-ease-standard),
-    border-color var(--cr-dur-fast) var(--cr-ease-standard);
 }
 .cr-btn:hover:not(:disabled) {
   background: var(--cr-surface-hover);
@@ -949,7 +951,6 @@ html[data-theme='dark'] .cr-brand-mark {
   padding: var(--cr-panel-pad);
   text-decoration: none;
   color: var(--cr-text-primary);
-  transition: border-color var(--cr-dur-fast) var(--cr-ease-standard);
 }
 .cr-module-card:hover {
   border-color: var(--cr-accent);

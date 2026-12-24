@@ -55,10 +55,19 @@ const themeRef = computed<ShellTheme>(() => resolveTheme(preferenceRef.value, sy
 function syncDocument(): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
+  // Swap themes atomically: no colour transitions while tokens change (keeps contrast exact).
+  root.classList.add('cr-theme-switching')
   root.setAttribute('data-theme', themeRef.value)
   root.setAttribute('data-theme-preference', preferenceRef.value)
   root.setAttribute('data-density', densityRef.value)
   root.style.colorScheme = themeRef.value
+  void root.offsetWidth
+  const release = () => root.classList.remove('cr-theme-switching')
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(() => window.requestAnimationFrame(release))
+  } else {
+    release()
+  }
 }
 
 let mediaListenerBound = false

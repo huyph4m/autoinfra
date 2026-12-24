@@ -20,7 +20,9 @@ const initials = computed(() => {
   const letters = words.length > 1 ? `${words[0][0]}${words[words.length - 1][0]}` : displayName.value.slice(0, 2)
   return letters.toUpperCase()
 })
-const roles = computed(() => auth.activeRoles.value)
+const roles = computed(() =>
+  auth.activeRoles.value.filter((r) => !(auth.isPlatformAdmin.value && r === 'platform_admin')),
+)
 
 function run(close: (restore?: boolean) => void, action: () => void) {
   close(true)
