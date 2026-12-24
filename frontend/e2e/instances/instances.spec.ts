@@ -181,9 +181,11 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
     await assertAccessible(page)
 
     // Verify Dark Mode WCAG accessibility on rich Instance Detail screen too
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
 
     // 1. Per-node states & step execution timeline
@@ -275,6 +277,7 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
     ).json()
     const evaluatorUserId = evalMe.user.id as string
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, EVALUATOR_LOGIN, USER_PASS)
 
@@ -288,6 +291,7 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
     await assertAccessible(page)
 
     // Operator shares the instance with `evaluator`, verifies sharing works, then tears down after confirmation
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, OPERATOR_LOGIN, USER_PASS)
     await page.goto(`/instances/${instanceId}`)

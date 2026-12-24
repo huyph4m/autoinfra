@@ -102,8 +102,10 @@ async function assertAccessible(page: Page) {
 
 async function assertAccessibleInBothThemes(page: Page) {
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
   await assertAccessible(page)
+  await page.getByTestId('shell-user-menu').click()
   await page.getByTestId('theme-toggle').click()
 }
 
@@ -285,16 +287,18 @@ test.describe('T73 Settings & Administration Hub, Catalog Pages, Checklist & Sta
         await page.goto(`${baseUrl}${blockedPath}`)
         await expect(page).toHaveURL(/\/forbidden/)
       }
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('shell-sign-out').click()
       await expect(page).toHaveURL(/\/sign-in/)
     }
 
-    // 2. Platform administrator sees Settings as the FIRST entry of `navGroup: 'admin'`
+    // 2. Platform administrator sees Settings in the Administration rail group. Rail v2
+    //    (UX-AUDIT §6.2, owner decision Q1) orders it after "Users & roles".
     await signInViaUi(page, baseUrl, ADMIN_LOGIN, ADMIN_PASS)
     const adminGroupLinks = page.getByTestId('nav-group-admin').locator('a.cr-nav-link')
-    await expect(adminGroupLinks.first()).toHaveAttribute('data-testid', 'nav-item-settings')
+    await expect(adminGroupLinks.last()).toHaveAttribute('data-testid', 'nav-item-settings')
 
-    await adminGroupLinks.first().click()
+    await page.getByTestId('nav-group-admin').getByTestId('nav-item-settings').click()
     await expect(page).toHaveURL(/\/settings$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Settings & Administration' })).toBeVisible()
 
@@ -343,6 +347,7 @@ test.describe('T73 Settings & Administration Hub, Catalog Pages, Checklist & Sta
       page.getByRole('heading', { level: 1, name: 'Add a virtualization platform' }),
     ).toBeVisible()
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
 
     // 3. Viewer holding ONLY `settings.view` sees Settings hub, while unpermitted Admin/Virtualization links are absent
@@ -805,6 +810,7 @@ uvicorn.run(app, host="127.0.0.1", port=${overridePort}, log_level="warning")
           .locator('input:not(:disabled), select:not(:disabled), button[role="switch"]:not(:disabled)'),
       ).toHaveCount(0)
     }
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
 
     // 2. Unsaved-changes leave guard as `admin`

@@ -113,6 +113,7 @@ test.describe('Templates Gallery Custom Nodes (Option 1 Pre-Script & Option 2 AI
     await page.getByRole('button', { name: 'Close' }).first().click()
     await expect(page.getByTestId(`custom-node-card-${aiId}`)).toBeVisible()
 
+    await page.getByTestId('shell-user-menu').click()
     const themeBtn = page.getByTestId('theme-toggle')
     if (await themeBtn.isVisible()) {
       await themeBtn.click()

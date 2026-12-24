@@ -1,24 +1,34 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch, watchEffect } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiError, apiClient } from '../api/client'
 import { useAuth } from '../auth/store'
+import { refreshApprovals } from '../composables/approvals'
 import { useConfirm } from '../composables/confirm'
-import { useTheme } from '../composables/theme'
+import { installJobTracking } from '../composables/jobs'
 import { useToasts } from '../composables/toasts'
 import { t } from '../i18n/strings'
-import {
-  type FeatureModule,
-  type ResolvedNavGroup,
-  visibleNavGroups,
-} from '../registry'
+import { buildCrumbs, buildDocumentTitle, readPageObject } from '../navigation/breadcrumbs'
+import { buildRail, findActiveRailItem } from '../navigation/rail'
+import { rememberRecent } from '../navigation/recent'
+import type { FeatureModule } from '../registry'
+import CommandPalette from './CommandPalette.vue'
 import ConfirmHost from './ConfirmHost.vue'
 import ErrorBanner from './ErrorBanner.vue'
+import Icon from './Icon.vue'
 import ModalDialog from './ModalDialog.vue'
-import ShellIcon from './ShellIcon.vue'
-import StatusBadge from './StatusBadge.vue'
 import ToastHost from './ToastHost.vue'
+import AppRail from './shell/AppRail.vue'
+import ApprovalsInbox from './shell/ApprovalsInbox.vue'
+import Breadcrumbs from './shell/Breadcrumbs.vue'
+import HelpMenu from './shell/HelpMenu.vue'
+import JobsTray from './shell/JobsTray.vue'
+import UserMenu from './shell/UserMenu.vue'
 
+/**
+ * AppShell (UX-AUDIT §6.1, §8.2, Direction C): 48 px top bar, Rail v2, one scrolling main
+ * region. The window never scrolls (UX-001).
+ */
 const props = defineProps<{
   features: readonly FeatureModule[]
 }>()
@@ -26,13 +36,46 @@ const props = defineProps<{
 const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
-const { theme, toggleTheme } = useTheme()
 const { confirm } = useConfirm()
 const toasts = useToasts()
 
-const collapsed = ref(false)
+installJobTracking()
+
+const RAIL_KEY = 'cyberrange.rail'
+function readRailCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(RAIL_KEY) === 'collapsed'
+  } catch {
+    return false
+  }
+}
+const railPreferenceCollapsed = ref(typeof window === 'undefined' ? false : readRailCollapsed())
+const narrowViewport = ref(false)
+const narrowExpanded = ref(false)
+let narrowQuery: MediaQueryList | null = null
+function onNarrowChange(event: MediaQueryListEvent | MediaQueryList) {
+  narrowViewport.value = event.matches
+  if (!event.matches) narrowExpanded.value = false
+}
+const railCollapsed = computed(() =>
+  narrowViewport.value ? !narrowExpanded.value : railPreferenceCollapsed.value,
+)
+function toggleRail() {
+  if (narrowViewport.value) {
+    narrowExpanded.value = !narrowExpanded.value
+    return
+  }
+  railPreferenceCollapsed.value = !railPreferenceCollapsed.value
+  try {
+    window.localStorage.setItem(RAIL_KEY, railPreferenceCollapsed.value ? 'collapsed' : 'expanded')
+  } catch {
+    /* restricted storage */
+  }
+}
+
 const signingOut = ref(false)
 const passwordModalOpen = ref(false)
+const paletteOpen = ref(false)
 const currentPassword = ref('')
 const newPassword = ref('')
 const passwordBusy = ref(false)
@@ -42,63 +85,49 @@ const currentPwId = `cr-pw-cur-${useId()}`
 const newPwId = `cr-pw-new-${useId()}`
 const tenantSelectId = `cr-tenant-sel-${useId()}`
 
-const hasDedicatedDashboard = computed(() =>
-  props.features.some((f) => f.id === 'dashboard' || f.routes.some((r) => r.path === '/dashboard')),
+const railGroups = computed(() =>
+  buildRail(props.features, (perms, mode) => auth.hasPermissions(perms, mode), {
+    homeFallback: '/welcome',
+  }),
 )
+const activeRailItem = computed(() => findActiveRailItem(railGroups.value, route.path))
 
-const navGroups = computed<ResolvedNavGroup[]>(() => {
-  const groups = visibleNavGroups(props.features, (perms, mode) =>
-    auth.hasPermissions(perms, mode),
-  )
-  if (hasDedicatedDashboard.value) {
-    return groups
-  }
-  const overviewItem = {
-    id: 'overview',
-    label: t('nav.overview'),
-    to: '/',
-    icon: 'overview',
-    navGroup: 'overview' as const,
-    order: 1,
-  }
-  const existingOverview = groups.find((g) => g.group === 'overview')
-  if (existingOverview) {
-    return groups.map((g) =>
-      g.group === 'overview' ? { ...g, items: [overviewItem, ...g.items] } : g,
-    )
-  }
-  return [
-    {
-      group: 'overview',
-      labelKey: 'nav.group.overview',
-      items: [overviewItem],
-    },
-    ...groups,
-  ]
-})
-
-const pageTitle = computed(() => {
+const crumbInput = computed(() => {
+  const queryTab = typeof route.query.tab === 'string' ? route.query.tab : null
   const metaTitle = route.meta?.title
-  return typeof metaTitle === 'string' && metaTitle ? metaTitle : t('app.brand')
+  return {
+    path: route.path,
+    hasParams: Object.keys(route.params).length > 0,
+    routeTitle: typeof metaTitle === 'string' && metaTitle ? metaTitle : null,
+    queryTab,
+    active: activeRailItem.value,
+    groups: railGroups.value,
+    object: readPageObject(),
+  }
+})
+const crumbs = computed(() => buildCrumbs(crumbInput.value))
+
+watchEffect(() => {
+  if (typeof document === 'undefined') return
+  const title = buildDocumentTitle(crumbInput.value)
+  document.title = title
+  const current = crumbs.value[crumbs.value.length - 1]
+  if (current) rememberRecent({ path: route.path, title: current.label })
 })
 
 const isFullBleed = computed(() => Boolean(route.meta?.fullBleed))
-
-const userInitials = computed(() => {
-  const name = auth.state.user?.display_name || auth.state.user?.login || '?'
-  return name.trim().slice(0, 2).toUpperCase()
-})
-
-function isNavItemActive(targetPath: string): boolean {
-  if (targetPath === '/') return route.path === '/'
-  return route.path === targetPath || route.path.startsWith(`${targetPath}/`)
-}
+const tenants = computed(() => auth.state.user?.tenants ?? [])
 
 async function onTenantSwitch(event: Event) {
   const next = (event.target as HTMLSelectElement).value
-  if (next && next !== auth.state.activeTenant) {
-    await auth.setActiveTenant(next)
-    toasts.info(`Switched active tenant to ${next}.`)
+  if (!next || next === auth.state.activeTenant) return
+  await auth.setActiveTenant(next)
+  toasts.info(`Switched active tenant to ${next}.`)
+  void refreshApprovals()
+  // Object pages belong to one tenant: return to their list (§6.1, invariant 16).
+  const listTarget = activeRailItem.value?.to
+  if (listTarget && Object.keys(route.params).length > 0 && route.path !== listTarget) {
+    await router.push(listTarget)
   }
 }
 
@@ -158,167 +187,124 @@ async function onSubmitPasswordChange() {
     passwordBusy.value = false
   }
 }
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  if (typeof window.matchMedia === 'function') {
+    narrowQuery = window.matchMedia('(max-width: 1279px)')
+    onNarrowChange(narrowQuery)
+    narrowQuery.addEventListener('change', onNarrowChange)
+  }
+  void refreshApprovals()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  narrowQuery?.removeEventListener('change', onNarrowChange)
+})
+
+watch(
+  () => auth.state.activeTenant,
+  () => void refreshApprovals(),
+)
 </script>
 
 <template>
-  <div class="cr-shell" data-testid="shell-layout">
+  <div
+    class="cr-shell"
+    :class="{ 'is-rail-collapsed': railCollapsed, 'is-canvas': isFullBleed }"
+    data-testid="shell-layout"
+  >
     <a href="#main-workspace" class="cr-skip-link" data-testid="skip-to-main">
       {{ t('app.skipToMain') }}
     </a>
 
-    <aside
-      class="cr-rail"
-      :class="{ collapsed }"
-      :aria-label="t('nav.primaryLabel')"
-      data-testid="nav-rail"
-    >
-      <div class="cr-rail-header">
-        <div class="cr-brand-mark" aria-hidden="true">
-          <ShellIcon name="brand" :size="19" />
-        </div>
-        <div v-if="!collapsed" class="cr-brand-text">
-          <span class="cr-brand-title">{{ t('app.brand') }}</span>
-          <span class="cr-brand-sub">{{ t('app.subtitle') }}</span>
-        </div>
+    <header class="cr-topbar" data-testid="shell-topbar">
+      <RouterLink to="/" class="cr-topbar-brand" aria-label="AutoInfra home" data-testid="shell-brand">
+        <span class="cr-brand-mark" aria-hidden="true"><Icon name="brand" :size="16" /></span>
+        <span v-if="!railCollapsed" class="cr-brand-title">AutoInfra</span>
+      </RouterLink>
+
+      <div v-if="auth.state.user" class="cr-tenant-switcher" data-testid="shell-tenant-badge">
+        <Icon name="building" :size="16" />
+        <template v-if="tenants.length > 1">
+          <label :for="tenantSelectId" class="cr-sr-only">{{ t('topbar.tenant') }}</label>
+          <select
+            :id="tenantSelectId"
+            class="cr-tenant-select"
+            :value="auth.state.activeTenant ?? ''"
+            data-testid="shell-tenant-select"
+            @change="onTenantSwitch"
+          >
+            <option v-for="ten in tenants" :key="ten" :value="ten">{{ ten }}</option>
+          </select>
+          <Icon class="cr-tenant-caret" name="chevron-down" :size="14" />
+        </template>
+        <span v-else class="cr-tenant-static">
+          <span class="cr-sr-only">{{ t('topbar.tenant') }}: </span>{{ auth.state.activeTenant ?? 'platform' }}
+        </span>
       </div>
 
-      <nav class="cr-rail-nav" :aria-label="t('nav.primaryLabel')">
-        <div
-          v-for="section in navGroups"
-          :key="section.group"
-          class="cr-nav-group"
-          :data-testid="`nav-group-${section.group}`"
-        >
-          <div v-if="!collapsed" class="cr-nav-group-label">
-            {{ t(section.labelKey) }}
-          </div>
-          <RouterLink
-            v-for="item in section.items"
-            :key="item.id"
-            :to="item.to"
-            class="cr-nav-link"
-            :class="{ active: isNavItemActive(item.to) }"
-            :aria-current="isNavItemActive(item.to) ? 'page' : undefined"
-            :title="collapsed ? item.label : undefined"
-            :aria-label="collapsed ? item.label : undefined"
-            :data-testid="`nav-item-${item.id}`"
-          >
-            <ShellIcon :name="item.icon ?? item.id" :size="18" />
-            <span v-if="!collapsed" class="cr-nav-label">{{ item.label }}</span>
-            <span v-if="!collapsed && item.badge" class="cr-nav-badge">{{ item.badge }}</span>
-          </RouterLink>
-        </div>
-      </nav>
+      <div class="cr-topbar-crumbs">
+        <Breadcrumbs :crumbs="crumbs" />
+      </div>
 
-      <div class="cr-rail-footer">
+      <div class="cr-topbar-actions">
         <button
           type="button"
-          class="cr-rail-toggle"
-          :aria-label="collapsed ? t('nav.expand') : t('nav.collapse')"
-          :aria-expanded="!collapsed"
-          data-testid="nav-rail-toggle"
-          @click="collapsed = !collapsed"
+          class="cr-topbar-search"
+          aria-haspopup="dialog"
+          :aria-keyshortcuts="isMac ? 'Meta+K' : 'Control+K'"
+          data-testid="shell-search"
+          @click="paletteOpen = true"
         >
-          <ShellIcon :name="collapsed ? 'chevron-right' : 'chevron-left'" :size="16" />
+          <Icon name="search" :size="16" />
+          <span class="cr-topbar-search-label">Search or jump to…</span>
+          <kbd class="cr-kbd" aria-hidden="true">{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
         </button>
+        <JobsTray />
+        <ApprovalsInbox />
+        <HelpMenu />
+        <UserMenu :signing-out="signingOut" @change-password="openPasswordModal" @sign-out="onSignOut" />
       </div>
-    </aside>
+    </header>
 
-    <div class="cr-shell-body">
-      <header class="cr-topbar" data-testid="shell-topbar">
-        <span class="cr-topbar-title" data-testid="shell-page-title">{{ pageTitle }}</span>
-        <div class="cr-topbar-spacer" />
+    <AppRail
+      :groups="railGroups"
+      :active="activeRailItem"
+      :collapsed="railCollapsed"
+      @toggle-collapsed="toggleRail"
+    />
 
-        <div class="cr-topbar-meta">
-          <!-- Tenant context pill / switcher -->
-          <div v-if="auth.state.user" class="cr-tenant-pill" data-testid="shell-tenant-badge">
-            <ShellIcon name="tenant" :size="14" />
-            <template v-if="auth.state.user.tenants.length > 1">
-              <label :for="tenantSelectId" style="margin: 0; font-size: 12px">
-                {{ t('topbar.tenant') }}:
-              </label>
-              <select
-                :id="tenantSelectId"
-                class="cr-tenant-select"
-                :value="auth.state.activeTenant ?? ''"
-                data-testid="shell-tenant-select"
-                @change="onTenantSwitch"
-              >
-                <option v-for="ten in auth.state.user.tenants" :key="ten" :value="ten">
-                  {{ ten }}
-                </option>
-              </select>
-            </template>
-            <span v-else>{{ auth.state.activeTenant ?? 'platform' }}</span>
-          </div>
-
-          <StatusBadge
-            v-if="auth.isPlatformAdmin.value"
-            status="approved"
-            label="Platform Admin"
-            :dot="false"
-          />
-
-          <button
-            type="button"
-            class="cr-btn cr-btn-sm"
-            :aria-label="theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-            data-testid="theme-toggle"
-            @click="toggleTheme"
-          >
-            <ShellIcon :name="theme === 'light' ? 'moon' : 'sun'" :size="15" />
-          </button>
-
-          <button
-            type="button"
-            class="cr-btn cr-btn-sm"
-            aria-label="Change password"
-            data-testid="open-change-password"
-            @click="openPasswordModal"
-          >
-            <ShellIcon name="key" :size="15" />
-            <span>Password</span>
-          </button>
-
-          <div v-if="auth.state.user" class="cr-user-chip" data-testid="shell-user-chip">
-            <span class="cr-user-avatar" aria-hidden="true">{{ userInitials }}</span>
-            <span>{{ auth.state.user.display_name }}</span>
-          </div>
-
-          <button
-            type="button"
-            class="cr-btn cr-btn-sm"
-            :disabled="signingOut"
-            data-testid="shell-sign-out"
-            @click="onSignOut"
-          >
-            <ShellIcon name="logout" :size="15" />
-            <span>{{ signingOut ? t('topbar.signingOut') : t('topbar.signOut') }}</span>
-          </button>
-        </div>
-      </header>
-
-      <main
-        id="main-workspace"
-        class="cr-workspace-main"
-        :class="{ 'full-bleed': isFullBleed }"
-        tabindex="-1"
-        data-testid="shell-main"
-      >
-        <slot />
-      </main>
-    </div>
+    <main
+      id="main-workspace"
+      class="cr-workspace-main"
+      :class="{ 'full-bleed': isFullBleed }"
+      tabindex="-1"
+      data-testid="shell-main"
+    >
+      <slot />
+    </main>
 
     <ModalDialog
       :open="passwordModalOpen"
-      title="Change Account Password"
+      title="Change password"
       test-id="change-password-dialog"
       @close="passwordModalOpen = false"
     >
       <ErrorBanner
         v-if="passwordError"
         :error="passwordError"
-        style="margin-bottom: 14px"
+        style="margin-bottom: 12px"
         dismissible
         @dismiss="passwordError = null"
       />
@@ -348,6 +334,7 @@ async function onSubmitPasswordChange() {
             autocomplete="new-password"
             data-testid="change-pw-new"
           />
+          <p class="cr-field-desc">Changing it signs you out everywhere.</p>
         </div>
       </form>
       <template #footer>
@@ -362,7 +349,7 @@ async function onSubmitPasswordChange() {
         <button
           type="submit"
           form="cr-change-pw-form"
-          class="cr-btn cr-btn-danger"
+          class="cr-btn cr-btn-primary"
           :disabled="passwordBusy"
           data-testid="change-pw-submit"
         >
@@ -371,6 +358,12 @@ async function onSubmitPasswordChange() {
       </template>
     </ModalDialog>
 
+    <CommandPalette
+      :open="paletteOpen"
+      :rail="railGroups"
+      @close="paletteOpen = false"
+      @change-password="openPasswordModal"
+    />
     <ConfirmHost />
     <ToastHost />
   </div>

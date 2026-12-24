@@ -52,7 +52,7 @@ kbd { background: var(--cr-surface-sunken); border: 1px solid var(--cr-border-de
 }
 :where(input[type='checkbox'], input[type='radio']) { accent-color: var(--cr-accent); padding: 0; }
 
-.designer-root .app { display: flex; flex-direction: column; height: 100%; }
+.app.designer-root { display: flex; flex-direction: column; height: 100%; }
 
 /* top bar */
 @media (max-width: 1799px) { .designer-root .topbar .lbl { display: none; } }

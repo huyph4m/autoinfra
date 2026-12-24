@@ -1670,6 +1670,12 @@ html[data-theme='dark'] .cr-status-badge.is-solid.cr-tone-neutral {
   flex-direction: column;
   box-shadow: var(--cr-elev-2);
 }
+.cr-drawer.is-sm {
+  max-width: 400px;
+}
+.cr-drawer.is-lg {
+  max-width: 720px;
+}
 
 /* Command palette (§8.3, S-06) */
 .cr-palette-backdrop {
@@ -1718,7 +1724,6 @@ html[data-theme='dark'] .cr-status-badge.is-solid.cr-tone-neutral {
   box-shadow: inset 0 -2px 0 var(--cr-border-focus);
 }
 .cr-palette-list {
-  list-style: none;
   margin: 0;
   padding: 4px;
   overflow-y: auto;
@@ -1749,6 +1754,15 @@ html[data-theme='dark'] .cr-status-badge.is-solid.cr-tone-neutral {
   margin-left: auto;
   color: var(--cr-text-tertiary);
   font-size: var(--cr-fs-sm);
+}
+.cr-palette-status {
+  margin: 0;
+  padding: 0 12px;
+  color: var(--cr-text-tertiary);
+  font-size: var(--cr-fs-sm);
+}
+.cr-palette-status:not(:empty) {
+  padding: 10px 12px;
 }
 .cr-palette-foot {
   display: flex;
@@ -1808,6 +1822,14 @@ html[data-theme='dark'] .cr-status-badge.is-solid.cr-tone-neutral {
 .cr-toast-item.tone-error > svg {
   color: var(--cr-status-danger-fg);
 }
+.cr-toast-region {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cr-toast-region:empty {
+  display: none;
+}
 .cr-toast-content {
   flex: 1;
   min-width: 0;
@@ -1820,23 +1842,8 @@ html[data-theme='dark'] .cr-status-badge.is-solid.cr-tone-neutral {
   font-size: var(--cr-fs-sm);
 }
 
-/* Responsive (§9.6): rail auto-collapses below 1280 px. */
+/* Responsive (§9.6): the rail auto-collapses below 1280 px (ShellLayout matchMedia). */
 @media (max-width: 1279px) {
-  .cr-shell:not(.is-rail-pinned) {
-    grid-template-columns: var(--cr-rail-w-collapsed) minmax(0, 1fr);
-  }
-  .cr-shell:not(.is-rail-pinned) .cr-topbar-brand {
-    width: auto;
-  }
-  .cr-shell:not(.is-rail-pinned) .cr-nav-label,
-  .cr-shell:not(.is-rail-pinned) .cr-nav-group-label,
-  .cr-shell:not(.is-rail-pinned) .cr-rail-toggle-label {
-    display: none;
-  }
-  .cr-shell:not(.is-rail-pinned) .cr-nav-link {
-    justify-content: center;
-    padding: 0;
-  }
   .cr-topbar-search {
     width: 220px;
   }

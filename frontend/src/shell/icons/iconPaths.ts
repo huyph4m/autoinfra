@@ -61,7 +61,7 @@ export const ICON_PATHS: Readonly<Record<string, string>> = {
   operations: CLIPBOARD,
   virtualization: RACK,
   server: RACK,
-  host: RACK,
+  host: 'M5 4h14v16H5zM5 9h14M5 14h14M8 6.5h.01M8 11.5h.01M8 16.5h.01',
   integrations: PLUG,
   plug: PLUG,
   connections: LINK,

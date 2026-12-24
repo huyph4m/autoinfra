@@ -193,6 +193,7 @@ test.describe('T61 — Designer: in-canvas launch, SSE node step states, lifecyc
     )
 
     // 2. `operator` on an unapproved draft scenario -> Launch disabled!
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await signInViaUi(page, OPERATOR_LOGIN)
     await page.goto(`/designer/${draftScnId}`)
@@ -232,12 +233,14 @@ test.describe('T61 — Designer: in-canvas launch, SSE node step states, lifecyc
     await assertAccessible(page)
 
     await page.keyboard.press('Escape')
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await page.getByTestId('open-launch').click()
     await expect(page.getByTestId('launch-dialog')).toBeVisible()
     await assertAccessible(page)
     await page.keyboard.press('Escape')
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await page.getByTestId('open-launch').click()
     await expect(page.getByTestId('launch-dialog')).toBeVisible()
@@ -440,6 +443,7 @@ test.describe('T61 — Designer: in-canvas launch, SSE node step states, lifecyc
 
     // Dark mode WCAG AA check on Executions drawer too
     await page.keyboard.press('Escape')
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await page.getByTestId('toggle-executions').click()
     await expect(page.getByTestId('executions-drawer')).toBeVisible()
@@ -469,6 +473,7 @@ test.describe('T61 — Designer: in-canvas launch, SSE node step states, lifecyc
     expect(afterOpsScn.version).toBe(beforeScn.version)
     expect(afterOpsScn.layout).toEqual(beforeScn.layout)
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await dragNode(page, 'ws-1', 60, 40)
     await page.getByTestId('save').click()

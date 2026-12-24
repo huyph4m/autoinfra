@@ -78,6 +78,8 @@ export interface ApiClientContext {
   getActiveTenant: () => string | null
   onUnauthorized?: (path: string, error: ApiError) => void
   onHeaderModeDetected?: (marker: string) => void
+  /** Observer for decoded JSON responses (shell jobs tray); must not mutate `data`. */
+  onResponse?: (method: string, path: string, data: unknown) => void
   fetchImpl?: typeof fetch
   baseUrl?: string
 }
@@ -157,6 +159,7 @@ export function createApiClient(initial?: Partial<ApiClientContext>): ApiClient 
     getActiveTenant: initial?.getActiveTenant ?? (() => null),
     onUnauthorized: initial?.onUnauthorized,
     onHeaderModeDetected: initial?.onHeaderModeDetected,
+    onResponse: initial?.onResponse,
     fetchImpl: initial?.fetchImpl,
     baseUrl: initial?.baseUrl ?? API_BASE,
   }
@@ -237,7 +240,15 @@ export function createApiClient(initial?: Partial<ApiClientContext>): ApiClient 
     if (options.responseType === 'text') {
       return (await res.text()) as T
     }
-    return (await res.json()) as T
+    const data = (await res.json()) as T
+    if (ctx.onResponse) {
+      try {
+        ctx.onResponse(upperMethod, normalizedPath, data)
+      } catch {
+        /* observers never break a request */
+      }
+    }
+    return data
   }
 
   return {

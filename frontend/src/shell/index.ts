@@ -148,7 +148,15 @@ export {
   parseSortToken,
 } from './components/dataTableUtils'
 
-export { type BadgeTone, formatBadgeLabel, resolveBadgeTone } from './components/statusMeta'
+export {
+  type BadgeEmphasis,
+  type BadgeTone,
+  type StatusMeta,
+  formatBadgeLabel,
+  formatStatusSentence,
+  resolveBadgeTone,
+  resolveStatusMeta,
+} from './components/statusMeta'
 
 export { default as ConfirmDialog } from './components/ConfirmDialog.vue'
 export { default as ConfirmHost } from './components/ConfirmHost.vue'
@@ -159,6 +167,37 @@ export { default as LoadingState } from './components/LoadingState.vue'
 export { default as ModalDialog } from './components/ModalDialog.vue'
 export { default as SchemaForm } from './components/SchemaForm.vue'
 export { default as Icon } from './components/Icon.vue'
+export { default as OverflowMenu, type OverflowAction } from './components/OverflowMenu.vue'
+export { default as Popover } from './components/Popover.vue'
+export { default as CommandPalette } from './components/CommandPalette.vue'
+export { type OverlayOptions, canTeleport, focusableWithin, overlayDepth, useOverlay } from './composables/overlay'
+export {
+  type TrackedJob,
+  type JobStatus,
+  extractJob,
+  installJobTracking,
+  trackJob,
+  useJobs,
+} from './composables/jobs'
+export { type ApprovalItem, refreshApprovals, useApprovals } from './composables/approvals'
+export {
+  type RailGroup,
+  type RailGroupId,
+  type RailItem,
+  RAIL_GROUP_LABELS,
+  RAIL_GROUP_ORDER,
+  buildRail,
+  findActiveRailItem,
+} from './navigation/rail'
+export {
+  type Crumb,
+  type PageObjectContext,
+  buildCrumbs,
+  buildDocumentTitle,
+  clearPageObject,
+  readPageObject,
+  usePageObject,
+} from './navigation/breadcrumbs'
 export { ICON_PATHS, hasIcon, resolveIconPath } from './icons/iconPaths'
 export { default as ShellIcon } from './components/ShellIcon.vue'
 export { default as ShellLayout } from './components/ShellLayout.vue'

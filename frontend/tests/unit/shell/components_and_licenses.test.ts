@@ -19,10 +19,12 @@ import {
   ariaSortFor,
   clearToasts,
   formatBadgeLabel,
+  formatStatusSentence,
   nextSortToken,
   pushToast,
   requestConfirmation,
   resolveBadgeTone,
+  resolveStatusMeta,
   settleConfirmation,
   useLiveStream,
   useToasts,
@@ -89,11 +91,20 @@ describe('ErrorBanner, ConfirmDialog, StatusBadge, DataTable, and Toasts (Criter
 
   it('maps domain statuses and safety classes to distinct accessible tones in StatusBadge', async () => {
     expect(resolveBadgeTone('active')).toBe('success')
-    expect(resolveBadgeTone('standard_training')).toBe('success')
-    expect(resolveBadgeTone('controlled_validation')).toBe('warning')
+    // UX-AUDIT §9.9 safety-class mapping (Direction C)
+    expect(resolveBadgeTone('standard_training')).toBe('neutral')
+    expect(resolveBadgeTone('controlled_validation')).toBe('info')
     expect(resolveBadgeTone('degraded')).toBe('warning')
-    expect(resolveBadgeTone('live_fire_poc')).toBe('danger')
+    expect(resolveBadgeTone('live_fire_poc')).toBe('warning')
     expect(resolveBadgeTone('prohibited')).toBe('danger')
+    expect(resolveStatusMeta('prohibited').emphasis).toBe('solid')
+    expect(resolveStatusMeta('stopped')).toMatchObject({ tone: 'danger', emphasis: 'solid' })
+    expect(resolveStatusMeta('suspended').tone).toBe('neutral')
+    expect(resolveStatusMeta('valid').tone).toBe('success')
+    expect(resolveStatusMeta('partial').tone).toBe('warning')
+    expect(resolveStatusMeta('simulated').tone).toBe('sim')
+    expect(resolveStatusMeta('never-seen-status').tone).toBe('neutral')
+    expect(formatStatusSentence('waiting_for_approval')).toBe('Waiting for approval')
     expect(resolveBadgeTone('invalid')).toBe('danger')
     expect(resolveBadgeTone('provisioning')).toBe('info')
     expect(resolveBadgeTone('archived')).toBe('neutral')
@@ -101,7 +112,9 @@ describe('ErrorBanner, ConfirmDialog, StatusBadge, DataTable, and Toasts (Criter
 
     const html = await renderToString(createSSRApp(StatusBadge, { status: 'live_fire_poc' }))
     expect(html).toContain('Live Fire POC')
-    expect(html).toContain('cr-tone-danger')
+    expect(html).toContain('cr-tone-warning')
+    // Every pill carries a glyph, never colour alone.
+    expect(html).toContain('<svg')
   })
 
   it('implements T45 search, sort, and limit/offset pagination conventions in DataTable', async () => {

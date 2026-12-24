@@ -96,6 +96,7 @@ test.describe('T64 Live Operations Dashboard', () => {
     await expect(page.getByTestId('forbidden-permissions')).toContainText('dashboard.view')
     await assertAccessible(page)
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await expect(page).toHaveURL(/\/sign-in$/)
 
@@ -113,9 +114,11 @@ test.describe('T64 Live Operations Dashboard', () => {
     await assertAccessible(page)
 
     // Dark theme accessibility verification on dashboard
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
@@ -304,6 +307,7 @@ test.describe('T64 Live Operations Dashboard', () => {
     await expect(page.getByTestId('kpi-instances-live-total')).toContainText('0 live · 1 archived')
 
     // Criterion 4: Sign out `operator` and sign in as `admin` (Platform Administrator)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('shell-sign-out').click()
     await expect(page).toHaveURL(/\/sign-in$/)
     await signInViaUi(page, ADMIN_LOGIN, ADMIN_PASS)

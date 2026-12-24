@@ -406,9 +406,11 @@ test.describe('T80 Operations Dashboard Virtualization Widgets (Amendment A4.5)'
 
       // WCAG 2.0/2.1 A/AA check in both light and dark themes with both widgets & host table expanded
       await assertAccessible(page)
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('theme-toggle').click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
       await assertAccessible(page)
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('theme-toggle').click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
@@ -462,6 +464,7 @@ test.describe('T80 Operations Dashboard Virtualization Widgets (Amendment A4.5)'
 
       // Criterion 5: Sign out admin and sign in as tenant user `operator` (`acme`) ->
       // NO capacity widget, NO Tenant column, and strictly `acme` VMs only!
+      await page.getByTestId('shell-user-menu').click()
       await page.getByTestId('shell-sign-out').click()
       await expect(page).toHaveURL(/\/sign-in$/)
       await signInViaUi(page, OPERATOR_LOGIN, USER_PASS)
@@ -722,9 +725,11 @@ test.describe('T80 Operations Dashboard Virtualization Widgets (Amendment A4.5)'
     await expect(page.getByTestId('prov-vms-stale-notice')).toBeVisible()
     await assertAccessible(page)
 
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await assertAccessible(page)
+    await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
