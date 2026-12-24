@@ -1,20 +1,33 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ApiError,
   EmptyState,
   ErrorBanner,
+  Icon,
+  type ListResponse,
+  LiveIndicator,
   LoadingState,
   ModalDialog,
+  type OverflowAction,
+  OverflowMenu,
+  Panel,
   ShellIcon,
   StatusBadge,
+  Tabs,
+  apiClient,
   createIdempotencyKey,
+  formatClock,
+  formatCountdown,
+  truncateMiddle,
   useAuth,
   useConfirm,
   useLiveStream,
+  usePageObject,
   useToasts,
 } from '../../../shell'
+import RangeRunsTable from '../components/RangeRunsTable.vue'
 import { downloadTextFile, toDatetimeLocalValue } from '../../scenarios/utils'
 import { instancesApi } from '../api'
 import ComponentStageInspector from '../components/ComponentStageInspector.vue'
@@ -30,6 +43,7 @@ import {
   type InstanceEventView,
   type InstanceStatusView,
   type InstanceView,
+  type RangeRunRow,
   type RenderedConfigView,
   type StageProgressView,
   type StepView,
@@ -59,6 +73,7 @@ import {
 } from '../utils'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuth()
 const { confirm } = useConfirm()
 const toasts = useToasts()
@@ -657,6 +672,256 @@ async function onRemoveSharedUser(userId: string) {
   }
 }
 
+// ---------------------------------------------------------------------------------------
+// Direction C range object page (export 09): Essentials, command bar, tabs, runs & evidence.
+// ---------------------------------------------------------------------------------------
+type RangeTab = 'overview' | 'nodes' | 'access' | 'runs' | 'activity'
+const RANGE_TABS: readonly RangeTab[] = ['overview', 'nodes', 'access', 'runs', 'activity']
+const TAB_LABELS: Record<RangeTab, string> = {
+  overview: 'Overview',
+  nodes: 'Nodes',
+  access: 'Access',
+  runs: 'Runs & evidence',
+  activity: 'Activity',
+}
+
+const activeTab = computed<RangeTab>({
+  get() {
+    const q = route.query.tab
+    return typeof q === 'string' && (RANGE_TABS as readonly string[]).includes(q) ? (q as RangeTab) : 'overview'
+  },
+  set(next) {
+    const query = { ...route.query }
+    if (next === 'overview') delete query.tab
+    else query.tab = next
+    void router.replace({ path: route.path, query })
+  },
+})
+
+const essentialsOpen = ref(true)
+const scenarioInfo = ref<{ title: string; status: string; approved_number: number | null } | null>(null)
+const rangeRuns = ref<RangeRunRow[]>([])
+const runsLoading = ref(false)
+
+const scenarioLabel = computed(() => scenarioInfo.value?.title ?? instance.value?.scenario_id ?? '')
+
+usePageObject(() =>
+  instance.value
+    ? { title: instance.value.title, id: instance.value.id, tab: TAB_LABELS[activeTab.value] }
+    : null,
+)
+
+const rangeTabs = computed(() => [
+  { id: 'overview', label: 'Overview' },
+  { id: 'nodes', label: 'Nodes', count: componentCounts.value.node || undefined },
+  { id: 'access', label: 'Access', count: accessDetails.value ? accessDetails.value.grants.length : undefined },
+  { id: 'runs', label: 'Runs & evidence', count: rangeRuns.value.length || undefined },
+  { id: 'activity', label: 'Activity' },
+])
+
+const streamIndicator = computed(() => {
+  const st = stream.state.value
+  if (instance.value?.state === 'archived') return { state: 'paused' as const, label: 'Archived · stream closed', short: 'Archived' }
+  if (st === 'open' || st === 'connecting' || st === 'reconnecting') {
+    return { state: 'live' as const, label: 'Live · stream connected', short: `Live · ${formatClock(new Date(nowMs.value).toISOString())}` }
+  }
+  if (st === 'error') return { state: 'reconnecting' as const, label: 'Reconnecting…', short: 'Reconnecting…' }
+  return { state: 'idle' as const, label: 'Updated by polling', short: 'Polling' }
+})
+
+const canCreateRunHere = computed(
+  () => Boolean(instance.value?.range_id) && auth.hasPermission('run.create') && auth.hasPermission('run.view'),
+)
+
+const moreActions = computed<OverflowAction[]>(() => {
+  const actions: OverflowAction[] = []
+  if (canTeardown.value) {
+    actions.push({ id: 'teardown', label: 'Tear down range', icon: 'trash', danger: true, disabled: opBusy.value, testId: 'instance-teardown-btn' })
+  }
+  if (canForceCleanup.value) {
+    actions.push({ id: 'force', label: 'Force clean-up', icon: 'alert-triangle', danger: true, disabled: opBusy.value, testId: 'instance-force-cleanup-btn' })
+  }
+  return actions
+})
+
+function onMoreAction(id: string) {
+  if (id === 'teardown') void onTeardown()
+  if (id === 'force') void onForceCleanup()
+}
+
+function formatClockTime(iso: string | null | undefined): string {
+  return formatClock(iso)
+}
+
+function dayLabel(iso: string): string {
+  const d = new Date(iso)
+  const today = new Date(nowMs.value)
+  if (d.toDateString() === today.toDateString()) return 'Today'
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+const windowText = computed(() => {
+  const inst = instance.value
+  if (!inst?.window_start || !inst.window_end) return 'No window recorded'
+  const hours = (Date.parse(inst.window_end) - Date.parse(inst.window_start)) / 3_600_000
+  const dur = Number.isFinite(hours) ? (hours >= 1 ? `${Math.round(hours * 10) / 10} h` : `${Math.round(hours * 60)} min`) : ''
+  return `${dayLabel(inst.window_start)} ${formatClock(inst.window_start)} → ${formatClock(inst.window_end)}${dur ? ` (${dur})` : ''}`
+})
+
+const ownerLabel = computed(() => {
+  const me = auth.state.user
+  if (instance.value && me && instance.value.owner === me.id) return `${me.display_name} (you)`
+  return instance.value?.owner ?? ''
+})
+
+const nodesSummary = computed(() => {
+  const nodes = displayedComponents.value.filter((c) => c.kind === 'node')
+  if (nodes.length === 0) return `${instance.value?.nodes.length ?? 0} nodes`
+  const ready = nodes.filter((c) => c.state === 'succeeded').length
+  const failed = nodes.filter((c) => c.state === 'failed').length
+  return `${ready} of ${nodes.length} ready · ${failed} ${failed === 1 ? 'problem' : 'problems'}`
+})
+
+const accessSummary = computed(() => {
+  if (!accessDetails.value) return accessDeniedMessage.value ? 'Restricted' : '—'
+  const active = accessDetails.value.grants.filter((g) => g.status === 'active')
+  if (active.length === 0) return 'No active grants'
+  const protocols = Array.from(new Set(active.map((g) => (g.protocol === 'wireguard' ? 'WireGuard' : 'OpenVPN'))))
+  return `${active.length} active ${active.length === 1 ? 'grant' : 'grants'} · ${protocols.join(', ')}`
+})
+
+const reservationNote = computed(() => {
+  const rules = instance.value?.approval_rules ?? []
+  const held = reservationStatus.value === 'held' ? 'Held' : reservationStatus.value === 'pending' ? 'Waiting for approval' : 'Released'
+  return rules.some((r) => r.includes('auto_approve')) ? `${held} · auto-approved` : held
+})
+
+const reservationStatus = computed(() => {
+  const st = instance.value?.state
+  if (st === 'archived') return 'released'
+  if (st === 'waiting_for_approval') return 'pending'
+  return 'held'
+})
+
+const LIFECYCLE = [
+  { key: 'reserved', label: 'Reserved' },
+  { key: 'provisioning', label: 'Provisioning' },
+  { key: 'configuring', label: 'Configuring' },
+  { key: 'readiness', label: 'Readiness check' },
+  { key: 'active', label: 'Active' },
+  { key: 'teardown', label: 'Teardown' },
+] as const
+
+function lifecycleIndex(state: string): number {
+  if (['draft', 'scheduled', 'waiting_for_approval'].includes(state)) return 0
+  if (['launching', 'provisioning', 'validating'].includes(state)) return 1
+  if (state === 'configuring') return 2
+  if (state === 'readiness_verification') return 3
+  if (['active', 'degraded', 'expiring', 'suspended', 'resetting'].includes(state)) return 4
+  if (state === 'teardown') return 5
+  if (state === 'archived') return 6
+  return 0
+}
+
+function stageTime(names: string[], field: 'started_at' | 'updated_at'): string | null {
+  const stage = workflowStages.value.find((s) => names.includes(s.stage))
+  return stage?.[field] ?? null
+}
+
+const lifecycleSteps = computed(() => {
+  const inst = instance.value
+  if (!inst) return []
+  const current = lifecycleIndex(inst.state)
+  const times: Record<string, string> = {
+    reserved: formatClock(inst.created_at),
+    provisioning: formatClock(stageTime(['segments', 'compute', 'networks'], 'started_at')),
+    configuring: formatClock(stageTime(['bootstrap', 'configure'], 'started_at')),
+    readiness: formatClock(stageTime(['readiness'], 'started_at')),
+    active: current === 4 ? `since ${formatClock(stageTime(['readiness'], 'updated_at') ?? inst.updated_at)}` : '',
+    teardown: inst.window_end ? `at ${formatClock(inst.window_end)}` : '',
+  }
+  return LIFECYCLE.map((step, i) => ({
+    ...step,
+    state: i < current ? 'done' : i === current ? 'current' : 'todo',
+    time: times[step.key] === '—' ? '' : times[step.key],
+  }))
+})
+
+const windowBar = computed(() => {
+  const inst = instance.value
+  if (!inst?.window_start || !inst.window_end) return null
+  const start = Date.parse(inst.window_start)
+  const end = Date.parse(inst.window_end)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
+  const pct = Math.min(100, Math.max(0, Math.round(((nowMs.value - start) / (end - start)) * 100)))
+  const span = end - start
+  const stepMs = span <= 6 * 3_600_000 ? 3_600_000 : span <= 24 * 3_600_000 ? 4 * 3_600_000 : 24 * 3_600_000
+  const ticks: { label: string; pct: number; now?: boolean; align?: 'start' | 'end' }[] = []
+  for (let t = Math.ceil(start / stepMs) * stepMs; t < end; t += stepMs) {
+    const p = ((t - start) / span) * 100
+    if (p > 4 && p < 96 && Math.abs(p - pct) > 7) ticks.push({ label: formatClock(new Date(t).toISOString()), pct: p })
+  }
+  if (pct >= 10) ticks.unshift({ label: formatClock(inst.window_start), pct: 0, align: 'start' })
+  if (pct <= 88) ticks.push({ label: formatClock(inst.window_end), pct: 100, align: 'end' })
+  if (nowMs.value > start && nowMs.value < end) {
+    ticks.push({
+      label: `Now ${formatClock(new Date(nowMs.value).toISOString())}`,
+      pct,
+      now: true,
+      align: pct < 10 ? 'start' : pct > 88 ? 'end' : undefined,
+    })
+  }
+  return { pct, ticks, left: formatCountdown(inst.window_end, nowMs.value) }
+})
+
+async function loadScenarioInfo(scenarioId: string) {
+  if (!auth.hasPermission('topology.view')) return
+  try {
+    const sc = await apiClient.get<{ title: string; status: string; approved_number: number | null }>(
+      `/scenarios/${encodeURIComponent(scenarioId)}`,
+      undefined,
+      { skipAuthRedirect: true },
+    )
+    scenarioInfo.value = { title: sc.title, status: sc.status, approved_number: sc.approved_number ?? null }
+  } catch {
+    scenarioInfo.value = null
+  }
+}
+
+async function loadRangeRuns() {
+  const inst = instance.value
+  if (!inst || !auth.hasPermissions(['run.view', 'run.approve'], 'any')) return
+  runsLoading.value = true
+  try {
+    const res = await apiClient.get<ListResponse<RangeRunRow>>('/runs', { limit: 200 }, { skipAuthRedirect: true })
+    rangeRuns.value = (res.items ?? [])
+      .filter((r) => (inst.range_id && r.range_id === inst.range_id) || r.reservation_id === inst.reservation_id)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+  } catch {
+    rangeRuns.value = []
+  } finally {
+    runsLoading.value = false
+  }
+}
+
+async function onRefreshAll() {
+  await refreshDynamicData()
+  await loadRangeRuns()
+}
+
+watch(
+  () => instance.value?.id,
+  (id) => {
+    if (!id || !instance.value) return
+    void loadScenarioInfo(instance.value.scenario_id)
+    void loadRangeRuns()
+  },
+)
+
+watch(activeTab, (tab) => {
+  if (tab === 'runs') void loadRangeRuns()
+})
+
 watch(instanceId, () => {
   void loadInitial()
 }, { immediate: true })
@@ -680,13 +945,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div data-testid="instance-detail-view">
-    <div style="margin-bottom: 14px">
-      <RouterLink to="/instances" class="cr-btn cr-btn-sm cr-btn-ghost" data-testid="instance-back-link">
-        <ShellIcon name="chevron-left" :size="15" />
-        <span>Back to Instances</span>
-      </RouterLink>
-    </div>
+  <div class="cr-range" data-testid="instance-detail-view">
 
     <LoadingState v-if="loading" label="Loading instance workspace…" />
 
@@ -710,57 +969,230 @@ onBeforeUnmount(() => {
     />
 
     <template v-else-if="instance">
-      <!-- Page Header -->
-      <div class="cr-page-header">
-        <div>
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <h1 style="margin: 0" data-testid="instance-detail-title">{{ instance.title }}</h1>
-            <StatusBadge :status="instance.state" data-testid="instance-detail-state" />
-            <span class="cr-meta-code">{{ instance.id }}</span>
-          </div>
-          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--cr-ink-secondary)">
+      <!-- Object header (Direction C, export 09) -->
+      <header class="cr-object-header">
+        <span class="cr-object-icon" aria-hidden="true"><Icon name="ranges" :size="20" /></span>
+        <div class="cr-object-titles">
+          <h1 data-testid="instance-detail-title">{{ instance.title }}</h1>
+          <p class="cr-object-sub">
+            <RouterLink to="/instances" class="cr-object-kind" data-testid="instance-back-link">Range</RouterLink>
+            <span aria-hidden="true">·</span>
+            <span class="cr-id" :title="instance.id">{{ instance.id }}</span>
+            <button
+              type="button"
+              class="cr-btn cr-btn-ghost cr-btn-sm cr-btn-icon"
+              :aria-label="`Copy range ID ${instance.id}`"
+              data-testid="range-copy-id"
+              @click="copyValue('range ID', instance.id)"
+            >
+              <Icon name="copy" :size="14" />
+            </button>
+            <span aria-hidden="true">·</span>
             <span>
-              Scenario:
+              from
               <RouterLink
                 v-if="auth.hasPermission('topology.view')"
                 :to="`/scenarios/${instance.scenario_id}`"
-                class="cr-inline-link"
-              >
-                {{ instance.scenario_id }}
-              </RouterLink>
-              <code v-else>{{ instance.scenario_id }}</code>
+                class="cr-object-link"
+              >{{ scenarioLabel }}</RouterLink>
+              <span v-else>{{ scenarioLabel }}</span><template v-if="scenarioInfo?.approved_number">, revision {{ scenarioInfo.approved_number }}</template>
             </span>
-            <span>Revision: <code>{{ instance.revision_id }}</code></span>
-            <span>Reservation: <code>{{ instance.reservation_id }}</code></span>
-            <span v-if="instance.range_id">Range: <code>{{ instance.range_id }}</code></span>
-          </div>
+          </p>
         </div>
+        <LiveIndicator :state="streamIndicator.state" :label="streamIndicator.label" test-id="range-live-indicator" />
+      </header>
 
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-          <ExpiryCountdownBadge
-            :expires-at="instance.expires_at"
-            :instance-state="instance.state"
-            :now-ms="nowMs"
-            :warning-threshold-minutes="warningThresholdMinutes"
-          />
-          <label :for="thresholdId" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--cr-ink-muted)">
-            <span>Warn ≤</span>
-            <select
-              :id="thresholdId"
-              v-model.number="warningThresholdMinutes"
-              class="cr-select"
-              style="padding: 4px 7px; font-size: 12px; width: auto"
-              aria-label="Expiry warning threshold"
-              data-testid="instance-detail-warning-threshold"
-            >
-              <option :value="15">15m</option>
-              <option :value="60">60m</option>
-              <option :value="240">4h</option>
-              <option :value="1440">24h</option>
-            </select>
-          </label>
-        </div>
+      <!-- Command bar: verbs above the content; destructive verbs live under More (G9) -->
+      <div class="cr-command-bar" role="toolbar" aria-label="Range actions" data-testid="instance-lifecycle-bar">
+        <RouterLink
+          v-if="canCreateRunHere"
+          :to="{ path: '/operations/runs', query: { rangeId: instance.range_id ?? undefined, reservationId: instance.reservation_id } }"
+          class="cr-btn"
+          data-testid="range-new-run"
+        >
+          <Icon name="plus" :size="16" />
+          New run
+        </RouterLink>
+        <RouterLink
+          v-if="auth.hasPermission('testcase.view')"
+          :to="{ path: '/operations/testcases', query: { range: instance.id } }"
+          class="cr-btn"
+          data-testid="range-resolve-testcase"
+        >
+          <Icon name="testcases" :size="16" />
+          Resolve test case
+        </RouterLink>
+        <button
+          v-if="canExtend"
+          type="button"
+          class="cr-btn"
+          :disabled="opBusy"
+          data-testid="instance-extend-btn"
+          @click="openExtendModal"
+        >
+          <Icon name="reservations" :size="16" />
+          Extend window
+        </button>
+        <button
+          v-if="canOperate && instance.state === 'active'"
+          type="button"
+          class="cr-btn"
+          :disabled="opBusy"
+          data-testid="instance-suspend-btn"
+          @click="onSuspend"
+        >
+          <Icon name="pause-circle" :size="16" />
+          Suspend
+        </button>
+        <button
+          v-if="canOperate && instance.state === 'suspended'"
+          type="button"
+          class="cr-btn"
+          :disabled="opBusy"
+          data-testid="instance-resume-btn"
+          @click="onResume"
+        >
+          <Icon name="play-circle" :size="16" />
+          Resume
+        </button>
+        <button
+          v-if="canOperate && instance.state === 'active'"
+          type="button"
+          class="cr-btn"
+          :disabled="opBusy"
+          data-testid="instance-reset-btn"
+          @click="onReset"
+        >
+          <Icon name="undo" :size="16" />
+          Reset
+        </button>
+        <span class="cr-command-sep" aria-hidden="true" />
+        <RouterLink
+          v-if="auth.hasPermission('topology.view')"
+          :to="`/designer/${instance.scenario_id}`"
+          class="cr-btn"
+          data-testid="range-open-designer"
+        >
+          <Icon name="designer" :size="16" />
+          Open in Designer
+        </RouterLink>
+        <button
+          type="button"
+          class="cr-btn"
+          data-testid="range-open-access"
+          @click="activeTab = 'access'"
+        >
+          <Icon name="access" :size="16" />
+          VPN configuration
+        </button>
+        <span class="cr-command-sep" aria-hidden="true" />
+        <button type="button" class="cr-btn" :disabled="opBusy" data-testid="range-refresh" @click="onRefreshAll">
+          <Icon name="refresh" :size="16" />
+          Refresh
+        </button>
+        <OverflowMenu
+          v-if="moreActions.length > 0"
+          label="More range actions"
+          button-text="More"
+          size="md"
+          test-id="range-more"
+          :actions="moreActions"
+          @select="onMoreAction"
+        />
       </div>
+
+      <!-- Essentials -->
+      <section class="cr-essentials" aria-labelledby="cr-range-essentials-heading" data-testid="range-essentials">
+        <h2 id="cr-range-essentials-heading" class="cr-essentials-title">
+          <button
+            type="button"
+            class="cr-essentials-toggle"
+            :aria-expanded="essentialsOpen"
+            aria-controls="cr-range-essentials-body"
+            @click="essentialsOpen = !essentialsOpen"
+          >
+            <Icon :name="essentialsOpen ? 'chevron-down' : 'chevron-right'" :size="16" />
+            Essentials
+          </button>
+        </h2>
+        <div v-show="essentialsOpen" id="cr-range-essentials-body" class="cr-essentials-grid">
+          <dl class="cr-property-grid">
+            <dt>Status</dt>
+            <dd class="cr-cluster">
+              <StatusBadge :status="instance.state" data-testid="instance-detail-state" />
+              <span class="cr-text-secondary">since {{ formatClockTime(instance.updated_at) }}</span>
+            </dd>
+            <dt>Scenario</dt>
+            <dd class="cr-cluster">
+              <RouterLink
+                v-if="auth.hasPermission('topology.view')"
+                :to="`/scenarios/${instance.scenario_id}`"
+                class="cr-object-link"
+              >{{ scenarioLabel }}</RouterLink>
+              <span v-else>{{ scenarioLabel }}</span>
+              <span class="cr-id" :title="instance.revision_id">{{ truncateMiddle(instance.revision_id, 16) }}</span>
+            </dd>
+            <dt>Reservation</dt>
+            <dd class="cr-cluster">
+              <span class="cr-id" :title="instance.reservation_id">{{ instance.reservation_id }}</span>
+              <span class="cr-text-secondary" :title="instance.approval_rules.join(', ')">{{ reservationNote }}</span>
+            </dd>
+            <dt>Window</dt>
+            <dd class="cr-cluster">
+              <span class="cr-num">{{ windowText }}</span>
+              <ExpiryCountdownBadge
+                :expires-at="instance.expires_at"
+                :instance-state="instance.state"
+                :now-ms="nowMs"
+                :warning-threshold-minutes="warningThresholdMinutes"
+              />
+              <span v-if="instance.extensions > 0" class="cr-text-secondary" data-testid="instance-extensions-count">
+                Extended ×{{ instance.extensions }}
+              </span>
+            </dd>
+            <dt>Owner</dt>
+            <dd>{{ ownerLabel }}</dd>
+          </dl>
+          <dl class="cr-property-grid">
+            <dt>Site · platform</dt>
+            <dd class="cr-cluster">
+              <span>{{ instance.connection ?? '—' }}</span>
+            </dd>
+            <dt>Nodes</dt>
+            <dd>{{ nodesSummary }}</dd>
+            <dt>Access</dt>
+            <dd>{{ accessSummary }}</dd>
+            <dt>Range ID</dt>
+            <dd class="cr-cluster">
+              <span class="cr-id">{{ instance.range_id ?? 'Not provisioned yet' }}</span>
+              <button
+                v-if="instance.range_id"
+                type="button"
+                class="cr-btn cr-btn-ghost cr-btn-sm cr-btn-icon"
+                :aria-label="`Copy range resource ID ${instance.range_id}`"
+                @click="copyValue('range resource ID', instance.range_id)"
+              >
+                <Icon name="copy" :size="14" />
+              </button>
+            </dd>
+            <dt><label :for="thresholdId">Expiry warning</label></dt>
+            <dd>
+              <select
+                :id="thresholdId"
+                v-model.number="warningThresholdMinutes"
+                class="cr-select cr-select-inline"
+                data-testid="instance-detail-warning-threshold"
+              >
+                <option :value="15">15 min before</option>
+                <option :value="60">1 h before</option>
+                <option :value="240">4 h before</option>
+                <option :value="1440">24 h before</option>
+              </select>
+            </dd>
+          </dl>
+        </div>
+      </section>
+
 
       <!-- Pre-flight integration warnings -->
       <div
@@ -782,749 +1214,854 @@ onBeforeUnmount(() => {
         @dismiss="actionError = null"
       />
 
-      <!-- Confirmed Lifecycle Operations Bar -->
-      <section class="cr-card" style="margin-bottom: 18px" aria-label="Instance lifecycle controls" data-testid="instance-lifecycle-bar">
-        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
-          <div style="font-size: 13px; color: var(--cr-ink-secondary)">
-            <div>
-              <strong>Window:</strong>
-              {{ formatInstanceTimestamp(instance.window_start) }} → {{ formatInstanceTimestamp(instance.window_end) }}
-              <span v-if="instance.extensions > 0" class="cr-meta-code" style="margin-left: 6px" data-testid="instance-extensions-count">
-                Extended ×{{ instance.extensions }}
-              </span>
-            </div>
-          </div>
 
-          <div style="display: flex; flex-wrap: wrap; gap: 8px">
-            <button
-              v-if="canExtend"
-              type="button"
-              class="cr-btn cr-btn-sm"
-              :disabled="opBusy"
-              data-testid="instance-extend-btn"
-              @click="openExtendModal"
-            >
-              Extend Window
-            </button>
-
-            <button
-              v-if="canOperate && instance.state === 'active'"
-              type="button"
-              class="cr-btn cr-btn-sm"
-              :disabled="opBusy"
-              data-testid="instance-suspend-btn"
-              @click="onSuspend"
-            >
-              Suspend
-            </button>
-
-            <button
-              v-if="canOperate && instance.state === 'suspended'"
-              type="button"
-              class="cr-btn cr-btn-sm cr-btn-primary"
-              :disabled="opBusy"
-              data-testid="instance-resume-btn"
-              @click="onResume"
-            >
-              Resume
-            </button>
-
-            <button
-              v-if="canOperate && instance.state === 'active'"
-              type="button"
-              class="cr-btn cr-btn-sm"
-              :disabled="opBusy"
-              data-testid="instance-reset-btn"
-              @click="onReset"
-            >
-              Reset
-            </button>
-
-            <button
-              v-if="canTeardown"
-              type="button"
-              class="cr-btn cr-btn-sm cr-btn-danger"
-              :disabled="opBusy"
-              data-testid="instance-teardown-btn"
-              @click="onTeardown"
-            >
-              Tear Down
-            </button>
-
-            <button
-              v-if="canForceCleanup"
-              type="button"
-              class="cr-btn cr-btn-sm cr-btn-danger"
-              :disabled="opBusy"
-              data-testid="instance-force-cleanup-btn"
-              @click="onForceCleanup"
-            >
-              Force Clean-up
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Topology Provisioning Stage Pipeline & Per-Component Monitor -->
-      <section class="cr-card" style="margin-bottom: 18px" aria-label="Topology provisioning and per-component monitoring" data-testid="instance-nodes-section">
-        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px">
-          <div>
-            <h2 class="cr-section-title" style="margin-bottom: 2px">Topology Provisioning &amp; Component Monitor</h2>
-            <p class="cr-field-desc">
-              Live status and detailed provisioning stages for every topology node, network segment, link, access grant, and readiness check. Select any component to inspect its stage-by-stage progress.
-            </p>
-          </div>
-          <span v-if="statusView?.workflow" class="cr-meta-code" data-testid="instance-workflow-ref">
-            Workflow: {{ statusView.workflow.kind }} ({{ statusView.workflow.status }})
-          </span>
-        </div>
-
-        <ProvisioningStagePipeline
-          v-if="workflowStages.length > 0 || overallProgress.total > 0"
-          :stages="workflowStages"
-          :workflow="statusView?.workflow ?? null"
-          :progress="overallProgress"
-          :selected-stage="selectedStageFilter"
-          @select-stage="onSelectStageFilter"
-        />
-
-        <!-- Component Category Filter Bar -->
-        <div
-          class="cr-comp-filter-bar"
-          role="group"
-          aria-label="Filter topology components"
-          data-testid="instance-component-filters"
-        >
-          <button
-            type="button"
-            class="cr-filter-chip"
-            :class="{ 'is-active': componentFilter === 'all' }"
-            :aria-pressed="componentFilter === 'all'"
-            data-testid="component-filter-all"
-            @click="componentFilter = 'all'"
-          >
-            All Components ({{ componentCounts.all }})
-          </button>
-          <button
-            type="button"
-            class="cr-filter-chip"
-            :class="{ 'is-active': componentFilter === 'node' }"
-            :aria-pressed="componentFilter === 'node'"
-            data-testid="component-filter-node"
-            @click="componentFilter = 'node'"
-          >
-            Topology Nodes ({{ componentCounts.node }})
-          </button>
-          <button
-            v-if="componentCounts.network_platform > 0"
-            type="button"
-            class="cr-filter-chip"
-            :class="{ 'is-active': componentFilter === 'network_platform' }"
-            :aria-pressed="componentFilter === 'network_platform'"
-            data-testid="component-filter-network_platform"
-            @click="componentFilter = 'network_platform'"
-          >
-            Network &amp; Platform ({{ componentCounts.network_platform }})
-          </button>
-          <button
-            v-if="componentCounts.running > 0"
-            type="button"
-            class="cr-filter-chip"
-            :class="{ 'is-active': componentFilter === 'running' }"
-            :aria-pressed="componentFilter === 'running'"
-            data-testid="component-filter-running"
-            @click="componentFilter = 'running'"
-          >
-            In Progress ({{ componentCounts.running }})
-          </button>
-          <button
-            v-if="componentCounts.failed > 0"
-            type="button"
-            class="cr-filter-chip is-danger"
-            :class="{ 'is-active': componentFilter === 'failed' }"
-            :aria-pressed="componentFilter === 'failed'"
-            data-testid="component-filter-failed"
-            @click="componentFilter = 'failed'"
-          >
-            Failed ({{ componentCounts.failed }})
-          </button>
-        </div>
-
-        <p v-if="filteredComponents.length === 0" class="cr-field-desc" data-testid="instance-components-empty">
-          No topology components match the active filter.
-        </p>
-
-        <div v-else class="cr-nodes-grid">
-          <article
-            v-for="comp in filteredComponents"
-            :key="comp.id"
-            class="cr-node-card"
-            :class="[`is-${comp.state}`, { 'is-selected': inspectedComponentId === comp.id }]"
-            :data-testid="comp.kind === 'node' ? `instance-node-card-${comp.id}` : `instance-component-card-${comp.id}`"
-          >
-            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
-              <div style="min-width: 0">
-                <div class="cr-comp-card-name">{{ comp.name }}</div>
-                <code v-if="comp.name !== comp.id" class="cr-comp-card-id">{{ comp.id }}</code>
-              </div>
-              <StatusBadge
-                :status="comp.state"
-                :data-testid="comp.kind === 'node' ? `instance-node-state-${comp.id}` : `instance-component-state-${comp.id}`"
-              />
-            </div>
-
-            <!-- Metadata chips (kind, node_type, role, plane) -->
-            <div class="cr-comp-tags">
-              <span class="cr-comp-tag">{{ formatComponentKindLabel(comp.kind) }}</span>
-              <span v-if="comp.node_type" class="cr-comp-tag">{{ comp.node_type }}</span>
-              <span v-if="comp.role" class="cr-comp-tag">{{ comp.role }}</span>
-              <span v-if="comp.plane" class="cr-comp-tag">{{ comp.plane }}</span>
-            </div>
-
-            <!-- Current Stage & Active Operation -->
-            <div
-              v-if="comp.current_stage || comp.current_operation"
-              class="cr-comp-stage-line"
-              :data-testid="`component-current-stage-${comp.id}`"
-            >
-              <span class="cr-comp-stage-label">Stage:</span>
-              <strong>{{ formatStageLabel(comp.current_stage) }}</strong>
-              <code v-if="comp.current_operation" class="cr-comp-op-code">{{ comp.current_operation }}</code>
-            </div>
-
-            <!-- Per-component mini stage strip -->
-            <div
-              v-if="comp.stages.length > 0"
-              class="cr-mini-stage-strip"
-              :aria-label="`Provisioning stages for ${comp.name}`"
-              :data-testid="`component-stage-strip-${comp.id}`"
-            >
-              <span
-                v-for="st in comp.stages"
-                :key="st.stage"
-                class="cr-mini-stage-pill"
-                :class="`is-${st.status}`"
-                :title="`${formatStageLabel(st.stage)}: ${st.status} (${st.succeeded}/${st.steps})`"
-              >
-                {{ formatStageLabel(st.stage) }}
-              </span>
-            </div>
-
-            <!-- Progress bar & step counts -->
-            <div class="cr-comp-progress-track" aria-hidden="true">
-              <div
-                class="cr-comp-progress-fill"
-                :class="`is-${comp.state}`"
-                :style="{ width: `${comp.progress_percent}%` }"
-              />
-            </div>
-
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--cr-ink-secondary)">
-              <span>
-                Steps: {{ comp.succeeded }} / {{ comp.steps }} succeeded
-                <span v-if="comp.failed > 0" style="color: var(--cr-danger-ink); font-weight: 600">
-                  · {{ comp.failed }} failed
-                </span>
-              </span>
-              <span v-if="comp.duration_seconds !== null" style="font-family: var(--cr-mono); font-size: 11px">
-                {{ formatDurationSeconds(comp.duration_seconds) }}
-              </span>
-            </div>
-
-            <div v-if="comp.error_code" class="cr-comp-error-row">
-              <code class="cr-error-code">{{ comp.error_code }}</code>
-            </div>
-
-            <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px">
-              <button
-                type="button"
-                class="cr-btn cr-btn-sm"
-                :aria-label="`Inspect stages for ${comp.name}`"
-                :data-testid="`instance-inspect-${comp.id}`"
-                @click="openComponentInspector(comp.id)"
-              >
-                Inspect Stages
-              </button>
-              <button
-                v-if="canRedeployComponent(comp)"
-                type="button"
-                class="cr-btn cr-btn-sm"
-                :class="comp.state === 'failed' ? 'cr-btn-danger' : ''"
-                :disabled="opBusy"
-                :aria-label="
-                  comp.state === 'failed'
-                    ? `Redeploy Failed Node ${comp.id}`
-                    : `Redeploy Node ${comp.id}`
-                "
-                :data-testid="`instance-redeploy-${comp.id}`"
-                @click="onRedeployNode(comp.id, comp.state)"
-              >
-                {{ comp.state === 'failed' ? 'Redeploy Failed Node' : 'Redeploy Node' }}
-              </button>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <!-- Access Details & VPN Configuration Panel (Zero Raw Secrets) -->
-      <section class="cr-card" style="margin-bottom: 18px" aria-label="Access details and VPN configuration" data-testid="instance-access-section">
-        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px">
-          <div>
-            <h2 class="cr-section-title" style="margin-bottom: 2px">Access Details &amp; VPN Configuration</h2>
-            <p class="cr-field-desc">
-              Jump hosts, allocated addresses, console references, and WireGuard/OpenVPN client configs. Credentials stay write-only (<code>secret://</code> references only).
-            </p>
-          </div>
-        </div>
-
-        <!-- Issue Own VPN Grant Form -->
-        <div
-          v-if="canIssueVpn && !callerActiveGrant && vpnCandidateTargets.length > 0"
-          class="cr-subpanel"
-          style="margin-bottom: 14px"
-          data-testid="instance-issue-vpn-panel"
-        >
-          <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px">
-            <div>
-              <label class="cr-field-label" :for="vpnProtocolId">VPN protocol</label>
-              <select
-                :id="vpnProtocolId"
-                v-model="vpnProtocol"
-                class="cr-select"
-                style="min-width: 150px"
-                data-testid="instance-vpn-protocol"
-              >
-                <option value="wireguard">WireGuard</option>
-                <option value="openvpn">OpenVPN</option>
-              </select>
-            </div>
-            <div>
-              <label class="cr-field-label" :for="vpnTargetId">Target jump host / segment</label>
-              <select
-                :id="vpnTargetId"
-                v-model="vpnTarget"
-                class="cr-select"
-                style="min-width: 180px"
-                data-testid="instance-vpn-target"
-              >
-                <option v-for="t in vpnCandidateTargets" :key="t" :value="t">
-                  {{ t }}
-                </option>
-              </select>
-            </div>
-            <button
-              type="button"
-              class="cr-btn cr-btn-primary"
-              :disabled="vpnBusy || !vpnTarget"
-              data-testid="instance-issue-vpn-btn"
-              @click="onIssueVpnGrant"
-            >
-              <ShellIcon name="vpn" :size="15" />
-              <span>{{ vpnBusy ? 'Issuing…' : 'Request VPN Access' }}</span>
-            </button>
-          </div>
-        </div>
-
-        <div v-if="accessDeniedMessage && !accessDetails" class="cr-banner cr-banner-info">
-          <span>{{ accessDeniedMessage }}</span>
-        </div>
-
-        <template v-else-if="accessDetails">
-          <!-- VPN Grants -->
-          <div style="margin-bottom: 16px">
-            <h3 class="cr-subsection-title">VPN Access Grants ({{ accessDetails.grants.length }})</h3>
-            <p v-if="accessDetails.grants.length === 0" class="cr-field-desc">
-              No VPN access grants issued yet for this instance.
-            </p>
-            <div v-else style="display: flex; flex-direction: column; gap: 8px">
-              <div
-                v-for="grant in accessDetails.grants"
-                :key="grant.id"
-                class="cr-subpanel"
-                :data-testid="`vpn-grant-row-${grant.id}`"
-              >
-                <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
-                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-                    <code>{{ grant.id }}</code>
-                    <StatusBadge :status="grant.status" />
-                    <span class="cr-meta-code">{{ grant.protocol.toUpperCase() }}</span>
-                    <span style="font-size: 12.5px">
-                      User <code>{{ grant.identity }}</code> ({{ grant.role }}) · Client IP <code>{{ grant.client_address }}</code>
+      <Tabs v-model="activeTab" :tabs="rangeTabs" label="Range sections" class="cr-range-tabs">
+        <template #overview>
+          <div class="cr-range-overview">
+            <div class="cr-range-col">
+              <Panel title="Lifecycle" test-id="range-lifecycle-panel">
+                <ol class="cr-lifecycle" aria-label="Range lifecycle">
+                  <li
+                    v-for="step in lifecycleSteps"
+                    :key="step.key"
+                    class="cr-lifecycle-step"
+                    :class="`is-${step.state}`"
+                    :aria-current="step.state === 'current' ? 'step' : undefined"
+                  >
+                    <span class="cr-lifecycle-dot" aria-hidden="true">
+                      <Icon v-if="step.state === 'done'" name="check" :size="12" />
+                    </span>
+                    <span class="cr-lifecycle-label">{{ step.label }}</span>
+                    <span class="cr-lifecycle-time">{{ step.time }}</span>
+                    <span class="cr-sr-only">{{ step.state === 'done' ? 'completed' : step.state === 'current' ? 'current' : 'not started' }}</span>
+                  </li>
+                </ol>
+                <div v-if="windowBar" class="cr-window">
+                  <div class="cr-window-head">
+                    <span>Window · {{ windowText }}</span>
+                    <span v-if="windowBar.left" class="cr-window-left">
+                      {{ windowBar.left }} left<template v-if="canExtend"> ·
+                        <button type="button" class="cr-link-btn" @click="openExtendModal">Extend window</button></template>
                     </span>
                   </div>
-
-                  <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                    <button
-                      type="button"
-                      class="cr-btn cr-btn-sm"
-                      :aria-label="`Copy IP ${grant.client_address}`"
-                      :data-testid="`copy-grant-ip-${grant.id}`"
-                      @click="copyValue('VPN client address', grant.client_address)"
-                    >
-                      Copy IP
-                    </button>
-                    <button
-                      v-if="grant.status === 'active' && canDownloadVpnConfig(auth, grant.identity)"
-                      type="button"
-                      class="cr-btn cr-btn-sm cr-btn-primary"
-                      :data-testid="`grant-download-config-${grant.id}`"
-                      @click="onOpenVpnConfig(grant)"
-                    >
-                      Download VPN Config
-                    </button>
-                    <button
-                      v-if="grant.status === 'active' && canRevoke"
-                      type="button"
-                      class="cr-btn cr-btn-sm cr-btn-danger"
-                      :data-testid="`grant-revoke-${grant.id}`"
-                      @click="onRevokeGrant(grant)"
-                    >
-                      Revoke
-                    </button>
-                  </div>
-                </div>
-
-                <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font-size: 12px; color: var(--cr-ink-secondary)">
-                  <span>
-                    <strong>Allowed routes:</strong>
-                    <code v-for="(rt, rIdx) in grant.routes" :key="rIdx" style="margin-left: 4px">
-                      {{ rt.target }} → {{ rt.prefix }}
-                    </code>
-                  </span>
-                  <span v-if="Object.keys(grant.credential_refs).length > 0" :data-testid="`grant-secret-refs-${grant.id}`">
-                    <strong>Credential refs (write-only):</strong>
-                    <code
-                      v-for="(refVal, refKey) in grant.credential_refs"
-                      :key="refKey"
-                      class="cr-meta-code"
-                      style="margin-left: 4px"
-                    >
-                      {{ refKey }}: {{ sanitizeCredentialRef(refVal) }}
-                    </code>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Jump Hosts, Consoles & Node Addresses -->
-          <div class="cr-access-columns">
-            <div>
-              <h3 class="cr-subsection-title">Jump Hosts &amp; Consoles</h3>
-              <div v-if="accessDetails.jump_hosts.length === 0 && accessDetails.consoles.length === 0" class="cr-field-desc">
-                No jump hosts or console endpoints recorded.
-              </div>
-              <div v-else class="cr-mini-list">
-                <div
-                  v-for="jh in accessDetails.jump_hosts"
-                  :key="`jh-${jh}`"
-                  class="cr-mini-item"
-                >
-                  <div>
-                    <span class="cr-meta-code">Jump Host</span>
-                    <code style="margin-left: 6px; font-weight: 650">{{ jh }}</code>
-                  </div>
-                  <button
-                    type="button"
-                    class="cr-btn cr-btn-sm"
-                    :aria-label="`Copy jump host ${jh}`"
-                    :data-testid="`copy-jump-${jh}`"
-                    @click="copyValue('jump host', jh)"
+                  <div
+                    class="cr-window-track"
+                    role="meter"
+                    aria-label="Reservation window elapsed"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    :aria-valuenow="windowBar.pct"
+                    :aria-valuetext="`${windowBar.pct} percent of the window elapsed`"
                   >
-                    Copy
-                  </button>
-                </div>
-
-                <div
-                  v-for="con in accessDetails.consoles"
-                  :key="`con-${con.node}`"
-                  class="cr-mini-item"
-                >
-                  <div>
-                    <span class="cr-meta-code">Console · {{ con.node }}</span>
-                    <code style="margin-left: 6px">{{ con.reference }}</code>
+                    <span class="cr-window-fill" :style="{ width: `${windowBar.pct}%` }" />
+                    <span class="cr-window-now" :style="{ left: `${windowBar.pct}%` }" />
                   </div>
-                  <button
-                    type="button"
-                    class="cr-btn cr-btn-sm"
-                    :aria-label="`Copy console reference for ${con.node}`"
-                    :data-testid="`copy-console-${con.node}`"
-                    @click="copyValue(`console ${con.node}`, con.reference)"
-                  >
-                    Copy
-                  </button>
+                  <div class="cr-window-ticks" aria-hidden="true">
+                    <span v-for="tick in windowBar.ticks" :key="tick.label" :style="{ left: `${tick.pct}%` }" :class="[tick.align ? `is-${tick.align}` : '', { 'is-now': tick.now }]">{{ tick.label }}</span>
+                  </div>
                 </div>
-              </div>
+              </Panel>
+
+              <Panel title="Runs & evidence" flush test-id="range-runs-panel">
+                <template #actions>
+                  <LiveIndicator :state="streamIndicator.state" :label="streamIndicator.short" />
+                </template>
+                <RangeRunsTable :runs="rangeRuns" :loading="runsLoading" :compact="true" />
+                <template #footer>
+                  <Icon name="shield-check" :size="16" />
+                  <span>Evidence packages are kept after teardown. Validity is re-verified on export.</span>
+                  <RouterLink
+                    v-if="auth.hasPermission('testcase.view')"
+                    :to="{ path: '/operations/testcases', query: { range: instance.id } }"
+                    class="cr-object-link cr-push-right"
+                  >Resolve a test case here</RouterLink>
+                </template>
+              </Panel>
             </div>
 
-            <div>
-              <h3 class="cr-subsection-title">Allocated Node &amp; Segment Addresses ({{ accessDetails.addresses.length }})</h3>
-              <div v-if="accessDetails.addresses.length === 0" class="cr-field-desc">
-                Addresses visible to instance managers.
-              </div>
-              <div v-else class="cr-mini-list">
-                <div
-                  v-for="(addr, idx) in accessDetails.addresses"
-                  :key="`${addr.purpose}-${addr.value}-${idx}`"
-                  class="cr-mini-item"
-                >
-                  <div style="min-width: 0">
-                    <code style="font-weight: 650">{{ addr.value }}</code>
-                    <span style="margin-left: 6px; font-size: 12px; color: var(--cr-ink-muted)">
-                      {{ addr.purpose }} ({{ addr.kind }}{{ addr.plane ? ` · ${addr.plane}` : '' }})
+            <div class="cr-range-col">
+              <Panel title="Your access" test-id="range-your-access">
+                <template v-if="callerActiveGrant">
+                  <p class="cr-cluster cr-access-status">
+                    <StatusBadge status="active" label="Grant active" />
+                    <span class="cr-text-secondary">{{ callerActiveGrant.protocol === 'wireguard' ? 'WireGuard' : 'OpenVPN' }} · ends with the range</span>
+                  </p>
+                  <dl class="cr-property-grid">
+                    <dt>Client address</dt>
+                    <dd class="cr-mono">{{ callerActiveGrant.client_address }}</dd>
+                    <dt>Routes</dt>
+                    <dd class="cr-mono">{{ callerActiveGrant.routes.map((r) => r.prefix).join(' · ') || '—' }}</dd>
+                    <dt>Jump host</dt>
+                    <dd class="cr-mono">{{ accessDetails?.jump_hosts.join(' · ') || '—' }}</dd>
+                  </dl>
+                  <div class="cr-cluster cr-access-actions">
+                    <button
+                      v-if="canDownloadVpnConfig(auth, callerActiveGrant.identity)"
+                      type="button"
+                      class="cr-btn"
+                      data-testid="range-download-config"
+                      @click="onOpenVpnConfig(callerActiveGrant)"
+                    >
+                      <Icon name="download" :size="16" />
+                      Download configuration
+                    </button>
+                    <button type="button" class="cr-btn cr-btn-ghost" @click="copyValue('VPN client address', callerActiveGrant.client_address)">
+                      <Icon name="copy" :size="16" />
+                      Copy address
+                    </button>
+                  </div>
+                  <p class="cr-field-desc">Revoked automatically at teardown, before addresses are released.</p>
+                </template>
+                <template v-else>
+                  <p class="cr-field-desc">You have no active access grant on this range.</p>
+                  <button
+                    v-if="canIssueVpn"
+                    type="button"
+                    class="cr-btn"
+                    style="margin-top: 8px"
+                    @click="activeTab = 'access'"
+                  >
+                    <Icon name="access" :size="16" />
+                    Request VPN access
+                  </button>
+                </template>
+              </Panel>
+
+              <Panel title="Related" flush test-id="range-related">
+                <ul class="cr-related">
+                  <li>
+                    <Icon name="scenarios" :size="20" />
+                    <span class="cr-related-body">
+                      <RouterLink
+                        v-if="auth.hasPermission('topology.view')"
+                        :to="`/scenarios/${instance.scenario_id}`"
+                        class="cr-object-link"
+                      >{{ scenarioLabel }}</RouterLink>
+                      <span v-else>{{ scenarioLabel }}</span>
+                      <span class="cr-text-secondary cr-text-sm">Scenario<template v-if="scenarioInfo?.approved_number"> · revision {{ scenarioInfo.approved_number }}</template></span>
                     </span>
-                  </div>
-                  <button
-                    type="button"
-                    class="cr-btn cr-btn-sm"
-                    :aria-label="`Copy address ${addr.value}`"
-                    :data-testid="`copy-address-${idx}`"
-                    @click="copyValue(addr.purpose, addr.value)"
-                  >
-                    Copy
-                  </button>
-                </div>
-              </div>
+                    <StatusBadge v-if="scenarioInfo" :status="scenarioInfo.status" />
+                  </li>
+                  <li>
+                    <Icon name="reservations" :size="20" />
+                    <span class="cr-related-body">
+                      <span class="cr-id">{{ instance.reservation_id }}</span>
+                      <span class="cr-text-secondary cr-text-sm">Reservation</span>
+                    </span>
+                    <StatusBadge :status="reservationStatus" />
+                  </li>
+                  <li v-if="instance.connection">
+                    <Icon name="virtualization" :size="20" />
+                    <span class="cr-related-body">
+                      <span>{{ instance.connection }}</span>
+                      <span class="cr-text-secondary cr-text-sm">Connection</span>
+                    </span>
+                  </li>
+                </ul>
+              </Panel>
             </div>
           </div>
         </template>
-      </section>
 
-      <!-- Step Execution Timeline & Executions History -->
-      <div class="cr-detail-grid" style="margin-bottom: 18px">
-        <section class="cr-card" aria-label="Workflow step timeline" data-testid="instance-timeline-section">
-          <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px">
-            <h2 class="cr-section-title" style="margin-bottom: 0">Step Execution Timeline</h2>
-            <span v-if="statusView && statusView.timeline.length > 0" class="cr-meta-code">
-              {{ filteredTimeline.length }} / {{ statusView.timeline.length }} steps
-            </span>
-          </div>
+        <template #nodes>
 
-          <div
-            v-if="statusView && statusView.timeline.length > 0"
-            class="cr-timeline-filters"
-            data-testid="instance-timeline-filters"
-          >
-            <div class="cr-tl-filter-field">
-              <label :for="tlCompFilterId" class="cr-sr-only">Filter timeline by component</label>
-              <select
-                :id="tlCompFilterId"
-                v-model="timelineComponentFilter"
-                class="cr-select cr-select-compact"
-                aria-label="Filter timeline by component"
-                data-testid="timeline-filter-component"
-              >
-                <option value="">All components</option>
-                <option v-for="comp in displayedComponents" :key="comp.id" :value="comp.id">
-                  {{ comp.name }} ({{ comp.id }})
-                </option>
-              </select>
+          <!-- Topology Provisioning Stage Pipeline & Per-Component Monitor -->
+          <section class="cr-card" style="margin-bottom: 18px" aria-label="Topology provisioning and per-component monitoring" data-testid="instance-nodes-section">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px">
+              <div>
+                <h2 class="cr-section-title" style="margin-bottom: 2px">Topology Provisioning &amp; Component Monitor</h2>
+                <p class="cr-field-desc">
+                  Live status and detailed provisioning stages for every topology node, network segment, link, access grant, and readiness check. Select any component to inspect its stage-by-stage progress.
+                </p>
+              </div>
+              <span v-if="statusView?.workflow" class="cr-meta-code" data-testid="instance-workflow-ref">
+                Workflow: {{ statusView.workflow.kind }} ({{ statusView.workflow.status }})
+              </span>
             </div>
 
-            <div class="cr-tl-filter-field">
-              <label :for="tlStageFilterId" class="cr-sr-only">Filter timeline by stage</label>
-              <select
-                :id="tlStageFilterId"
-                :value="selectedStageFilter ?? ''"
-                class="cr-select cr-select-compact"
-                aria-label="Filter timeline by stage"
-                data-testid="timeline-filter-stage"
-                @change="onSelectStageFilter(($event.target as HTMLSelectElement).value || null)"
-              >
-                <option value="">All stages</option>
-                <option v-for="st in timelineStageOptions" :key="st" :value="st">
-                  {{ formatStageLabel(st) }}
-                </option>
-              </select>
-            </div>
+            <ProvisioningStagePipeline
+              v-if="workflowStages.length > 0 || overallProgress.total > 0"
+              :stages="workflowStages"
+              :workflow="statusView?.workflow ?? null"
+              :progress="overallProgress"
+              :selected-stage="selectedStageFilter"
+              @select-stage="onSelectStageFilter"
+            />
 
-            <div class="cr-tl-filter-field">
-              <label :for="tlStatusFilterId" class="cr-sr-only">Filter timeline by status</label>
-              <select
-                :id="tlStatusFilterId"
-                v-model="timelineStatusFilter"
-                class="cr-select cr-select-compact"
-                aria-label="Filter timeline by status"
-                data-testid="timeline-filter-status"
-              >
-                <option value="">All statuses</option>
-                <option v-for="st in timelineStatusOptions" :key="st" :value="st">
-                  {{ st }}
-                </option>
-              </select>
-            </div>
-
-            <button
-              v-if="hasActiveTimelineFilters"
-              type="button"
-              class="cr-btn cr-btn-sm cr-btn-ghost"
-              data-testid="timeline-filter-clear"
-              @click="clearTimelineFilters"
+            <!-- Component Category Filter Bar -->
+            <div
+              class="cr-comp-filter-bar"
+              role="group"
+              aria-label="Filter topology components"
+              data-testid="instance-component-filters"
             >
-              Reset
-            </button>
-          </div>
+              <button
+                type="button"
+                class="cr-filter-chip"
+                :class="{ 'is-active': componentFilter === 'all' }"
+                :aria-pressed="componentFilter === 'all'"
+                data-testid="component-filter-all"
+                @click="componentFilter = 'all'"
+              >
+                All Components ({{ componentCounts.all }})
+              </button>
+              <button
+                type="button"
+                class="cr-filter-chip"
+                :class="{ 'is-active': componentFilter === 'node' }"
+                :aria-pressed="componentFilter === 'node'"
+                data-testid="component-filter-node"
+                @click="componentFilter = 'node'"
+              >
+                Topology Nodes ({{ componentCounts.node }})
+              </button>
+              <button
+                v-if="componentCounts.network_platform > 0"
+                type="button"
+                class="cr-filter-chip"
+                :class="{ 'is-active': componentFilter === 'network_platform' }"
+                :aria-pressed="componentFilter === 'network_platform'"
+                data-testid="component-filter-network_platform"
+                @click="componentFilter = 'network_platform'"
+              >
+                Network &amp; Platform ({{ componentCounts.network_platform }})
+              </button>
+              <button
+                v-if="componentCounts.running > 0"
+                type="button"
+                class="cr-filter-chip"
+                :class="{ 'is-active': componentFilter === 'running' }"
+                :aria-pressed="componentFilter === 'running'"
+                data-testid="component-filter-running"
+                @click="componentFilter = 'running'"
+              >
+                In Progress ({{ componentCounts.running }})
+              </button>
+              <button
+                v-if="componentCounts.failed > 0"
+                type="button"
+                class="cr-filter-chip is-danger"
+                :class="{ 'is-active': componentFilter === 'failed' }"
+                :aria-pressed="componentFilter === 'failed'"
+                data-testid="component-filter-failed"
+                @click="componentFilter = 'failed'"
+              >
+                Failed ({{ componentCounts.failed }})
+              </button>
+            </div>
 
-          <p v-if="!statusView || statusView.timeline.length === 0" class="cr-field-desc">
-            No workflow steps recorded yet.
-          </p>
-          <p v-else-if="filteredTimeline.length === 0" class="cr-field-desc" data-testid="instance-timeline-empty">
-            No workflow steps match the selected filters.
-          </p>
-          <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Step execution timeline table">
-            <table class="cr-table" data-testid="instance-timeline-table">
-              <caption>Instance workflow step timeline</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Stage / Op</th>
-                  <th scope="col">Component / Target</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Duration</th>
-                  <th scope="col">Attempts</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="step in filteredTimeline" :key="step.step_id">
-                  <td>
-                    <div style="display: flex; flex-direction: column">
-                      <strong style="font-size: 12.5px">{{ formatStageLabel(step.stage) }}</strong>
-                      <code style="font-size: 11.5px; color: var(--cr-ink-muted)">{{ step.operation }}</code>
-                    </div>
-                  </td>
-                  <td>
-                    <div style="display: flex; flex-direction: column; gap: 2px">
-                      <button
-                        v-if="step.component_id && availableComponentIds.includes(step.component_id)"
-                        type="button"
-                        class="cr-comp-link-btn"
-                        :data-testid="`timeline-inspect-${step.step_id}`"
-                        @click="openComponentInspector(step.component_id)"
-                      >
-                        <code>{{ step.component_id }}</code>
-                      </button>
-                      <code style="font-size: 11.5px; color: var(--cr-ink-secondary)">{{ step.target ?? '—' }}</code>
-                    </div>
-                  </td>
-                  <td>
-                    <StatusBadge :status="step.status" />
-                    <code v-if="step.error_code" class="cr-error-code" style="margin-left: 4px">
-                      {{ step.error_code }}
-                    </code>
-                  </td>
-                  <td style="font-family: var(--cr-mono); font-size: 12px">
-                    {{ formatDurationSeconds(step.duration_seconds) }}
-                  </td>
-                  <td style="font-family: var(--cr-mono); font-size: 12px">{{ step.attempts }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+            <p v-if="filteredComponents.length === 0" class="cr-field-desc" data-testid="instance-components-empty">
+              No topology components match the active filter.
+            </p>
 
-        <section class="cr-card" aria-label="Executions history" data-testid="instance-executions-section">
-          <h2 class="cr-section-title">Executions History</h2>
-          <p v-if="executions.length === 0" class="cr-field-desc">
-            No lifecycle executions recorded yet.
-          </p>
-          <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Executions history table">
-            <table class="cr-table" data-testid="instance-executions-table">
-              <caption>Instance lifecycle executions history</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Operation</th>
-                  <th scope="col">Outcome</th>
-                  <th scope="col">Duration</th>
-                  <th scope="col">Steps</th>
-                  <th scope="col">Started</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="exec in executions"
-                  :key="exec.id"
-                  :data-testid="`execution-row-${exec.kind}`"
+            <div v-else class="cr-nodes-grid">
+              <article
+                v-for="comp in filteredComponents"
+                :key="comp.id"
+                class="cr-node-card"
+                :class="[`is-${comp.state}`, { 'is-selected': inspectedComponentId === comp.id }]"
+                :data-testid="comp.kind === 'node' ? `instance-node-card-${comp.id}` : `instance-component-card-${comp.id}`"
+              >
+                <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
+                  <div style="min-width: 0">
+                    <div class="cr-comp-card-name">{{ comp.name }}</div>
+                    <code v-if="comp.name !== comp.id" class="cr-comp-card-id">{{ comp.id }}</code>
+                  </div>
+                  <StatusBadge
+                    :status="comp.state"
+                    :data-testid="comp.kind === 'node' ? `instance-node-state-${comp.id}` : `instance-component-state-${comp.id}`"
+                  />
+                </div>
+
+                <!-- Metadata chips (kind, node_type, role, plane) -->
+                <div class="cr-comp-tags">
+                  <span class="cr-comp-tag">{{ formatComponentKindLabel(comp.kind) }}</span>
+                  <span v-if="comp.node_type" class="cr-comp-tag">{{ comp.node_type }}</span>
+                  <span v-if="comp.role" class="cr-comp-tag">{{ comp.role }}</span>
+                  <span v-if="comp.plane" class="cr-comp-tag">{{ comp.plane }}</span>
+                </div>
+
+                <!-- Current Stage & Active Operation -->
+                <div
+                  v-if="comp.current_stage || comp.current_operation"
+                  class="cr-comp-stage-line"
+                  :data-testid="`component-current-stage-${comp.id}`"
                 >
-                  <td>
-                    <div style="display: flex; flex-direction: column">
-                      <strong style="font-size: 12.5px">{{ exec.kind }}</strong>
-                      <code style="font-size: 11px; color: var(--cr-ink-muted)">{{ exec.actor }}</code>
-                    </div>
-                  </td>
-                  <td>
-                    <StatusBadge :status="exec.outcome" />
-                    <code v-if="exec.error_code" class="cr-error-code" style="margin-left: 4px">
-                      {{ exec.error_code }}
-                    </code>
-                  </td>
-                  <td style="font-family: var(--cr-mono); font-size: 12px">
-                    {{ formatDurationSeconds(exec.duration_seconds) }}
-                  </td>
-                  <td style="font-family: var(--cr-mono); font-size: 12px">{{ exec.steps }}</td>
-                  <td style="font-size: 12px">{{ formatInstanceTimestamp(exec.started_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
+                  <span class="cr-comp-stage-label">Stage:</span>
+                  <strong>{{ formatStageLabel(comp.current_stage) }}</strong>
+                  <code v-if="comp.current_operation" class="cr-comp-op-code">{{ comp.current_operation }}</code>
+                </div>
 
-      <!-- Instance Sharing Management -->
-      <section class="cr-card" aria-label="Instance sharing" data-testid="instance-sharing-section">
-        <h2 class="cr-section-title">Shared Visibility</h2>
-        <p class="cr-field-desc" style="margin-bottom: 10px">
-          Owner <code>{{ instance.owner }}</code> may grant read visibility on this instance to active members of tenant <code>{{ instance.tenant }}</code>.
-        </p>
+                <!-- Per-component mini stage strip -->
+                <div
+                  v-if="comp.stages.length > 0"
+                  class="cr-mini-stage-strip"
+                  :aria-label="`Provisioning stages for ${comp.name}`"
+                  :data-testid="`component-stage-strip-${comp.id}`"
+                >
+                  <span
+                    v-for="st in comp.stages"
+                    :key="st.stage"
+                    class="cr-mini-stage-pill"
+                    :class="`is-${st.status}`"
+                    :title="`${formatStageLabel(st.stage)}: ${st.status} (${st.succeeded}/${st.steps})`"
+                  >
+                    {{ formatStageLabel(st.stage) }}
+                  </span>
+                </div>
 
-        <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px">
-          <span v-if="instance.shared_with.length === 0" style="font-size: 13px; color: var(--cr-ink-muted)">
-            Private to owner and range managers.
-          </span>
-          <span
-            v-for="usr in instance.shared_with"
-            :key="usr"
-            class="cr-share-pill"
-            :data-testid="`shared-user-${usr}`"
-          >
-            <code>{{ usr }}</code>
-            <button
-              v-if="canShare"
-              type="button"
-              class="cr-btn cr-btn-sm cr-btn-ghost"
-              style="padding: 1px 4px"
-              :aria-label="`Remove shared user ${usr}`"
-              @click="onRemoveSharedUser(usr)"
+                <!-- Progress bar & step counts -->
+                <div class="cr-comp-progress-track" aria-hidden="true">
+                  <div
+                    class="cr-comp-progress-fill"
+                    :class="`is-${comp.state}`"
+                    :style="{ width: `${comp.progress_percent}%` }"
+                  />
+                </div>
+
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--cr-ink-secondary)">
+                  <span>
+                    Steps: {{ comp.succeeded }} / {{ comp.steps }} succeeded
+                    <span v-if="comp.failed > 0" style="color: var(--cr-danger-ink); font-weight: 600">
+                      · {{ comp.failed }} failed
+                    </span>
+                  </span>
+                  <span v-if="comp.duration_seconds !== null" style="font-family: var(--cr-mono); font-size: 11px">
+                    {{ formatDurationSeconds(comp.duration_seconds) }}
+                  </span>
+                </div>
+
+                <div v-if="comp.error_code" class="cr-comp-error-row">
+                  <code class="cr-error-code">{{ comp.error_code }}</code>
+                </div>
+
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px">
+                  <button
+                    type="button"
+                    class="cr-btn cr-btn-sm"
+                    :aria-label="`Inspect stages for ${comp.name}`"
+                    :data-testid="`instance-inspect-${comp.id}`"
+                    @click="openComponentInspector(comp.id)"
+                  >
+                    Inspect Stages
+                  </button>
+                  <button
+                    v-if="canRedeployComponent(comp)"
+                    type="button"
+                    class="cr-btn cr-btn-sm"
+                    :class="comp.state === 'failed' ? 'cr-btn-danger' : ''"
+                    :disabled="opBusy"
+                    :aria-label="
+                      comp.state === 'failed'
+                        ? `Redeploy Failed Node ${comp.id}`
+                        : `Redeploy Node ${comp.id}`
+                    "
+                    :data-testid="`instance-redeploy-${comp.id}`"
+                    @click="onRedeployNode(comp.id, comp.state)"
+                  >
+                    {{ comp.state === 'failed' ? 'Redeploy Failed Node' : 'Redeploy Node' }}
+                  </button>
+                </div>
+              </article>
+            </div>
+          </section>
+
+        </template>
+
+        <template #access>
+
+          <!-- Access Details & VPN Configuration Panel (Zero Raw Secrets) -->
+          <section class="cr-card" style="margin-bottom: 18px" aria-label="Access details and VPN configuration" data-testid="instance-access-section">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px">
+              <div>
+                <h2 class="cr-section-title" style="margin-bottom: 2px">Access Details &amp; VPN Configuration</h2>
+                <p class="cr-field-desc">
+                  Jump hosts, allocated addresses, console references, and WireGuard/OpenVPN client configs. Credentials stay write-only (<code>secret://</code> references only).
+                </p>
+              </div>
+            </div>
+
+            <!-- Issue Own VPN Grant Form -->
+            <div
+              v-if="canIssueVpn && !callerActiveGrant && vpnCandidateTargets.length > 0"
+              class="cr-subpanel"
+              style="margin-bottom: 14px"
+              data-testid="instance-issue-vpn-panel"
             >
-              <ShellIcon name="close" :size="13" />
-            </button>
-          </span>
-        </div>
+              <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px">
+                <div>
+                  <label class="cr-field-label" :for="vpnProtocolId">VPN protocol</label>
+                  <select
+                    :id="vpnProtocolId"
+                    v-model="vpnProtocol"
+                    class="cr-select"
+                    style="min-width: 150px"
+                    data-testid="instance-vpn-protocol"
+                  >
+                    <option value="wireguard">WireGuard</option>
+                    <option value="openvpn">OpenVPN</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="cr-field-label" :for="vpnTargetId">Target jump host / segment</label>
+                  <select
+                    :id="vpnTargetId"
+                    v-model="vpnTarget"
+                    class="cr-select"
+                    style="min-width: 180px"
+                    data-testid="instance-vpn-target"
+                  >
+                    <option v-for="t in vpnCandidateTargets" :key="t" :value="t">
+                      {{ t }}
+                    </option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  class="cr-btn cr-btn-primary"
+                  :disabled="vpnBusy || !vpnTarget"
+                  data-testid="instance-issue-vpn-btn"
+                  @click="onIssueVpnGrant"
+                >
+                  <ShellIcon name="vpn" :size="15" />
+                  <span>{{ vpnBusy ? 'Issuing…' : 'Request VPN Access' }}</span>
+                </button>
+              </div>
+            </div>
 
-        <form
-          v-if="canShare"
-          style="display: flex; flex-wrap: wrap; gap: 8px; max-width: 440px"
-          @submit.prevent="onAddSharedUser"
-        >
-          <label :for="shareUserId" class="cr-sr-only">Share with user ID</label>
-          <input
-            :id="shareUserId"
-            v-model="newShareUser"
-            type="text"
-            class="cr-input"
-            style="flex: 1; min-width: 200px"
-            placeholder="Tenant user ID (usr_…)"
-            aria-label="Share with user ID"
-            data-testid="instance-share-input"
-          />
-          <button
-            type="submit"
-            class="cr-btn"
-            :disabled="shareBusy || !newShareUser.trim()"
-            data-testid="instance-share-add-btn"
-          >
-            Share
-          </button>
-        </form>
-      </section>
+            <div v-if="accessDeniedMessage && !accessDetails" class="cr-banner cr-banner-info">
+              <span>{{ accessDeniedMessage }}</span>
+            </div>
+
+            <template v-else-if="accessDetails">
+              <!-- VPN Grants -->
+              <div style="margin-bottom: 16px">
+                <h3 class="cr-subsection-title">VPN Access Grants ({{ accessDetails.grants.length }})</h3>
+                <p v-if="accessDetails.grants.length === 0" class="cr-field-desc">
+                  No VPN access grants issued yet for this instance.
+                </p>
+                <div v-else style="display: flex; flex-direction: column; gap: 8px">
+                  <div
+                    v-for="grant in accessDetails.grants"
+                    :key="grant.id"
+                    class="cr-subpanel"
+                    :data-testid="`vpn-grant-row-${grant.id}`"
+                  >
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
+                      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                        <code>{{ grant.id }}</code>
+                        <StatusBadge :status="grant.status" />
+                        <span class="cr-meta-code">{{ grant.protocol.toUpperCase() }}</span>
+                        <span style="font-size: 12.5px">
+                          User <code>{{ grant.identity }}</code> ({{ grant.role }}) · Client IP <code>{{ grant.client_address }}</code>
+                        </span>
+                      </div>
+
+                      <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                        <button
+                          type="button"
+                          class="cr-btn cr-btn-sm"
+                          :aria-label="`Copy IP ${grant.client_address}`"
+                          :data-testid="`copy-grant-ip-${grant.id}`"
+                          @click="copyValue('VPN client address', grant.client_address)"
+                        >
+                          Copy IP
+                        </button>
+                        <button
+                          v-if="grant.status === 'active' && canDownloadVpnConfig(auth, grant.identity)"
+                          type="button"
+                          class="cr-btn cr-btn-sm cr-btn-primary"
+                          :data-testid="`grant-download-config-${grant.id}`"
+                          @click="onOpenVpnConfig(grant)"
+                        >
+                          Download VPN Config
+                        </button>
+                        <button
+                          v-if="grant.status === 'active' && canRevoke"
+                          type="button"
+                          class="cr-btn cr-btn-sm cr-btn-danger"
+                          :data-testid="`grant-revoke-${grant.id}`"
+                          @click="onRevokeGrant(grant)"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font-size: 12px; color: var(--cr-ink-secondary)">
+                      <span>
+                        <strong>Allowed routes:</strong>
+                        <code v-for="(rt, rIdx) in grant.routes" :key="rIdx" style="margin-left: 4px">
+                          {{ rt.target }} → {{ rt.prefix }}
+                        </code>
+                      </span>
+                      <span v-if="Object.keys(grant.credential_refs).length > 0" :data-testid="`grant-secret-refs-${grant.id}`">
+                        <strong>Credential refs (write-only):</strong>
+                        <code
+                          v-for="(refVal, refKey) in grant.credential_refs"
+                          :key="refKey"
+                          class="cr-meta-code"
+                          style="margin-left: 4px"
+                        >
+                          {{ refKey }}: {{ sanitizeCredentialRef(refVal) }}
+                        </code>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Jump Hosts, Consoles & Node Addresses -->
+              <div class="cr-access-columns">
+                <div>
+                  <h3 class="cr-subsection-title">Jump Hosts &amp; Consoles</h3>
+                  <div v-if="accessDetails.jump_hosts.length === 0 && accessDetails.consoles.length === 0" class="cr-field-desc">
+                    No jump hosts or console endpoints recorded.
+                  </div>
+                  <div v-else class="cr-mini-list">
+                    <div
+                      v-for="jh in accessDetails.jump_hosts"
+                      :key="`jh-${jh}`"
+                      class="cr-mini-item"
+                    >
+                      <div>
+                        <span class="cr-meta-code">Jump Host</span>
+                        <code style="margin-left: 6px; font-weight: 650">{{ jh }}</code>
+                      </div>
+                      <button
+                        type="button"
+                        class="cr-btn cr-btn-sm"
+                        :aria-label="`Copy jump host ${jh}`"
+                        :data-testid="`copy-jump-${jh}`"
+                        @click="copyValue('jump host', jh)"
+                      >
+                        Copy
+                      </button>
+                    </div>
+
+                    <div
+                      v-for="con in accessDetails.consoles"
+                      :key="`con-${con.node}`"
+                      class="cr-mini-item"
+                    >
+                      <div>
+                        <span class="cr-meta-code">Console · {{ con.node }}</span>
+                        <code style="margin-left: 6px">{{ con.reference }}</code>
+                      </div>
+                      <button
+                        type="button"
+                        class="cr-btn cr-btn-sm"
+                        :aria-label="`Copy console reference for ${con.node}`"
+                        :data-testid="`copy-console-${con.node}`"
+                        @click="copyValue(`console ${con.node}`, con.reference)"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <h3 class="cr-subsection-title">Allocated Node &amp; Segment Addresses ({{ accessDetails.addresses.length }})</h3>
+                  <div v-if="accessDetails.addresses.length === 0" class="cr-field-desc">
+                    Addresses visible to instance managers.
+                  </div>
+                  <div v-else class="cr-mini-list">
+                    <div
+                      v-for="(addr, idx) in accessDetails.addresses"
+                      :key="`${addr.purpose}-${addr.value}-${idx}`"
+                      class="cr-mini-item"
+                    >
+                      <div style="min-width: 0">
+                        <code style="font-weight: 650">{{ addr.value }}</code>
+                        <span style="margin-left: 6px; font-size: 12px; color: var(--cr-ink-muted)">
+                          {{ addr.purpose }} ({{ addr.kind }}{{ addr.plane ? ` · ${addr.plane}` : '' }})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        class="cr-btn cr-btn-sm"
+                        :aria-label="`Copy address ${addr.value}`"
+                        :data-testid="`copy-address-${idx}`"
+                        @click="copyValue(addr.purpose, addr.value)"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </section>
+
+          <!-- Instance Sharing Management -->
+          <section class="cr-card" aria-label="Instance sharing" data-testid="instance-sharing-section">
+            <h2 class="cr-section-title">Shared Visibility</h2>
+            <p class="cr-field-desc" style="margin-bottom: 10px">
+              Owner <code>{{ instance.owner }}</code> may grant read visibility on this instance to active members of tenant <code>{{ instance.tenant }}</code>.
+            </p>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px">
+              <span v-if="instance.shared_with.length === 0" style="font-size: 13px; color: var(--cr-ink-muted)">
+                Private to owner and range managers.
+              </span>
+              <span
+                v-for="usr in instance.shared_with"
+                :key="usr"
+                class="cr-share-pill"
+                :data-testid="`shared-user-${usr}`"
+              >
+                <code>{{ usr }}</code>
+                <button
+                  v-if="canShare"
+                  type="button"
+                  class="cr-btn cr-btn-sm cr-btn-ghost"
+                  style="padding: 1px 4px"
+                  :aria-label="`Remove shared user ${usr}`"
+                  @click="onRemoveSharedUser(usr)"
+                >
+                  <ShellIcon name="close" :size="13" />
+                </button>
+              </span>
+            </div>
+
+            <form
+              v-if="canShare"
+              style="display: flex; flex-wrap: wrap; gap: 8px; max-width: 440px"
+              @submit.prevent="onAddSharedUser"
+            >
+              <label :for="shareUserId" class="cr-sr-only">Share with user ID</label>
+              <input
+                :id="shareUserId"
+                v-model="newShareUser"
+                type="text"
+                class="cr-input"
+                style="flex: 1; min-width: 200px"
+                placeholder="Tenant user ID (usr_…)"
+                aria-label="Share with user ID"
+                data-testid="instance-share-input"
+              />
+              <button
+                type="submit"
+                class="cr-btn"
+                :disabled="shareBusy || !newShareUser.trim()"
+                data-testid="instance-share-add-btn"
+              >
+                Share
+              </button>
+            </form>
+          </section>
+
+        </template>
+
+        <template #runs>
+          <Panel title="Runs & evidence on this range" flush test-id="range-runs-tab">
+            <template #actions>
+              <RouterLink
+                v-if="canCreateRunHere"
+                :to="{ path: '/operations/runs', query: { rangeId: instance.range_id ?? undefined, reservationId: instance.reservation_id } }"
+                class="cr-btn cr-btn-sm"
+              >
+                <Icon name="plus" :size="16" />
+                New run
+              </RouterLink>
+            </template>
+            <RangeRunsTable :runs="rangeRuns" :loading="runsLoading" :compact="false" />
+            <template #footer>
+              <Icon name="shield-check" :size="16" />
+              <span>Evidence uses validity words only: valid, partial, invalid or evidence failed.</span>
+              <RouterLink
+                v-if="auth.hasPermission('testcase.view')"
+                :to="{ path: '/operations/testcases', query: { range: instance.id } }"
+                class="cr-object-link cr-push-right"
+              >Resolve a test case here</RouterLink>
+            </template>
+          </Panel>
+        </template>
+
+        <template #activity>
+
+          <!-- Step Execution Timeline & Executions History -->
+          <div class="cr-detail-grid" style="margin-bottom: 18px">
+            <section class="cr-card" aria-label="Workflow step timeline" data-testid="instance-timeline-section">
+              <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px">
+                <h2 class="cr-section-title" style="margin-bottom: 0">Step Execution Timeline</h2>
+                <span v-if="statusView && statusView.timeline.length > 0" class="cr-meta-code">
+                  {{ filteredTimeline.length }} / {{ statusView.timeline.length }} steps
+                </span>
+              </div>
+
+              <div
+                v-if="statusView && statusView.timeline.length > 0"
+                class="cr-timeline-filters"
+                data-testid="instance-timeline-filters"
+              >
+                <div class="cr-tl-filter-field">
+                  <label :for="tlCompFilterId" class="cr-sr-only">Filter timeline by component</label>
+                  <select
+                    :id="tlCompFilterId"
+                    v-model="timelineComponentFilter"
+                    class="cr-select cr-select-compact"
+                    aria-label="Filter timeline by component"
+                    data-testid="timeline-filter-component"
+                  >
+                    <option value="">All components</option>
+                    <option v-for="comp in displayedComponents" :key="comp.id" :value="comp.id">
+                      {{ comp.name }} ({{ comp.id }})
+                    </option>
+                  </select>
+                </div>
+
+                <div class="cr-tl-filter-field">
+                  <label :for="tlStageFilterId" class="cr-sr-only">Filter timeline by stage</label>
+                  <select
+                    :id="tlStageFilterId"
+                    :value="selectedStageFilter ?? ''"
+                    class="cr-select cr-select-compact"
+                    aria-label="Filter timeline by stage"
+                    data-testid="timeline-filter-stage"
+                    @change="onSelectStageFilter(($event.target as HTMLSelectElement).value || null)"
+                  >
+                    <option value="">All stages</option>
+                    <option v-for="st in timelineStageOptions" :key="st" :value="st">
+                      {{ formatStageLabel(st) }}
+                    </option>
+                  </select>
+                </div>
+
+                <div class="cr-tl-filter-field">
+                  <label :for="tlStatusFilterId" class="cr-sr-only">Filter timeline by status</label>
+                  <select
+                    :id="tlStatusFilterId"
+                    v-model="timelineStatusFilter"
+                    class="cr-select cr-select-compact"
+                    aria-label="Filter timeline by status"
+                    data-testid="timeline-filter-status"
+                  >
+                    <option value="">All statuses</option>
+                    <option v-for="st in timelineStatusOptions" :key="st" :value="st">
+                      {{ st }}
+                    </option>
+                  </select>
+                </div>
+
+                <button
+                  v-if="hasActiveTimelineFilters"
+                  type="button"
+                  class="cr-btn cr-btn-sm cr-btn-ghost"
+                  data-testid="timeline-filter-clear"
+                  @click="clearTimelineFilters"
+                >
+                  Reset
+                </button>
+              </div>
+
+              <p v-if="!statusView || statusView.timeline.length === 0" class="cr-field-desc">
+                No workflow steps recorded yet.
+              </p>
+              <p v-else-if="filteredTimeline.length === 0" class="cr-field-desc" data-testid="instance-timeline-empty">
+                No workflow steps match the selected filters.
+              </p>
+              <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Step execution timeline table">
+                <table class="cr-table" data-testid="instance-timeline-table">
+                  <caption>Instance workflow step timeline</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Stage / Op</th>
+                      <th scope="col">Component / Target</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Attempts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="step in filteredTimeline" :key="step.step_id">
+                      <td>
+                        <div style="display: flex; flex-direction: column">
+                          <strong style="font-size: 12.5px">{{ formatStageLabel(step.stage) }}</strong>
+                          <code style="font-size: 11.5px; color: var(--cr-ink-muted)">{{ step.operation }}</code>
+                        </div>
+                      </td>
+                      <td>
+                        <div style="display: flex; flex-direction: column; gap: 2px">
+                          <button
+                            v-if="step.component_id && availableComponentIds.includes(step.component_id)"
+                            type="button"
+                            class="cr-comp-link-btn"
+                            :data-testid="`timeline-inspect-${step.step_id}`"
+                            @click="openComponentInspector(step.component_id)"
+                          >
+                            <code>{{ step.component_id }}</code>
+                          </button>
+                          <code style="font-size: 11.5px; color: var(--cr-ink-secondary)">{{ step.target ?? '—' }}</code>
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge :status="step.status" />
+                        <code v-if="step.error_code" class="cr-error-code" style="margin-left: 4px">
+                          {{ step.error_code }}
+                        </code>
+                      </td>
+                      <td style="font-family: var(--cr-mono); font-size: 12px">
+                        {{ formatDurationSeconds(step.duration_seconds) }}
+                      </td>
+                      <td style="font-family: var(--cr-mono); font-size: 12px">{{ step.attempts }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="cr-card" aria-label="Executions history" data-testid="instance-executions-section">
+              <h2 class="cr-section-title">Executions History</h2>
+              <p v-if="executions.length === 0" class="cr-field-desc">
+                No lifecycle executions recorded yet.
+              </p>
+              <div v-else class="cr-table-scroll" tabindex="0" role="region" aria-label="Executions history table">
+                <table class="cr-table" data-testid="instance-executions-table">
+                  <caption>Instance lifecycle executions history</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Operation</th>
+                      <th scope="col">Outcome</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Steps</th>
+                      <th scope="col">Started</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="exec in executions"
+                      :key="exec.id"
+                      :data-testid="`execution-row-${exec.kind}`"
+                    >
+                      <td>
+                        <div style="display: flex; flex-direction: column">
+                          <strong style="font-size: 12.5px">{{ exec.kind }}</strong>
+                          <code style="font-size: 11px; color: var(--cr-ink-muted)">{{ exec.actor }}</code>
+                        </div>
+                      </td>
+                      <td>
+                        <StatusBadge :status="exec.outcome" />
+                        <code v-if="exec.error_code" class="cr-error-code" style="margin-left: 4px">
+                          {{ exec.error_code }}
+                        </code>
+                      </td>
+                      <td style="font-family: var(--cr-mono); font-size: 12px">
+                        {{ formatDurationSeconds(exec.duration_seconds) }}
+                      </td>
+                      <td style="font-family: var(--cr-mono); font-size: 12px">{{ exec.steps }}</td>
+                      <td style="font-size: 12px">{{ formatInstanceTimestamp(exec.started_at) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+        </template>
+      </Tabs>
+
 
       <!-- Component Stage Detail Inspector Drawer -->
       <ComponentStageInspector
@@ -1918,3 +2455,5 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 </style>
+
+<style src="../range.css"></style>

@@ -188,14 +188,17 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
     await page.getByTestId('shell-user-menu').click()
     await page.getByTestId('theme-toggle').click()
 
-    // 1. Per-node states & step execution timeline
+    // 1. Per-node states & step execution timeline (Range page tabs, UX-AUDIT §6.3)
+    await page.getByTestId('tab-nodes').click()
     await expect(page.getByTestId('instance-nodes-section')).toBeVisible()
     await expect(page.getByTestId('instance-node-state-ws-1')).toContainText('Succeeded')
     await expect(page.getByTestId('instance-node-state-jump-1')).toContainText('Succeeded')
+    await page.getByTestId('tab-activity').click()
     await expect(page.getByTestId('instance-timeline-table')).toContainText('compute.vm.clone')
     await expect(page.getByTestId('instance-executions-table')).toContainText('provision')
 
     // 2. Access details (copy buttons, WireGuard grant & VPN configuration download, ZERO secrets)
+    await page.getByTestId('tab-access').click()
     await expect(page.getByTestId('copy-jump-jump-1')).toBeVisible()
     await page.getByTestId('copy-jump-jump-1').click()
     await expect(page.getByTestId('copy-console-ws-1')).toBeVisible()
@@ -258,13 +261,17 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
     await page.getByTestId('instance-reset-btn').click()
     await expect(page.getByTestId('confirm-dialog')).toBeVisible()
     await page.getByTestId('confirm-accept').click()
+    await page.getByTestId('tab-activity').click()
     await expect(page.getByTestId('execution-row-reset')).toBeVisible()
 
     // Redeploy compute node `ws-1`
+    await page.getByTestId('tab-nodes').click()
     await page.getByTestId('instance-redeploy-ws-1').click()
     await expect(page.getByTestId('confirm-dialog')).toBeVisible()
     await page.getByTestId('confirm-accept').click()
+    await page.getByTestId('tab-activity').click()
     await expect(page.getByTestId('execution-row-redeploy')).toBeVisible()
+    await page.getByTestId('tab-nodes').click()
     await expect(page.getByTestId('instance-node-state-ws-1')).toContainText('Succeeded')
 
     // Criterion 5: Visibility isolation — `evaluator` in `acme` holds `range.view` (`evaluator` role)
@@ -296,10 +303,13 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
     await signInViaUi(page, OPERATOR_LOGIN, USER_PASS)
     await page.goto(`/instances/${instanceId}`)
 
+    await page.getByTestId('tab-access').click()
     await page.getByTestId('instance-share-input').fill(evaluatorUserId)
     await page.getByTestId('instance-share-add-btn').click()
     await expect(page.getByTestId(`shared-user-${evaluatorUserId}`)).toBeVisible()
 
+    // Destructive verbs live under the command bar's More menu (G9)
+    await page.getByTestId('range-more').click()
     await page.getByTestId('instance-teardown-btn').click()
     await expect(page.getByTestId('confirm-dialog')).toBeVisible()
     await page.getByTestId('confirm-accept').click()
@@ -340,7 +350,8 @@ test.describe('T60 Scenario Instances Fleet, Live Countdown, Access/VPN & Confir
       timeout: 20_000,
     })
 
-    // Overall stage pipeline and ordered stage pills
+    // Overall stage pipeline and ordered stage pills (Nodes tab)
+    await page.getByTestId('tab-nodes').click()
     await expect(page.getByTestId('instance-stage-pipeline')).toBeVisible()
     await expect(page.getByTestId('instance-overall-progress-text')).toContainText('100%')
     await expect(page.getByTestId('stage-pill-segments')).toBeVisible()

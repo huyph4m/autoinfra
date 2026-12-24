@@ -1,0 +1,192 @@
+/* Range object page (UX-AUDIT S-20, export 09-range-lab-ips-01). */
+.cr-range .cr-command-bar {
+  margin-bottom: 0;
+}
+.cr-range-tabs {
+  margin-top: var(--cr-space-3);
+}
+.cr-range-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.42fr);
+  gap: var(--cr-space-4);
+  align-items: start;
+}
+.cr-range-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-4);
+  min-width: 0;
+}
+@media (max-width: 1279px) {
+  .cr-range-overview,
+  .cr-essentials-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cr-range-empty {
+  margin: 0;
+  padding: var(--cr-panel-pad);
+  color: var(--cr-text-tertiary);
+}
+.cr-range .cr-panel .cr-table th:first-child,
+.cr-range .cr-panel .cr-table td:first-child {
+  padding-left: var(--cr-panel-pad);
+}
+
+/* Lifecycle stepper (§8.9 LifecycleStepper) */
+.cr-lifecycle {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  list-style: none;
+  margin: 0 0 var(--cr-space-4);
+  padding: 0 0 var(--cr-space-4);
+  border-bottom: 1px solid var(--cr-border-subtle);
+}
+.cr-lifecycle-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.cr-lifecycle-step::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  right: 50%;
+  width: 100%;
+  height: 2px;
+  background: var(--cr-border-default);
+  z-index: 0;
+}
+.cr-lifecycle-step:first-child::before {
+  display: none;
+}
+.cr-lifecycle-step.is-done::before,
+.cr-lifecycle-step.is-current::before {
+  background: var(--cr-status-success-solid);
+}
+.cr-lifecycle-dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--cr-border-strong);
+  background: var(--cr-surface-base);
+  color: #ffffff;
+}
+.cr-lifecycle-step.is-done .cr-lifecycle-dot {
+  background: var(--cr-status-success-solid);
+  border-color: var(--cr-status-success-solid);
+}
+html[data-theme='dark'] .cr-lifecycle-step.is-done .cr-lifecycle-dot {
+  color: #0e1014;
+}
+.cr-lifecycle-step.is-current .cr-lifecycle-dot {
+  border-color: var(--cr-status-success-solid);
+  box-shadow: inset 0 0 0 3px var(--cr-surface-base);
+  background: var(--cr-status-success-solid);
+}
+.cr-lifecycle-label {
+  font-weight: 500;
+  color: var(--cr-text-primary);
+}
+.cr-lifecycle-step.is-todo .cr-lifecycle-label {
+  color: var(--cr-text-secondary);
+}
+.cr-lifecycle-time {
+  min-height: 16px;
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reservation window bar */
+.cr-window-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--cr-space-3);
+  margin-bottom: 8px;
+}
+.cr-window-left {
+  color: var(--cr-status-warning-fg);
+  font-weight: 500;
+}
+.cr-window-track {
+  position: relative;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--cr-surface-sunken);
+}
+.cr-window-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px 0 0 2px;
+  background: var(--cr-status-neutral-solid);
+}
+.cr-window-now {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--cr-text-primary);
+}
+.cr-window-ticks {
+  position: relative;
+  height: 20px;
+  margin-top: 6px;
+  font-size: var(--cr-fs-sm);
+  color: var(--cr-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.cr-window-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.cr-window-ticks span.is-start {
+  transform: none;
+}
+.cr-window-ticks span.is-end {
+  transform: translateX(-100%);
+}
+.cr-window-ticks span.is-now {
+  color: var(--cr-text-primary);
+  font-weight: 500;
+}
+
+/* Your access & related */
+.cr-access-status {
+  margin: 0 0 var(--cr-space-3);
+}
+.cr-access-actions {
+  margin: var(--cr-space-3) 0 var(--cr-space-2);
+}
+.cr-related {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cr-related li {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-3);
+  padding: 10px var(--cr-panel-pad);
+}
+.cr-related li + li {
+  border-top: 1px solid var(--cr-border-subtle);
+}
+.cr-related li > svg {
+  color: var(--cr-text-secondary);
+}
+.cr-related-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}

@@ -25,9 +25,12 @@ const props = withDefaults(
     label?: string
     testId?: string
     size?: 'sm' | 'md'
+    /** Visible text next to the icon (command bars); the accessible name stays `label`. */
+    buttonText?: string
   }>(),
   {
     label: 'More actions',
+    buttonText: undefined,
     testId: undefined,
     size: 'sm',
   },
@@ -48,8 +51,8 @@ function choose(action: OverflowAction, close: (restore?: boolean) => void) {
     <template #trigger="{ toggle, open: isOpen, panelId }">
       <button
         type="button"
-        class="cr-btn cr-btn-ghost cr-btn-icon"
-        :class="{ 'cr-btn-sm': props.size === 'sm' }"
+        class="cr-btn cr-btn-ghost"
+        :class="{ 'cr-btn-sm': props.size === 'sm', 'cr-btn-icon': !props.buttonText }"
         :aria-label="props.label"
         aria-haspopup="menu"
         :aria-expanded="isOpen"
@@ -58,6 +61,7 @@ function choose(action: OverflowAction, close: (restore?: boolean) => void) {
         @click.stop="toggle"
       >
         <Icon name="more" :size="16" />
+        <span v-if="props.buttonText" aria-hidden="true">{{ props.buttonText }}</span>
       </button>
     </template>
     <template #default="{ close }">
