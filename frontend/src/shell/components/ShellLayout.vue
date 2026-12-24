@@ -57,12 +57,20 @@ function onNarrowChange(event: MediaQueryListEvent | MediaQueryList) {
   narrowViewport.value = event.matches
   if (!event.matches) narrowExpanded.value = false
 }
-const railCollapsed = computed(() =>
-  narrowViewport.value ? !narrowExpanded.value : railPreferenceCollapsed.value,
-)
+// Canvas routes (designer) show the icon rail to give the canvas room (export 06).
+const canvasRailExpanded = ref(false)
+const railCollapsed = computed(() => {
+  if (narrowViewport.value) return !narrowExpanded.value
+  if (route.meta?.fullBleed) return !canvasRailExpanded.value
+  return railPreferenceCollapsed.value
+})
 function toggleRail() {
   if (narrowViewport.value) {
     narrowExpanded.value = !narrowExpanded.value
+    return
+  }
+  if (route.meta?.fullBleed) {
+    canvasRailExpanded.value = !canvasRailExpanded.value
     return
   }
   railPreferenceCollapsed.value = !railPreferenceCollapsed.value
